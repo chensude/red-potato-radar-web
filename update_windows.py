@@ -1,5 +1,5 @@
 """Update an existing Windows source deployment without tracking business data."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import datetime
 import json
 import os
@@ -55,7 +55,11 @@ def unpack(archive, stage):
             seen.add(item.filename.casefold())
             target = destination(stage, item.filename)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(package.read(item))
+            contents = package.read(item)
+            if item.filename.endswith('.bat'):
+                contents.decode('ascii')
+                contents = contents.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+            target.write_bytes(contents)
             names.append(item.filename)
     if not {'app.py', 'windows_runtime.py', 'requirements.txt', 'frontend/dist/index.html'}.issubset(names):
         raise ValueError('仓库缺少必要运行文件；尚未覆盖本机代码')
@@ -168,7 +172,7 @@ def main():
                 backup = workspace / 'backups' / (datetime.now().strftime('%Y%m%d-%H%M%S-%f') + '-' + commit[:8])
                 backup.mkdir(parents=True)
                 if database.exists():
-                    with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True) as source, sqlite3.connect(backup / 'monitor.db') as copy:
+                    with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True)) as source, closing(sqlite3.connect(backup / 'monitor.db')) as copy:
                         source.backup(copy)
                 # This process holds the runtime lock. Call only the resolver in
                 # a fresh subprocess so it sees the newly installed module.

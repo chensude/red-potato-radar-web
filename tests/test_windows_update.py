@@ -74,6 +74,19 @@ class UpdateTests(unittest.TestCase):
             self.assertNotIn('data/monitor.db', unpack(archive, stage))
             self.assertFalse((stage / 'data').exists())
 
+    def test_git_archive_launchers_restored_to_windows_line_endings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / 'code.zip'
+            with zipfile.ZipFile(archive, 'w') as z:
+                for name in ['app.py', 'windows_runtime.py']:
+                    z.writestr(name, 'pass')
+                z.writestr('requirements.txt', '')
+                z.writestr('frontend/dist/index.html', 'ok')
+                z.writestr('start.bat', b'@echo off\necho Ready\n')
+            stage = Path(directory) / 'stage'
+            unpack(archive, stage)
+            self.assertEqual((stage / 'start.bat').read_bytes(), b'@echo off\r\necho Ready\r\n')
+
 
 if __name__ == '__main__':
     unittest.main()
