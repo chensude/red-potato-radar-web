@@ -1,0 +1,7 @@
+{
+  "name": "red-potato-radar-web", "private": true, "version": "1.0.0", "type": "module",
+  "scripts": {"dev": "vite --host 127.0.0.1", "build": "tsc --noEmit && vite build", "typecheck": "tsc --noEmit", "preview": "vite preview --host 127.0.0.1"},
+  "dependencies": {"react": "19.3.1", "react-dom": "19.3.1", "lucide-react": "1.68.0"},
+  "devDependencies": {"typescript": "7.0.2", "vite": "8.3.5", "@vitejs/plugin-react": "6.2.1", "@types/react": "19.3.0", "@types/react-dom": "19.3.0"},
+  "engines": {"node": "^20.19.0 || >=22.12.0"}
+}

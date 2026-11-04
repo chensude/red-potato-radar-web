@@ -1,0 +1,6 @@
+*.bat text eol=crlf
+*.py text eol=lf
+*.tsx text eol=lf
+*.ts text eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf

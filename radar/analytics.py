@@ -1,0 +1,137 @@
+import re
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from .timeutil import now, parse, stamp, SHANGHAI
+
+METHODOLOGY = "累计已售高水位之差；缺基线显示空值；当天首条替代零点时标记不完整；模糊销售额为增量×区间末实际价格，不代表真实成交额。"
+
+
+def prepare(rows):
+    high = None
+    result = []
+    for raw in sorted(rows, key=lambda r: r["captured_at"]):
+        if raw.get("sold") is None:
+            continue
+        high = max(high if high is not None else 0, raw["sold"])
+        result.append({**raw, "sold": high, "dt": parse(raw["captured_at"])})
+    return result
+
+
+def exact(rows, dt):
+    return next((r for r in reversed(rows) if r["dt"] == dt), None)
+
+
+def difference(start, end, partial=False):
+    value = max(0, end["sold"] - start["sold"]) if start and end and end["dt"] > start["dt"] else None
+    price = end.get("price") if end else None
+    return {"sales": value, "amount": round(value * price, 2) if value is not None and price is not None else None,
+            "partial": partial, "from": start["captured_at"] if start else None,
+            "to": end["captured_at"] if end else None}
+
+
+def day_delta(rows, start, current):
+    end_time = start + timedelta(days=1)
+    base = exact(rows, start)
+    partial = False
+    if not base:
+        base = next((r for r in rows if start <= r["dt"] < min(end_time, current + timedelta(seconds=1))), None)
+        partial = True
+    end = next((r for r in reversed(rows) if start <= r["dt"] <= current), None) if current < end_time else exact(rows, end_time)
+    return difference(base, end, partial)
+
+
+def metrics(rows, current=None):
+    current = current or now()
+    midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    latest = rows[-1] if rows else {}
+    today = day_delta(rows, midnight, current)
+    yesterday = day_delta(rows, midnight - timedelta(days=1), current)
+    hour_end = current.replace(minute=0, second=0, microsecond=0)
+    hour = difference(exact(rows, hour_end - timedelta(hours=1)), exact(rows, hour_end))
+    return {"today": today["sales"], "yesterday": yesterday["sales"], "hour": hour["sales"],
+            "today_partial": today["partial"], "yesterday_partial": yesterday["partial"],
+            "amount": today["amount"], "sold": latest.get("sold"), "price": latest.get("price"),
+            "last_captured": latest.get("observed_at") or latest.get("captured_at")}
+
+
+def products(db, keyword="", state="active", shop=None):
+    # Bound DB I/O to two queries, rather than per-product queries.
+    histories = defaultdict(list)
+    for s in db.rows("SELECT * FROM snapshots ORDER BY product_id,captured_at"):
+        histories[s["product_id"]].append(s)
+    result = []
+    for p in db.rows("SELECT * FROM products"):
+        if state == "active" and not p["active"]: continue
+        if state == "failed" and (not p["active"] or not p["last_error"]): continue
+        if state == "delisted" and not p["delisted_at"]: continue
+        if state == "excluded" and not p.get("excluded_reason"): continue
+        if shop and (p["shop_id"] or p["shop_name"] or "unknown") != shop: continue
+        if keyword and keyword.casefold() not in " ".join(str(p.get(k) or "") for k in ("title", "shop_name", "id")).casefold(): continue
+        p.update(metrics(prepare(histories[p["id"]])))
+        p["status"] = "已下架" if p["delisted_at"] else "超上限" if p.get("excluded_reason") else "异常" if p["last_error"] else "正常" if p["sold"] is not None else "待采集"
+        result.append(p)
+    return sorted(result, key=lambda p: (p["today"] is not None, p["today"] or 0), reverse=True)
+
+
+def sum_known(values):
+    vals = list(values)
+    return sum(vals) if vals and all(v is not None for v in vals) else None
+
+
+def shops(db):
+    grouped = defaultdict(list)
+    for p in products(db):
+        grouped[p["shop_id"] or p["shop_name"] or "unknown"].append(p)
+    result = []
+    for sid, ps in grouped.items():
+        result.append({"id": sid, "name": ps[0]["shop_name"] or "未知店铺", "count": len(ps),
+            **{k: sum_known(p[k] for p in ps) for k in ["today", "yesterday", "hour", "sold", "amount"]},
+            "partial": any(p["today_partial"] for p in ps),
+            "last_captured": max((p["last_captured"] or "" for p in ps), default="")})
+    return sorted(result, key=lambda s: (s["today"] is not None, s["today"] or 0), reverse=True)
+
+
+def series(db, pid=None, shop=None, day=None, days=7):
+    if pid:
+        ids = [pid]
+    else:
+        ids = [p["id"] for p in products(db, shop=shop)]
+    histories = {}
+    for item in ids:
+        histories[item] = prepare(db.rows("SELECT * FROM snapshots WHERE product_id=? ORDER BY captured_at", (item,)))
+    current = now()
+    if day:
+        start = datetime.combine(date.fromisoformat(day), datetime.min.time(), SHANGHAI)
+        slots = [(start + timedelta(hours=h), start + timedelta(hours=h+1)) for h in range(24)]
+    else:
+        days = max(1, min(90, int(days)))
+        end = current.replace(hour=0, minute=0, second=0, microsecond=0)
+        slots = [(end - timedelta(days=n), end - timedelta(days=n-1)) for n in reversed(range(days))]
+    points = []
+    for a, b in slots:
+        entries = [difference(exact(rs, a), exact(rs, b)) if day else day_delta(rs, a, current) for rs in histories.values()]
+        points.append({"time": stamp(a), "sales": sum_known(e["sales"] for e in entries),
+                       "amount": sum_known(e["amount"] for e in entries), "partial": any(e["partial"] for e in entries),
+                       "coverage": sum(e["sales"] is not None for e in entries), "total": len(entries)})
+    return {"points": points, "methodology": METHODOLOGY, "data_time": stamp(), "product_count": len(ids)}
+
+
+def duplicate_groups(db):
+    grouped = defaultdict(list)
+    for p in products(db):
+        if any(p[k] is None for k in ("sold", "hour", "price")) or not (p["shop_id"] or p["shop_name"]): continue
+        title = re.sub(r"\s+", "", p["title"]).casefold()
+        grouped[(p["shop_id"] or p["shop_name"], title, p["sold"], p["hour"])].append(p)
+    result = []
+    for ps in grouped.values():
+        ps.sort(key=lambda p: (-p["price"], p["id"]))
+        remove = [p for p in ps[1:] if p["price"] < ps[0]["price"]]
+        if remove: result.append({"keep": ps[0], "remove": remove})
+    return result
+
+
+def overview(db):
+    ps = products(db)
+    return {"products": len(ps), "shops": len(shops(db)),
+            **{k: sum_known(p[k] for p in ps) for k in ("today", "yesterday", "hour")},
+            "data_time": max((p["last_captured"] or "" for p in ps), default=None), "methodology": METHODOLOGY}

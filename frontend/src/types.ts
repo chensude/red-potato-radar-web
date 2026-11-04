@@ -1,0 +1,29 @@
+export interface User { id: number; username: string; role: 'admin' | 'viewer'; csrf: string }
+export interface Product {
+  id: string; title: string; shop_name: string | null; shop_id: string | null; cover: string | null;
+  active: number; created_at: string; last_error: string | null; delisted_at: string | null;
+  delisted_reason: string | null; last_failed_at: string | null; excluded_reason: string | null;
+  today: number | null; yesterday: number | null; hour: number | null; sold: number | null;
+  amount: number | null; price: number | null; last_captured: string | null;
+  today_partial: boolean; yesterday_partial: boolean; status: string;
+}
+export interface Shop { id: string; name: string; count: number; today: number | null; hour: number | null; sold: number | null; partial: boolean }
+export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; coverage: number; total: number }
+export interface Series { points: Point[]; methodology: string; data_time: string; product_count: number }
+export interface PreviewRecord {
+  input: string; id: string | null; state: string; error?: string; method?: string;
+  data?: { title: string; shop_name: string; price: number | null; sold: number };
+}
+export interface Job {
+  id: string; kind: string; formal: boolean; status: 'queued' | 'running' | 'done' | 'cancelled' | 'error';
+  done: number; total: number; message: string;
+  result: {records?: PreviewRecord[]; counts?: Record<string,number>; unprocessed?: number; message?: string; [key:string]: unknown} | null;
+}
+export interface Status { monitoring: boolean; next_run: string | null; cooldown_until: string | null; active: Job | null; queued: number; usage: { bytes: number; snapshots: number }; time: string }
+export interface Settings {
+  interval: number; delay_min: number; delay_max: number; visible_fallback: boolean; wecom_enabled: boolean;
+  notify_shops: string[]; risk_threshold: number; webhook_saved: boolean; mcp: object;
+}
+export interface Log { id: number; time: string; level: string; source: string; product_id: string | null; product_name: string | null; message: string; details: string }
+export interface Member { id: number; username: string; role: string; created_at: string }
+export interface DuplicateGroup { keep: Product; remove: Product[] }

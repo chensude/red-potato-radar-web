@@ -1,0 +1,32 @@
+name: red-potato-radar
+services:
+  radar:
+    build:
+      context: .
+    image: red-potato-radar:local
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${RADAR_BIND_IP:-0.0.0.0}:${RADAR_PORT:-8765}:8765"
+    environment:
+      RADAR_PUBLIC_URL: "${RADAR_PUBLIC_URL:-}"
+    volumes:
+      - radar_data:/app/data
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8765/api/bootstrap', timeout=4).status == 200"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  radar_data:

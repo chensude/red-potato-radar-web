@@ -1,0 +1,12 @@
+.venv
+data
+frontend/node_modules
+__pycache__
+tests
+*.zip
+.deploy.env*
+backups
+*.tar.gz
+frontend/src
+work
+.radar-plugin.*
