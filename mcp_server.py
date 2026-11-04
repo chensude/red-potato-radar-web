@@ -20,7 +20,7 @@ def tool_list():
         "list_shops": {}, "list_products": {"shop": {"type": "string"}, "keyword": {"type": "string"}, "state": {"type": "string", "enum": ["active", "failed", "delisted", "excluded", "all"]}},
         "get_product_sales": {"product_id": {"type": "string"}, "day": {"type": "string", "description": "YYYY-MM-DD；指定后按小时返回"}, "days": {"type": "integer", "minimum": 1, "maximum": 90}},
         "get_shop_sales": {"shop_id": {"type": "string"}, "day": {"type": "string"}, "days": {"type": "integer", "minimum": 1, "maximum": 90}},
-        "get_product_ranking": {"metric": {"type": "string", "enum": ["today", "yesterday", "hour", "sold", "amount"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}},
+        "get_product_ranking": {"metric": {"type": "string", "enum": ["today", "yesterday", "hour", "sold", "amount", "hot_score", "value_score", "avg3", "growth_days"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}},
         "get_shop_ranking": {"metric": {"type": "string", "enum": ["today", "yesterday", "hour"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}},
         "search_products": {"keyword": {"type": "string"}}, "get_overview": {},
     }
@@ -45,7 +45,7 @@ def call(db, name, args):
     else: result = analytics.products(db, args.get("keyword", ""), args.get("state", "active"), args.get("shop"))
     if name.endswith("ranking"):
         metric = args.get("metric", "today")
-        result = sorted(result, key=lambda r: (r[metric] is not None, r[metric] or 0), reverse=True)[:args.get("limit", 20)]
+        result = sorted(result, key=lambda r: (r[metric] is None, (r[metric] or 0) if metric == 'hot_score' else -(r[metric] or 0)))[:args.get("limit", 20)]
     return {"data": result, "data_time": stamp(), "methodology": analytics.METHODOLOGY}
 
 

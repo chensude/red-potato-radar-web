@@ -1,9 +1,47 @@
 import re
+import math
 from collections import defaultdict
 from datetime import date, datetime, timedelta
 from .timeutil import now, parse, stamp, SHANGHAI
 
-METHODOLOGY = "累计已售高水位之差；缺基线显示空值；当天首条替代零点时标记不完整；模糊销售额为增量×区间末实际价格，不代表真实成交额。"
+METHODOLOGY = "累计已售高水位之差；缺基线显示空值；当天首条替代零点时标记不完整；模糊销售额为增量×区间末实际价格，不代表真实成交额。爆品值=累计已售÷今日销量；商品价值=当前价格×今日销量²÷累计已售；今日销量不大于0时不评分。不完整数据的评分仅作参考；连续增长与日均销量仅使用已结束且基线完整的自然日。"
+
+
+def selection_scores(sold, today, price):
+    if sold is None or today is None or sold <= 0 or today <= 0:
+        return {"hot_score": None, "value_score": None}
+    value = price * today * today / sold if price is not None and math.isfinite(price) and price >= 0 else None
+    return {"hot_score": round(sold / today, 4), "value_score": round(value, 4) if value is not None else None}
+
+
+def recent_trend(rows, midnight, current):
+    days = []
+    for offset in range(7, 0, -1):
+        start = midnight - timedelta(days=offset)
+        delta = day_delta(rows, start, current)
+        days.append({"date": start.date().isoformat(), "sales": delta["sales"] if not delta["partial"] else None})
+    values = [day["sales"] for day in days]
+    def average(window):
+        return round(sum(window) / len(window), 2) if all(n is not None for n in window) else None
+    growth_days = None
+    if all(n is not None for n in values[-2:]):
+        growth_days = 0
+        for earlier, later in zip(reversed(values[:-1]), reversed(values[1:])):
+            if earlier is None or later is None or later <= earlier:
+                break
+            growth_days += 1
+    recent, previous = average(values[-3:]), average(values[-6:-3])
+    rate, direction = None, 'insufficient'
+    if recent is not None and previous is not None:
+        if previous > 0:
+            rate = round((recent / previous - 1) * 100, 2)
+            direction = 'rising' if rate > 20 else 'falling' if rate < -20 else 'steady'
+        else:
+            direction = 'starting' if recent > 0 else 'steady'
+            rate = 0 if recent == 0 else None
+    return {"recent_days": days, "avg3": recent, "avg7": average(values),
+            "growth_days": growth_days, "trend": direction, "growth_rate": rate,
+            "complete_days": sum(v is not None for v in values)}
 
 
 def prepare(rows):
@@ -42,6 +80,7 @@ def day_delta(rows, start, current):
 
 def metrics(rows, current=None):
     current = current or now()
+    rows = [row for row in rows if row['dt'] <= current]
     midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
     latest = rows[-1] if rows else {}
     today = day_delta(rows, midnight, current)
@@ -51,7 +90,9 @@ def metrics(rows, current=None):
     return {"today": today["sales"], "yesterday": yesterday["sales"], "hour": hour["sales"],
             "today_partial": today["partial"], "yesterday_partial": yesterday["partial"],
             "amount": today["amount"], "sold": latest.get("sold"), "price": latest.get("price"),
-            "last_captured": latest.get("observed_at") or latest.get("captured_at")}
+            "last_captured": latest.get("observed_at") or latest.get("captured_at"),
+            **selection_scores(latest.get('sold'), today['sales'], latest.get('price')),
+            "score_partial": today['partial'], **recent_trend(rows, midnight, current)}
 
 
 def products(db, keyword="", state="active", shop=None):

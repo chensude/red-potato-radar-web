@@ -6,6 +6,12 @@ export interface Product {
   today: number | null; yesterday: number | null; hour: number | null; sold: number | null;
   amount: number | null; price: number | null; last_captured: string | null;
   today_partial: boolean; yesterday_partial: boolean; status: string;
+  hot_score: number | null; value_score: number | null; score_partial: boolean;
+  avg3: number | null; avg7: number | null; growth_days: number | null;
+  trend: 'rising'|'falling'|'steady'|'starting'|'insufficient'; growth_rate: number | null;
+  complete_days: number; recent_days: {date:string;sales:number|null}[];
+  research_status: 'observing'|'testing'|'producing'|'archived'; research_note: string;
+  is_focus: number; research_updated_at: string | null;
 }
 export interface Shop { id: string; name: string; count: number; today: number | null; hour: number | null; sold: number | null; partial: boolean }
 export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; coverage: number; total: number }

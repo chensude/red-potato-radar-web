@@ -248,6 +248,23 @@ class Application:
         if path == "/api/cancel":
             self.worker.cancel_event.set()
             return 200, {"message": "已请求结束，当前网络请求返回后停止"}, []
+        if path == "/api/research":
+            pid = body.get('id')
+            if not isinstance(pid, str) or not re.fullmatch(r'[a-f0-9]{24}', pid):
+                raise ValueError('商品 ID 格式不正确')
+            status, note, focus = body.get('research_status'), body.get('research_note'), body.get('is_focus')
+            if status not in ('observing', 'testing', 'producing', 'archived'):
+                raise ValueError('请选择有效的选品阶段')
+            if not isinstance(note, str) or len(note) > 2000:
+                raise ValueError('研究备注最多2000字')
+            if type(focus) is not bool:
+                raise ValueError('重点关注标记格式错误')
+            if not self.db.rows('SELECT id FROM products WHERE id=?', (pid,)):
+                raise HTTPError(404, '商品不存在')
+            self.db.execute('UPDATE products SET research_status=?,research_note=?,is_focus=?,research_updated_at=? WHERE id=?',
+                            (status, note, int(focus), stamp(), pid))
+            self.db.log('info', 'research', '管理员更新了选品阶段、备注或重点关注标记', pid)
+            return 200, {'message': '选品记录已保存'}, []
         if path == "/api/ignore":
             for pid in self.ids(body): self.db.execute("UPDATE products SET last_error=NULL,last_failed_at=NULL WHERE id=? AND active=1", (pid,))
             return 200, {"message": "已清除失败提示，下轮继续采集"}, []
