@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { Radar, X } from 'lucide-react';
+import { NotebookPen, X } from 'lucide-react';
 import type { Point } from './types';
 import { money, num } from './api';
 
 export function Empty({title='暂无数据', text='数据将在成功采集后显示。', children}: {title?: string; text?: string; children?: ReactNode}) {
-  return <div className="empty"><div className="empty-symbol"><Radar size={29}/></div><h3>{title}</h3><p>{text}</p>{children}</div>;
+  return <div className="empty"><div className="empty-symbol"><NotebookPen size={29}/></div><h3>{title}</h3><p>{text}</p>{children}</div>;
 }
 export function Modal({title, close, children, compact=false}: {title: string; close: () => void; children: ReactNode;compact?:boolean}) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -16,10 +16,10 @@ export function Badge({value}: {value: string}) {
   const cls = value==='正常'||value==='成功' ? 'green' : value==='异常'||value.includes('下架') ? 'red' : value==='超上限' ? 'gold' : '';
   return <span className={'badge '+cls}>{value}</span>;
 }
-export function Chart({points, hourly}: {points: Point[]; hourly: boolean}) {
+export function Chart({points, hourly, compact=false}: {points: Point[]; hourly: boolean; compact?: boolean}) {
   const known = points.filter(p=>p.sales!==null);
   if (!known.length) return <div className="chart-empty">缺少完整基线，暂时无法绘制销量趋势。</div>;
-  const w=900,h=210,left=45,right=20,top=15,bottom=33;
+  const w=compact?360:900,h=210,left=compact?32:45,right=compact?8:20,top=15,bottom=33;
   const max = Math.max(4,...known.map(p=>p.sales!));
   const scaleMax = Math.ceil(max/4)*4;
   const x=(i:number)=>left+(w-left-right)*i/Math.max(1,points.length-1);

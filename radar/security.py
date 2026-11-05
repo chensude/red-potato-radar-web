@@ -5,9 +5,9 @@ from datetime import timedelta
 from .timeutil import stamp, now
 
 
-def password_hash(password):
-    if not isinstance(password, str) or len(password) < 10 or len(password) > 256:
-        raise ValueError("密码长度应为10～256个字符")
+def password_hash(password, *, minimum=10):
+    if not isinstance(password, str) or len(password) < minimum or len(password) > 256:
+        raise ValueError(f"密码长度应为{minimum}～256个字符")
     salt = secrets.token_hex(16)
     key = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 600000).hex()
     return f"pbkdf2_sha256$600000${salt}${key}"

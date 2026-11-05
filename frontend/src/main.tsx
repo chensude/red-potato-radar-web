@@ -1,7 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import MobilePublish from './MobilePublish';
 import './style.css';
 import './enhancements.css';
 import './selection.css';
 import './readability.css';
-createRoot(document.getElementById('root')!).render(<App/>);
+import './creators.css';
+import './workbench.css';
+import './publishing.css';
+createRoot(document.getElementById('root')!).render(window.location.pathname.replace(/\/$/,'')==='/publish'?<MobilePublish/>:<App/>);

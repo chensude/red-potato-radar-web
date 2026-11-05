@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import analytics, security, wecom
+from . import accounts, analytics, security, wecom, publishing
 from .timeutil import now, stamp
 
 
@@ -49,6 +49,10 @@ class Application:
             status = e.status
             body = json.dumps({"error": e.message}, ensure_ascii=False).encode()
             headers.append(("Content-Type", "application/json; charset=utf-8"))
+        except publishing.PublishError as e:
+            status = e.status
+            body = json.dumps({'error': str(e)}, ensure_ascii=False).encode()
+            headers.append(('Content-Type', 'application/json; charset=utf-8'))
         except ValueError as e:
             status = 400
             body = json.dumps({"error": str(e)}, ensure_ascii=False).encode()
@@ -66,7 +70,8 @@ class Application:
     def json_body(self, env):
         try: length = int(env.get("CONTENT_LENGTH") or 0)
         except ValueError: raise HTTPError(400, "无效请求长度")
-        if length < 0 or length > 256000: raise HTTPError(413, "单次提交过大")
+        limit = 12 * 1024 * 1024 if env.get('PATH_INFO') == '/api/note-image-upload' else 256000
+        if length < 0 or length > limit: raise HTTPError(413, "单次提交过大")
         if env.get("CONTENT_TYPE", "").split(";")[0] != "application/json": raise HTTPError(400, "请使用 JSON 请求")
         try: body = json.loads(env["wsgi.input"].read(length))
         except (ValueError, UnicodeDecodeError): raise HTTPError(400, "JSON 格式不正确")
@@ -125,7 +130,7 @@ class Application:
                 if (actual.scheme, actual.netloc) != expected and origin != self.public_origin: raise HTTPError(403, "拒绝跨站请求")
             body = self.json_body(env)
         if method == "GET" and path == "/api/bootstrap":
-            return 200, {"setup_required": not bool(self.db.rows("SELECT id FROM users LIMIT 1")), "name": "红薯雷达 Web"}, []
+            return 200, {"setup_required": not bool(self.db.rows("SELECT id FROM users LIMIT 1")), "name": "小红书工作台"}, []
         if method == "POST" and path == "/api/setup":
             self.rate_limit(env)
             with self.setup_lock:
@@ -151,12 +156,37 @@ class Application:
         if not path.startswith("/api/"):
             if method != "GET": raise HTTPError(404, "未找到页面")
             dist = (self.root / "frontend" / "dist").resolve()
-            name = "index.html" if path == "/" else path.lstrip("/")
+            name = "index.html" if path in ('/', '/publish', '/publish/') else path.lstrip("/")
             f = (dist / name).resolve()
             if not f.is_relative_to(dist) or not f.is_file(): raise HTTPError(404, "未找到页面")
             typ = mimetypes.guess_type(f)[0] or "application/octet-stream"
             return 200, f.read_bytes(), [("Content-Type", typ + "; charset=utf-8")]
+        if path.startswith('/api/publish/'):
+            return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
+        if path == '/api/notes' or path.startswith(('/api/note-', '/api/note-images/')):
+            return publishing.desktop(self, user, method, path, q, body)
+        profile_routes = {
+            '/api/bloggers': ('competitor', 'list'), '/api/accounts': ('owned', 'list'),
+            '/api/bloggers-save': ('competitor', 'save'), '/api/accounts-save': ('owned', 'save'),
+            '/api/bloggers-delete': ('competitor', 'delete'), '/api/accounts-delete': ('owned', 'delete'),
+        }
+        if path in profile_routes:
+            kind, operation = profile_routes[path]
+            if operation == 'list' and method == 'GET':
+                return 200, {'profiles': accounts.records(self.db, kind)}, []
+            if operation != 'list' and method == 'POST':
+                try:
+                    if operation == 'save':
+                        profile = accounts.save(self.db, kind, body)
+                        return (201 if body.get('id') is None else 200), {'profile': profile}, []
+                    accounts.delete(self.db, kind, body)
+                    return 200, {'message': '账号资料已删除'}, []
+                except accounts.ProfileConflict as e:
+                    raise HTTPError(409, str(e)) from None
+                except accounts.ProfileMissing as e:
+                    raise HTTPError(404, str(e)) from None
+            raise HTTPError(404, '未找到接口')
         if method == "GET":
             if path == "/api/me": return 200, user, []
             if path == "/api/status": return 200, {**self.worker.status(), "usage": self.db.usage(), "time": stamp()}, []

@@ -1,4 +1,4 @@
-"""红薯雷达 Web entry point. Python 3.11+."""
+"""小红书工作台 Web entry point. Python 3.11+."""
 import argparse
 import logging
 import os
@@ -34,7 +34,7 @@ def acquire_lock(data):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="红薯雷达 · 多人共享 Web 监控")
+    parser = argparse.ArgumentParser(description="小红书工作台 · 账号管理与竞品观察")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data")
@@ -61,7 +61,7 @@ def main():
     app = Application(db, worker, ROOT, data, secure_cookie=args.secure_cookie, public_url=args.public_url)
     base = f"http://127.0.0.1:{args.port}"
     if sys.stdout:
-        print(f"红薯雷达 Web: {base}\n数据目录: {data}\n首次初始化口令位于 data/setup-token.txt（请勿分享）。")
+        print(f"小红书工作台 Web: {base}\n数据目录: {data}\n首次初始化口令位于 data/setup-token.txt（请勿分享）。")
         if args.host == "0.0.0.0":
             try:
                 for ip in sorted(set(socket.gethostbyname_ex(socket.gethostname())[2])):
@@ -75,7 +75,8 @@ def main():
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     worker.start()
     try:
-        serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=256000,
+        # Image uploads have a larger envelope; Application keeps other JSON requests at 256KB.
+        serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=12 * 1024 * 1024,
               channel_timeout=30, clear_untrusted_proxy_headers=True)
     finally:
         worker.shutdown()

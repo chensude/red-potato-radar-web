@@ -69,6 +69,45 @@ class Database:
               updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,
               PRIMARY KEY(product_id,day),
               FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS creator_profiles (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              kind TEXT NOT NULL CHECK(kind IN ('competitor','owned')),
+              name TEXT NOT NULL, platform_id TEXT NOT NULL DEFAULT '',
+              profile_url TEXT NOT NULL DEFAULT '', niche TEXT NOT NULL DEFAULT '',
+              shop_name TEXT NOT NULL DEFAULT '', audience TEXT NOT NULL DEFAULT '',
+              content_style TEXT NOT NULL DEFAULT '', writing_prompt TEXT NOT NULL DEFAULT '',
+              notes TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active','paused')),
+              is_focus INTEGER NOT NULL DEFAULT 0,
+              account_id INTEGER REFERENCES creator_profiles(id) ON DELETE SET NULL,
+              version INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_platform
+              ON creator_profiles(kind,platform_id COLLATE NOCASE) WHERE platform_id<>'';
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_url
+              ON creator_profiles(kind,profile_url) WHERE profile_url<>'';
+            CREATE INDEX IF NOT EXISTS idx_creator_kind ON creator_profiles(kind);
+            CREATE TABLE IF NOT EXISTS publish_credentials (
+              account_id INTEGER PRIMARY KEY REFERENCES creator_profiles(id) ON DELETE CASCADE,
+              password_hash TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS publish_sessions (
+              token_hash TEXT PRIMARY KEY,
+              account_id INTEGER NOT NULL REFERENCES creator_profiles(id) ON DELETE CASCADE,
+              csrf TEXT NOT NULL, expires_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS publish_notes (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              account_id INTEGER REFERENCES creator_profiles(id) ON DELETE SET NULL,
+              title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', comment TEXT NOT NULL DEFAULT '',
+              status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published')),
+              source TEXT NOT NULL DEFAULT 'manual', version INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL, published_at TEXT);
+            CREATE INDEX IF NOT EXISTS idx_publish_notes_account ON publish_notes(account_id,status);
+            CREATE TABLE IF NOT EXISTS publish_images (
+              id TEXT PRIMARY KEY, note_id INTEGER REFERENCES publish_notes(id) ON DELETE CASCADE,
+              uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+              mime TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL,
+              position INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS idx_publish_images_note ON publish_images(note_id,position);
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
@@ -97,7 +136,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=2")
+            c.execute("PRAGMA user_version=4")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

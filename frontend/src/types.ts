@@ -47,3 +47,18 @@ export interface Settings {
 export interface Log { id: number; time: string; level: string; source: string; product_id: string | null; product_name: string | null; message: string; details: string }
 export interface Member { id: number; username: string; role: string; created_at: string }
 export interface DuplicateGroup { keep: Product; remove: Product[] }
+export interface CreatorProfile {
+  id: number; kind: 'competitor' | 'owned'; name: string; platform_id: string;
+  profile_url: string; niche: string; shop_name: string; audience: string;
+  content_style: string; writing_prompt: string; notes: string;
+  status: 'active' | 'paused'; is_focus: number; account_id: number | null;
+  account_name: string | null; version: number; created_at: string; updated_at: string;
+  publish_enabled: number; pending_notes: number;
+}
+export interface PublishImage { id: string; url: string }
+export interface PublishNote {
+  id: number; account_id: number | null; account_name: string | null; account_status: string | null;
+  publish_enabled: number; title: string; body: string; comment: string;
+  status: 'pending' | 'published'; source: string; version: number;
+  created_at: string; updated_at: string; published_at: string | null; images: PublishImage[];
+}
