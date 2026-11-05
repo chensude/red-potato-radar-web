@@ -8,6 +8,7 @@ import type { Note, Source, State, Run } from './NoteCollectionShared';
 import ResearchView from './ResearchView';
 import './note-collection.css';
 import './research.css';
+import './report.css';
 
 type Props={admin:boolean;report:(e:unknown)=>void;notify:(s:string)=>void;initialProfile:CreatorProfile|null;showBloggers:()=>void};
 type TrackingRun=Omit<Run,'details'>&{mode:string;details:{name:string;error?:string;detail_errors?:{note_id:string;error:string}[]}[]};
