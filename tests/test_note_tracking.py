@@ -138,6 +138,7 @@ class TrackingTests(unittest.TestCase):
     def test_schedule_persisted_no_restart_catchup_storm_and_paused_sources_excluded(self):
         self.settings(enabled=True)
         self.blogger(status='paused')
+        self.blogger(name='关注中的博主',profile_url='https://www.xiaohongshu.com/user/profile/'+'d'*24)
         self.tracker.save_source({'keyword': '有效来源'})
         start = now()
         self.assertIsNone(self.tracker.schedule_tick(start))
@@ -149,7 +150,7 @@ class TrackingTests(unittest.TestCase):
         self.assertGreater(cfg['next_at'], stamp(due))
         task = self.tracker.queue.get_nowait()
         self.assertEqual(len(task[1]), 1)
-        self.assertEqual(task[1][0]['kind'], 'keyword')
+        self.assertEqual(task[1][0]['kind'], 'blogger')
         self.tracker.run(*task)
         self.tracker.active = None
         self.tracker.queue.task_done()
@@ -209,6 +210,10 @@ class TrackingTests(unittest.TestCase):
         with patch.object(client, 'get', return_value={'items': [{'unexpected_id':'bad'}]}):
             with self.assertRaises(nt.TrackingError):
                 client.page({'kind':'keyword','keyword':'英语'}, 1)
+        with patch.object(client,'get',return_value=[{'note':{'id':N1,'title':'图文','cover':{'url_list':['https://sns-img.xhscdn.com/cover.jpg']},'timestamp':1785580800}}]):
+            detail=client.detail({'id':N1})
+            self.assertTrue(detail['cover'].endswith('cover.jpg'))
+            self.assertIsNotNone(detail['published_at'])
         self.assertEqual(nt.unwrap({'code': 200, 'data': {'success': True, 'data': response}}), response)
         for value in ({'code':200,'data':None}, {'code':200,'data':{'success':False}}, {'code':403,'data':response}):
             with self.assertRaises(nt.TrackingError):
@@ -261,7 +266,9 @@ class TrackingAccessTests(unittest.TestCase):
     def test_admin_only_writes_csrf_origin_and_no_secret_reads(self):
         self.assertEqual(self.request('status',token='')['status'],401)
         self.assertEqual(self.request('status',token=self.reader)['body']['config'],None)
-        for path,body in [('settings',{}),('source-save',{'keyword':'英语'}),('source-delete',{'id':1}),('collect',{}),('cancel',{})]:
+        self.assertEqual(self.request('ai-settings',token=self.reader)['status'],403)
+        self.assertEqual(self.request('reports',token=self.reader)['status'],200)
+        for path,body in [('ai-settings',{}),('ai-models',{}),('research',{'keyword':'英语'}),('report-retry',{'id':'a'*24}),('settings',{}),('source-save',{'keyword':'英语'}),('source-delete',{'id':1}),('collect',{}),('cancel',{})]:
             self.assertEqual(self.request(path,body,token=self.reader,csrf=self.reader_csrf)['status'],403)
             self.assertEqual(self.request(path,body,csrf='wrong')['status'],403)
             self.assertEqual(self.request(path,body,origin='https://evil.example')['status'],403)

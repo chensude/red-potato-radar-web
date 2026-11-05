@@ -165,6 +165,10 @@ class Application:
             return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
         if path.startswith('/api/xhs/'):
+            if method=='GET' and path=='/api/xhs/ai-settings' and user['role']!='admin':
+                raise HTTPError(403,'模型设置仅管理员可查看')
+            if method=='GET' and path=='/api/xhs/report-export':
+                return self.worker.notes.research.export(q.get('id'),q.get('format','md'))
             return 200, note_tracking.route(self, user, method, path, q, body), []
         if path == '/api/notes' or path.startswith(('/api/note-', '/api/note-images/')):
             return publishing.desktop(self, user, method, path, q, body)

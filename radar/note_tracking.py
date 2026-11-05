@@ -73,12 +73,16 @@ def image_url(value):
         return media_url(value)
     if not isinstance(value, dict):
         return ''
-    for key in ('url_default', 'url', 'original', 'url_size_large', 'url_pre'):
+    for key in ('url_default', 'url', 'original', 'url_size_large', 'url_pre', 'url_size_small'):
         result = media_url(value.get(key))
         if result:
             return result
     for item in value.get('info_list', []) if isinstance(value.get('info_list'), list) else []:
         result = image_url(item)
+        if result:
+            return result
+    for item in value.get('url_list', []) if isinstance(value.get('url_list'), list) else []:
+        result = media_url(item)
         if result:
             return result
     return ''
@@ -104,11 +108,14 @@ def normalize(raw):
     tags = node.get('tag_list') or node.get('tags') or []
     tags = [text(v.get('name'), 100) if isinstance(v, dict) else text(v, 100) for v in tags[:100]] if isinstance(tags, list) else []
     published = None
-    value = node.get('time') or node.get('publish_time') or node.get('publish_timestamp')
+    value = next((node.get(k) for k in ('time','publish_time','publish_timestamp','timestamp','create_time','created_at') if node.get(k)),None)
     try:
         if isinstance(value, (int, float)) or isinstance(value, str) and value.isdigit():
             value = float(value)
-            published = stamp(datetime.fromtimestamp(value / 1000 if value > 10**11 else value, now().tzinfo))
+            if value>0:
+                date=datetime.fromtimestamp(value / 1000 if value > 10**11 else value, now().tzinfo)
+                if datetime(2013,1,1,tzinfo=now().tzinfo)<=date<=now():
+                    published = stamp(date)
         elif isinstance(value, str):
             date = datetime.fromisoformat(value.replace('Z', '+00:00'))
             if date.tzinfo:
@@ -122,7 +129,7 @@ def normalize(raw):
             'author_id': text(user.get('user_id') or user.get('userid') or user.get('id'), 100),
             'author_name': text(user.get('nickname') or user.get('nick_name'), 100),
             'note_type': 'video' if node.get('type') == 'video' else 'normal',
-            'cover': image_url(node.get('cover')) or (images[0] if images else ''),
+            'cover': next((image_url(node.get(k)) for k in ('cover','cover_image','cover_url','image') if image_url(node.get(k))), '') or (images[0] if images else ''),
             'images': images, 'tags': [v for v in tags if v], 'published_at': published,
             'likes': count('liked_count', 'likes', 'likes_count'),
             'collects': count('collected_count', 'collects', 'collected'),
@@ -133,6 +140,8 @@ def normalize(raw):
 def unwrap(payload):
     node = payload
     for _ in range(5):
+        if isinstance(node,list):
+            return node
         if not isinstance(node, dict):
             raise TrackingError('接口没有返回有效数据，已保留此前记录')
         if node.get('success') is False or node.get('code') not in (None, 0, 200, '0', '200'):
@@ -197,12 +206,13 @@ class TikHub:
         else:
             result = self.get('search_notes', {'keyword': source['keyword'], 'page': page,
                 'sort_type': sort, 'note_type': '不限', 'time_filter': '不限', **(session or {})})
-        items = next((result[k] for k in ('notes', 'items', 'note_list') if isinstance(result.get(k), list)), None)
+        metadata=result if isinstance(result,dict) else {}
+        items = result if isinstance(result,list) else next((result[k] for k in ('notes', 'items', 'note_list') if isinstance(result.get(k), list)), None)
         if items is None:
             raise TrackingError('接口未返回笔记列表；可能是上游异常或字段变更')
-        next_cursor = result.get('cursor') or result.get('next_cursor') or (items[-1].get('cursor') if items else '')
-        more = result.get('has_more', result.get('hasMore', False)) in (True, 1, 'true', '1')
-        session = {k: result[k] for k in ('search_id', 'search_session_id') if isinstance(result.get(k), str)}
+        next_cursor = metadata.get('cursor') or metadata.get('next_cursor') or (items[-1].get('cursor') if items and isinstance(items[-1],dict) else '')
+        more = metadata.get('has_more', metadata.get('hasMore', False)) in (True, 1, 'true', '1')
+        session = {k: metadata[k] for k in ('search_id', 'search_session_id') if isinstance(metadata.get(k), str)}
         notes = [normalize(item) for item in items if not isinstance(item, dict) or item.get('model_type') in (None, 'note')]
         valid = [n for n in notes if n]
         if notes and not valid:
@@ -212,12 +222,19 @@ class TikHub:
     def detail(self, note):
         # Image detail also returns video metadata; no need to download video files.
         result = self.get('get_image_note_detail', {'note_id': note['id']})
-        candidates = result.get('items') or result.get('notes') or result.get('note_list')
-        raw = candidates[0] if isinstance(candidates, list) and candidates else result
-        detail = normalize(raw)
-        if not detail or detail['id'] != note['id']:
-            raise TrackingError('笔记详情结构不符或笔记已不可用')
-        return detail
+        pending=[(result,0)]
+        for _ in range(200):
+            if not pending:break
+            node,depth=pending.pop(0)
+            detail=normalize(node)
+            if detail and detail['id']==note['id']:
+                return detail
+            if depth>=6:continue
+            if isinstance(node,list):
+                pending.extend((v,depth+1) for v in node[:100])
+            elif isinstance(node,dict):
+                pending.extend((node[k],depth+1) for k in ('notes','items','note_list','note','note_info','note_card','item','result','data') if k in node)
+        raise TrackingError('笔记详情结构不符或笔记已不可用，列表数据已保留')
 
 
 def sync_sources(db):
@@ -328,6 +345,8 @@ class NoteTracker:
         self.queue = queue.Queue(maxsize=1)
         self.active = None
         self.thread = None
+        from .research import Research
+        self.research = Research(self)
 
     @property
     def key_path(self):
@@ -435,7 +454,8 @@ class NoteTracker:
             return self.db.rows('SELECT * FROM xhs_runs WHERE id=?', (jid,))[0]
 
     def start(self):
-        self.db.execute("UPDATE xhs_runs SET status='interrupted',finished_at=?,message='上次服务关闭，任务已结束；未自动重试' WHERE status IN ('running','queued')", (stamp(),))
+        self.db.execute("UPDATE xhs_runs SET status='interrupted',finished_at=?,message='上次服务关闭，任务已结束；未自动重试' WHERE status IN ('running','queued','analyzing')", (stamp(),))
+        self.db.execute("UPDATE xhs_reports SET status='interrupted',message='服务关闭时研究中断，可继续分析已保存样本',updated_at=? WHERE status IN ('running','queued')", (stamp(),))
         self.thread = threading.Thread(target=self.loop, daemon=True, name='note-tracking')
         self.thread.start()
 
@@ -458,7 +478,7 @@ class NoteTracker:
                 cfg['next_at'] = stamp(current + timedelta(hours=cfg['interval_hours']))
                 self.db.set_settings({'xhs_tracking': cfg})
                 try:
-                    return self.submit()
+                    return self.submit('blogger')
                 except ValueError:
                     self.db.log('error', 'note_tracking', '定时笔记采集未启动，请检查 Key 和启用的来源')
 
@@ -474,7 +494,10 @@ class NoteTracker:
                 continue
             try:
                 try:
-                    self.run(*task)
+                    if task[2].get('research_id'):
+                        self.research.execute(*task)
+                    else:
+                        self.run(*task)
                 except Exception:
                     self.db.execute("UPDATE xhs_runs SET status='error',finished_at=?,message='笔记采集未能启动，请检查服务端配置' WHERE id=?", (stamp(), task[0]))
             finally:
@@ -496,6 +519,7 @@ class NoteTracker:
                 name = source['name'] or source['keyword']
                 self.db.execute('UPDATE xhs_runs SET message=? WHERE id=?', ('正在采集 · ' + name, jid))
                 local = set()
+                detail_errors=[]
                 try:
                     cursor, session = '', {}
                     for page in range(1, 11):
@@ -516,6 +540,7 @@ class NoteTracker:
                                         detailed = True
                                     except TrackingError as e:
                                         error = str(e)
+                                        if len(detail_errors)<5:detail_errors.append({'note_id':note['id'],'error':error})
                                         counters['failures'] += 1
                                         if e.fatal:
                                             stop = e
@@ -535,7 +560,7 @@ class NoteTracker:
                         cursor = next_cursor
                         self.check()
                     # Refresh a bounded set of previously observed notes even if no longer in the first page.
-                    if cfg['details']:
+                    if cfg['details'] and cfg.get('refresh_recent', True):
                         recent = self.db.rows('''SELECT n.* FROM xhs_notes n JOIN xhs_note_sources ns ON ns.note_id=n.id
                             WHERE ns.source_id=? AND n.first_seen>=? ORDER BY n.first_seen DESC LIMIT ?''',
                             (source['id'], stamp(now() - timedelta(days=7)), cfg['limit']))
@@ -553,7 +578,7 @@ class NoteTracker:
                                 self.db.execute('UPDATE xhs_notes SET detail_error=? WHERE id=?', (str(e), old['id']))
                                 if e.fatal:
                                     raise
-                    results.append({'name': name, 'notes': len(local), 'status': 'done'})
+                    results.append({'name': name, 'notes': len(local), 'status': 'partial' if detail_errors else 'done', 'detail_errors':detail_errors})
                 except TrackingError as e:
                     counters['failures'] += 1
                     results.append({'name': name, 'notes': len(local), 'status': 'error', 'error': str(e)})
@@ -585,6 +610,8 @@ class NoteTracker:
 
 def route(app, user, method, path, params, body):
     tracker = app.worker.notes
+    if path in ('/api/xhs/ai-settings','/api/xhs/ai-models','/api/xhs/research','/api/xhs/reports','/api/xhs/report','/api/xhs/report-retry'):
+        return tracker.research.route(method,path,params,body)
     if method == 'GET':
         if path == '/api/xhs/notes':
             return list_notes(app.db, params)

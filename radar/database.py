@@ -141,6 +141,26 @@ class Database:
               UNIQUE(note_id,run_id));
             CREATE INDEX IF NOT EXISTS idx_xhs_metrics_note ON xhs_note_metrics(note_id,id DESC);
             CREATE INDEX IF NOT EXISTS idx_xhs_notes_seen ON xhs_notes(first_seen DESC);
+            CREATE TABLE IF NOT EXISTS xhs_reports (
+              id TEXT PRIMARY KEY,keyword TEXT NOT NULL,target_count INTEGER NOT NULL,sort TEXT NOT NULL,
+              status TEXT NOT NULL,stage TEXT NOT NULL,message TEXT NOT NULL,created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,completed_at TEXT,run_id TEXT REFERENCES xhs_runs(id),
+              source_id INTEGER REFERENCES xhs_sources(id) ON DELETE SET NULL,
+              include_analyzed INTEGER NOT NULL DEFAULT 0,model TEXT NOT NULL,
+              collected INTEGER NOT NULL DEFAULT 0,analyzed INTEGER NOT NULL DEFAULT 0,
+              skipped INTEGER NOT NULL DEFAULT 0,batch_done INTEGER NOT NULL DEFAULT 0,
+              batch_total INTEGER NOT NULL DEFAULT 0,ai_calls INTEGER NOT NULL DEFAULT 0,
+              result TEXT,usage TEXT NOT NULL DEFAULT '{}');
+            CREATE TABLE IF NOT EXISTS xhs_report_notes (
+              report_id TEXT NOT NULL REFERENCES xhs_reports(id) ON DELETE CASCADE,
+              note_id TEXT NOT NULL,snapshot TEXT NOT NULL,selected INTEGER NOT NULL,
+              PRIMARY KEY(report_id,note_id));
+            CREATE TABLE IF NOT EXISTS xhs_report_batches (
+              report_id TEXT NOT NULL REFERENCES xhs_reports(id) ON DELETE CASCADE,
+              batch_no INTEGER NOT NULL,result TEXT NOT NULL,PRIMARY KEY(report_id,batch_no));
+            CREATE TABLE IF NOT EXISTS xhs_analysis_history (
+              keyword TEXT NOT NULL COLLATE NOCASE,note_id TEXT NOT NULL,report_id TEXT NOT NULL,
+              created_at TEXT NOT NULL,PRIMARY KEY(keyword,note_id));
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
@@ -170,7 +190,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=6")
+            c.execute("PRAGMA user_version=7")
 
     def rows(self, sql, args=()):
         with self.connect() as c:
