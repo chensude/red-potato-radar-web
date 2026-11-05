@@ -8,6 +8,7 @@ from datetime import timedelta
 from .collector import Collector, CollectionError, resolve_input
 from .timeutil import now, stamp, parse, next_boundary
 from . import wecom
+from .note_tracking import NoteTracker
 
 
 class Worker:
@@ -24,8 +25,10 @@ class Worker:
         self.sequence = 0
         self.next_run = next_boundary(now(), db.settings()["interval"])
         self.threads = []
+        self.notes = NoteTracker(db, data_dir)
 
     def start(self):
+        self.notes.start()
         for target in (self.loop, self.schedule):
             t = threading.Thread(target=target, daemon=True)
             t.start()
@@ -62,6 +65,7 @@ class Worker:
     def shutdown(self):
         self.stop_event.set()
         self.cancel_event.set()
+        self.notes.shutdown()
         for t in self.threads: t.join(timeout=2)
 
     def schedule(self):

@@ -108,6 +108,39 @@ class Database:
               mime TEXT NOT NULL, data BLOB NOT NULL, created_at TEXT NOT NULL,
               position INTEGER NOT NULL DEFAULT 0);
             CREATE INDEX IF NOT EXISTS idx_publish_images_note ON publish_images(note_id,position);
+            CREATE TABLE IF NOT EXISTS xhs_sources (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              kind TEXT NOT NULL CHECK(kind IN ('blogger','keyword')),
+              profile_id INTEGER REFERENCES creator_profiles(id) ON DELETE CASCADE,
+              keyword TEXT NOT NULL DEFAULT '', enabled INTEGER NOT NULL DEFAULT 1,
+              created_at TEXT NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_xhs_source_profile ON xhs_sources(profile_id) WHERE profile_id IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_xhs_source_keyword ON xhs_sources(keyword COLLATE NOCASE) WHERE kind='keyword';
+            CREATE TABLE IF NOT EXISTS xhs_notes (
+              id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '',
+              author_id TEXT NOT NULL DEFAULT '', author_name TEXT NOT NULL DEFAULT '',
+              note_type TEXT NOT NULL DEFAULT 'normal', cover TEXT NOT NULL DEFAULT '',
+              images TEXT NOT NULL DEFAULT '[]', tags TEXT NOT NULL DEFAULT '[]',
+              published_at TEXT, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+              detail_at TEXT, detail_error TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS xhs_note_sources (
+              note_id TEXT NOT NULL REFERENCES xhs_notes(id) ON DELETE CASCADE,
+              source_id INTEGER NOT NULL REFERENCES xhs_sources(id) ON DELETE CASCADE,
+              PRIMARY KEY(note_id,source_id));
+            CREATE TABLE IF NOT EXISTS xhs_runs (
+              id TEXT PRIMARY KEY, mode TEXT NOT NULL, status TEXT NOT NULL,
+              created_at TEXT NOT NULL, finished_at TEXT, message TEXT NOT NULL,
+              requests INTEGER NOT NULL DEFAULT 0, found INTEGER NOT NULL DEFAULT 0,
+              added INTEGER NOT NULL DEFAULT 0, refreshed INTEGER NOT NULL DEFAULT 0,
+              failures INTEGER NOT NULL DEFAULT 0, details TEXT NOT NULL DEFAULT '[]');
+            CREATE TABLE IF NOT EXISTS xhs_note_metrics (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              note_id TEXT NOT NULL REFERENCES xhs_notes(id) ON DELETE CASCADE,
+              run_id TEXT NOT NULL REFERENCES xhs_runs(id) ON DELETE CASCADE,
+              captured_at TEXT NOT NULL, likes INTEGER, collects INTEGER, comments INTEGER, shares INTEGER,
+              UNIQUE(note_id,run_id));
+            CREATE INDEX IF NOT EXISTS idx_xhs_metrics_note ON xhs_note_metrics(note_id,id DESC);
+            CREATE INDEX IF NOT EXISTS idx_xhs_notes_seen ON xhs_notes(first_seen DESC);
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
@@ -137,7 +170,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=5")
+            c.execute("PRAGMA user_version=6")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

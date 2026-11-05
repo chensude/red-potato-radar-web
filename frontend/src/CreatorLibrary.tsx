@@ -7,7 +7,7 @@ import { PhoneEntry } from './PendingNotes';
 
 type Kind = CreatorProfile['kind'];
 type Draft = Pick<CreatorProfile, 'name' | 'platform_id' | 'profile_url' | 'niche' | 'shop_name' | 'audience' | 'content_style' | 'writing_prompt' | 'notes' | 'status' | 'account_id'> & { is_focus: boolean };
-type Props = {kind: Kind; admin: boolean; report: (error: unknown) => void; notify: (text: string) => void; showProducts: (shop: string) => void};
+type Props = {kind: Kind; admin: boolean; report: (error: unknown) => void; notify: (text: string) => void; showProducts: (shop: string) => void; showNotes: (profile:CreatorProfile|null)=>void};
 const blank: Draft = {name:'',platform_id:'',profile_url:'',niche:'',shop_name:'',audience:'',content_style:'',writing_prompt:'',notes:'',status:'active',is_focus:false,account_id:null};
 const route = (kind: Kind) => kind === 'owned' ? '/accounts' : '/bloggers';
 const draftOf = (profile?: CreatorProfile): Draft => profile ? {
@@ -39,7 +39,7 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
     try {
       const result=await api<{profile_url:string;name:string}>('/bloggers-resolve',{profile_url:draft.profile_url});
       setDraft(old=>({...old,profile_url:result.profile_url,name:old.name||result.name}));
-      setLinkHint('主页已识别，可以保存博主资料。笔记采集尚未接入。');
+      setLinkHint('主页已识别，保存后可到“笔记采集”获取该博主的笔记。');
     }catch(e){setError(e instanceof Error?e.message:String(e));}
     finally{setIdentifying(false);}
   }
@@ -59,7 +59,7 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
   }
   return <Modal title={(profile?'编辑':'添加')+(owned?'我的账号':'竞品博主')} close={cancel}>
     <form className="creator-form" onSubmit={e=>{e.preventDefault();void submit();}}>
-      <p className="creator-form-intro">{owned?'给每台手机对应的账号设置名称和发布页密码，用来领取它自己的待发布笔记。':'先保存博主主页和研究备注，笔记采集尚未接入。'}</p>
+      <p className="creator-form-intro">{owned?'给每台手机对应的账号设置名称和发布页密码，用来领取它自己的待发布笔记。':'保存博主主页后，在“笔记采集”跟踪他的笔记与互动变化。'}</p>
       <fieldset disabled={working}>
         <div className="creator-form-grid">
           {!owned&&<div className="creator-full"><label>小红书主页 / 分享内容<textarea aria-label="小红书主页 / 分享内容" rows={3} maxLength={4096} value={draft.profile_url} onChange={e=>homepageInput(e.target.value)} placeholder="直接粘贴小红书主页分享的整段文字，或 https://xhslink.cn/o/…"/></label><div className="creator-link-actions"><button type="button" disabled={!draft.profile_url.trim()} onClick={()=>void identify()}><RefreshCw size={14}/>{identifying?'正在识别…':'识别主页'}</button><small>支持 App 分享文字、短链接和完整主页地址。</small></div>{linkHint&&<small className="creator-link-hint" role="status">{linkHint}</small>}</div>}
@@ -94,7 +94,7 @@ function ProfileDetails({profile,admin,close,edit,showProducts}: {profile:Creato
   </Modal>;
 }
 
-export default function CreatorLibrary({kind,admin,report,notify,showProducts}: Props) {
+export default function CreatorLibrary({kind,admin,report,notify,showProducts,showNotes}: Props) {
   const owned=kind==='owned';
   const [profiles,setProfiles]=useState<CreatorProfile[]>([]);
   const [accounts,setAccounts]=useState<CreatorProfile[]>([]);
@@ -156,7 +156,7 @@ export default function CreatorLibrary({kind,admin,report,notify,showProducts}: 
           <select aria-label="按账号状态筛选" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">全部状态</option><option value="active">{owned?'运营中':'关注中'}</option><option value="paused">{owned?'暂停运营':'暂不跟进'}</option><option value={owned?'phone':'focus'}>{owned?'已设发布密码':'重点关注'}</option></select>
           {!owned&&accounts.length>0&&<select aria-label="按自有账号筛选" value={accountFilter} onChange={e=>setAccountFilter(e.target.value)}><option value="">全部关联账号</option>{accounts.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>}
         </div>
-        <div className="creator-tool-actions">{owned&&<button onClick={()=>setEntry(true)}><Smartphone size={15}/>手机发布页</button>}<button disabled={loading} onClick={refresh} aria-label="刷新账号列表"><RefreshCw size={15}/><span>刷新</span></button>{admin&&<button className="primary" onClick={()=>setEditing(null)}><Plus size={16}/>{owned?'添加我的账号':'添加博主'}</button>}</div>
+        <div className="creator-tool-actions">{!owned&&<button onClick={()=>showNotes(null)}><RefreshCw size={15}/>笔记采集</button>}{owned&&<button onClick={()=>setEntry(true)}><Smartphone size={15}/>手机发布页</button>}<button disabled={loading} onClick={refresh} aria-label="刷新账号列表"><RefreshCw size={15}/><span>刷新</span></button>{admin&&<button className="primary" onClick={()=>setEditing(null)}><Plus size={16}/>{owned?'添加我的账号':'添加博主'}</button>}</div>
       </div>
       {loadError&&<div className="creator-load-error" role="alert">读取失败：{loadError}<button onClick={refresh}>重试</button></div>}
       {loading?<div className="creator-loading" role="status">正在读取账号资料…</div>:profiles.length===0&&!loadError?<Empty title={owned?'先添加你的第一个小红书账号':'把值得研究的同行收进来'} text={owned?'为每台手机设置账号名称和发布页密码，让笔记直接送到对应账号。':'保存博主主页、店铺和关注原因，下次研究选题时直接找到他。'}>{admin&&<button className="primary" onClick={()=>setEditing(null)}><Plus size={16}/>{owned?'添加我的账号':'添加第一个博主'}</button>}</Empty>:filtered.length===0&&!loadError?<Empty title="没有符合条件的账号" text="试试其他关键词，或清空筛选条件。"><button onClick={()=>{setQuery('');setFilter('all');setNiche('');setAccountFilter('');}}>清空筛选</button></Empty>:
@@ -166,7 +166,7 @@ export default function CreatorLibrary({kind,admin,report,notify,showProducts}: 
           <dl className="creator-card-meta"><div><dt>店铺</dt><dd>{profile.shop_name||'未关联店铺'}</dd></div><div><dt>{owned?'待发布':'用于研究'}</dt><dd>{owned?`${profile.pending_notes||0} 篇笔记`:(profile.account_name||'暂未关联自有账号')}</dd></div></dl>
           <p className={'creator-card-note '+(!profile.notes?'placeholder':'')}>{profile.notes||(owned?'可在资料中记录运营安排。':'可记录值得研究的选题和关注原因。')}</p>
           {owned&&<button className="creator-phone-link" onClick={()=>profile.publish_enabled?setEntry(true):admin?setEditing(profile):setDetails(profile)}><Smartphone size={15}/>{profile.publish_enabled?'手机登录领取笔记':'请先设置手机发布密码'}<ArrowUpRight size={14}/></button>}
-          <div className="creator-card-footer"><button className="creator-detail-button" onClick={()=>setDetails(profile)}>查看资料<ArrowUpRight size={14}/></button><div>{profile.profile_url&&<a href={profile.profile_url} target="_blank" rel="noopener noreferrer" aria-label={'打开'+profile.name+'的小红书主页'} title="打开小红书主页"><ExternalLink size={16}/></a>}{admin&&<><button onClick={()=>setEditing(profile)} aria-label={'编辑'+profile.name} title="编辑资料"><Pencil size={16}/></button><button disabled={pending!==null} onClick={()=>void remove(profile)} aria-label={'删除'+profile.name} title="删除资料"><Trash2 size={16}/></button></>}</div></div>
+          {!owned&&<button className="creator-phone-link" onClick={()=>showNotes(profile)}><Bookmark size={15}/>查看采集笔记<ArrowUpRight size={14}/></button>}<div className="creator-card-footer"><button className="creator-detail-button" onClick={()=>setDetails(profile)}>查看资料<ArrowUpRight size={14}/></button><div>{profile.profile_url&&<a href={profile.profile_url} target="_blank" rel="noopener noreferrer" aria-label={'打开'+profile.name+'的小红书主页'} title="打开小红书主页"><ExternalLink size={16}/></a>}{admin&&<><button onClick={()=>setEditing(profile)} aria-label={'编辑'+profile.name} title="编辑资料"><Pencil size={16}/></button><button disabled={pending!==null} onClick={()=>void remove(profile)} aria-label={'删除'+profile.name} title="删除资料"><Trash2 size={16}/></button></>}</div></div>
         </article>)}</div>}
       {!loading&&profiles.length>0&&<div className="creator-list-footer"><span>显示 {filtered.length} / {profiles.length} 个{owned?'账号':'博主'}</span><span>{admin?'团队共享 · 管理员可编辑':'团队共享 · 当前为只读访问'}</span></div>}
     </div>

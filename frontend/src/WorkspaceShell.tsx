@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Archive, ChevronRight, CircleAlert, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, ScrollText, Send, Settings, Store, UsersRound, X } from 'lucide-react';
+import { BookOpen, Archive, ChevronRight, CircleAlert, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, ScrollText, Send, Settings, Store, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Status, User } from './types';
 import { num } from './api';
@@ -8,7 +8,7 @@ import { num } from './api';
 type NavItem = {id:string;label:string;icon:LucideIcon;admin?:boolean};
 const groups:{label:string;items:NavItem[]}[]=[
   {label:'概览',items:[{id:'home',label:'工作台',icon:LayoutDashboard}]},
-  {label:'小红书运营',items:[{id:'bloggers',label:'博主竞品库',icon:UsersRound},{id:'board',label:'竞品监控',icon:Radar},{id:'pending',label:'待发布笔记',icon:Send},{id:'accounts',label:'我的账号',icon:CircleUserRound}]},
+  {label:'小红书运营',items:[{id:'bloggers',label:'博主竞品库',icon:UsersRound},{id:'collection',label:'笔记采集',icon:BookOpen},{id:'board',label:'商品监控',icon:Radar},{id:'pending',label:'待发布笔记',icon:Send},{id:'accounts',label:'我的账号',icon:CircleUserRound}]},
   {label:'商品管理',items:[{id:'add',label:'添加商品',icon:Plus,admin:true},{id:'shops',label:'店铺分析',icon:Store},{id:'failed',label:'采集失败',icon:CircleAlert},{id:'delisted',label:'下架商品',icon:Archive}]},
   {label:'系统',items:[{id:'settings',label:'系统设置',icon:Settings,admin:true},{id:'logs',label:'运行日志',icon:ScrollText}]},
 ];

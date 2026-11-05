@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import accounts, analytics, security, wecom, publishing, profile_links
+from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking
 from .timeutil import now, stamp
 
 
@@ -164,6 +164,8 @@ class Application:
         if path.startswith('/api/publish/'):
             return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
+        if path.startswith('/api/xhs/'):
+            return 200, note_tracking.route(self, user, method, path, q, body), []
         if path == '/api/notes' or path.startswith(('/api/note-', '/api/note-images/')):
             return publishing.desktop(self, user, method, path, q, body)
         if method == 'POST' and path == '/api/bloggers-resolve':
