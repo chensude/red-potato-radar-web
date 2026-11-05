@@ -59,6 +59,7 @@ def save(db, body, user_id):
     title = text(body, 'title', 200, True)
     content = text(body, 'body', 20000)
     comment = text(body, 'comment', 5000)
+    copy_text = text(body, 'copy_text', 20000) if 'copy_text' in body else None
     account = positive(body.get('account_id'))
     note_id = body.get('id')
     if note_id is not None:
@@ -87,11 +88,11 @@ def save(db, body, user_id):
             if not row or (row['note_id'] is not None and row['note_id'] != note_id) or (row['note_id'] is None and row['uploaded_by'] != user_id):
                 raise ValueError('部分图片已失效或属于其他笔记，请重新上传')
         if note_id is None:
-            note_id = c.execute('''INSERT INTO publish_notes(account_id,title,body,comment,created_at,updated_at)
-                VALUES (?,?,?,?,?,?)''', (account, title, content, comment, at, at)).lastrowid
+            note_id = c.execute('''INSERT INTO publish_notes(account_id,title,body,comment,copy_text,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?)''', (account, title, content, comment, copy_text or '', at, at)).lastrowid
         else:
-            c.execute('''UPDATE publish_notes SET account_id=?,title=?,body=?,comment=?,updated_at=?,version=version+1
-                WHERE id=?''', (account, title, content, comment, at, note_id))
+            c.execute('''UPDATE publish_notes SET account_id=?,title=?,body=?,comment=?,copy_text=?,updated_at=?,version=version+1
+                WHERE id=?''', (account, title, content, comment, old['copy_text'] if copy_text is None else copy_text, at, note_id))
         if images:
             c.execute('DELETE FROM publish_images WHERE note_id=? AND id NOT IN (' + ','.join('?' for _ in images) + ')', [note_id, *images])
         else:

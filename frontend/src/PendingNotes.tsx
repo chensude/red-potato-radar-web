@@ -13,11 +13,11 @@ export function PhoneEntry({close}:{close:()=>void}) {
 
 function NoteEditor({note,accounts,close,saved}:{note?:PublishNote;accounts:CreatorProfile[];close:()=>void;saved:()=>void}) {
   const [title,setTitle]=useState(note?.title||'');const [body,setBody]=useState(note?.body||'');
-  const [comment,setComment]=useState(note?.comment||'');const [account,setAccount]=useState(String(note?.account_id||''));
+  const [copyText,setCopyText]=useState(note?.copy_text||'');const [comment,setComment]=useState(note?.comment||'');const [account,setAccount]=useState(String(note?.account_id||''));
   const [images,setImages]=useState<PublishImage[]>(note?.images||[]);const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');const [progress,setProgress]=useState('');
-  const baseline=useRef(JSON.stringify({title:note?.title||'',body:note?.body||'',comment:note?.comment||'',account:String(note?.account_id||''),images:note?.images||[]}));
-  const changed=JSON.stringify({title,body,comment,account,images})!==baseline.current;
+  const baseline=useRef(JSON.stringify({title:note?.title||'',body:note?.body||'',comment:note?.comment||'',copyText:note?.copy_text||'',account:String(note?.account_id||''),images:note?.images||[]}));
+  const changed=JSON.stringify({title,body,comment,copyText,account,images})!==baseline.current;
   const target=accounts.find(a=>String(a.id)===account);
   function cancel(){if(busy)return;if(changed&&!window.confirm('还有未保存的笔记，确认关闭？'))return;close();}
   async function upload(files:FileList|null){
@@ -36,7 +36,7 @@ function NoteEditor({note,accounts,close,saved}:{note?:PublishNote;accounts:Crea
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);setProgress('');}
   }
   function move(index:number,offset:number){setImages(old=>{const next=[...old];[next[index],next[index+offset]]=[next[index+offset]!,next[index]!];return next;});}
-  async function submit(){if(busy)return;setBusy(true);setError('');try{await api('/note-save',{id:note?.id,expected_version:note?.version,title,body,comment,account_id:Number(account),images:images.map(image=>image.id)});saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+  async function submit(){if(busy)return;setBusy(true);setError('');try{await api('/note-save',{id:note?.id,expected_version:note?.version,title,body,comment,copy_text:copyText,account_id:Number(account),images:images.map(image=>image.id)});saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
   return <Modal title={note?'编辑待发布笔记':'新建待发布笔记'} close={cancel}><form className="publish-editor" onSubmit={e=>{e.preventDefault();void submit();}}><fieldset disabled={busy}>
     <label>发布账号 <span className="required-mark">*</span><select required value={account} onChange={e=>setAccount(e.target.value)}><option value="">选择要在哪台手机发布</option>{accounts.filter(a=>a.status==='active'||a.id===note?.account_id).map(a=><option value={a.id} key={a.id}>{a.name}{a.status==='paused'?'（已暂停）':''}</option>)}</select></label>
     {target&&!target.publish_enabled&&<p className="publish-warning">这个账号还没设置发布页密码，请先在“我的账号”中设置，手机才能登录。</p>}
@@ -45,6 +45,7 @@ function NoteEditor({note,accounts,close,saved}:{note?:PublishNote;accounts:Crea
     <div className="publish-upload-heading"><strong>笔记图片 <small>{images.length}/18</small></strong><label className="button-link"><ImagePlus size={16}/>添加图片<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={e=>{void upload(e.target.files);e.target.value='';}}/></label></div>
     <p className="publish-help">支持 JPG、PNG、WebP，单张最多8MB；按下方顺序发送给手机。</p>
     <div className="publish-image-grid">{images.map((image,index)=><div key={image.id}><img src={image.url} alt={'笔记图片'+(index+1)}/><span>{index+1}</span><div><button type="button" disabled={index===0} aria-label={'图片'+(index+1)+'前移'} onClick={()=>move(index,-1)}><ArrowUp size={14}/></button><button type="button" disabled={index===images.length-1} aria-label={'图片'+(index+1)+'后移'} onClick={()=>move(index,1)}><ArrowDown size={14}/></button><button type="button" aria-label={'移除图片'+(index+1)} onClick={()=>setImages(old=>old.filter(i=>i.id!==image.id))}><X size={14}/></button></div></div>)}</div>
+    <label>文案（单独复制，可选）<textarea rows={4} maxLength={20000} value={copyText} onChange={e=>setCopyText(e.target.value)} placeholder="与正文不同、需要单独复制的文案填在这里；不需要可留空"/></label>
     <label>评论区文案<textarea rows={3} maxLength={5000} value={comment} onChange={e=>setComment(e.target.value)} placeholder="例如补充说明、准备放在评论区的商品链接"/></label>
   </fieldset>{progress&&<p role="status">{progress}</p>}{error&&<p className="creator-error" role="alert">{error}</p>}<div className="creator-form-footer"><button type="button" disabled={busy} onClick={cancel}>取消</button><button className="primary" disabled={busy}><Check size={16}/>{busy?'正在处理…':'保存到待发布'}</button></div></form></Modal>;
 }
@@ -59,7 +60,7 @@ export default function PendingNotes({admin,notify,report}:{admin:boolean;notify
   useEffect(()=>{let alive=true;setLoading(true);setError('');Promise.all([api<{notes:PublishNote[]}>('/notes'),api<{profiles:CreatorProfile[]}>('/accounts')]).then(([n,a])=>{if(alive){setNotes(n.notes);setAccounts(a.profiles);}}).catch(e=>{if(alive)setError(e instanceof Error?e.message:String(e));}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[revision]);
   // Refresh after the operator returns from another tab or a phone has updated the queue.
   useEffect(()=>{const visible=()=>{if(document.visibilityState==='visible')refresh();};document.addEventListener('visibilitychange',visible);return()=>document.removeEventListener('visibilitychange',visible);},[]);
-  const filtered=notes.filter(n=>(!account||String(n.account_id)===account)&&(!state||n.status===state)&&[n.title,n.body,n.account_name].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered=notes.filter(n=>(!account||String(n.account_id)===account)&&(!state||n.status===state)&&[n.title,n.body,n.copy_text,n.account_name].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   async function change(note:PublishNote,remove=false){
     const target=note.status==='pending'?'published':'pending';
     if(!window.confirm(remove?'确认删除这篇笔记和图片？':target==='published'?'确认已经在小红书发布了这篇笔记？':'恢复待发布后，对应手机会再次看到这篇笔记，确认恢复？'))return;
@@ -72,6 +73,6 @@ export default function PendingNotes({admin,notify,report}:{admin:boolean;notify
     </div><p className="publish-help">这是电脑与手机之间的内容交接列表；在小红书发布后，请由手机或后台标记“已发布”。</p>
     {editing!==undefined&&<NoteEditor key={editing?.id??'new'} note={editing??undefined} accounts={accounts} close={()=>setEditing(undefined)} saved={()=>{setEditing(undefined);notify('笔记已加入待发布列表');refresh();}}/>}
     {entry&&<PhoneEntry close={()=>setEntry(false)}/>}
-    {detail&&<Modal title="笔记预览" close={()=>setDetail(null)}><h3>{detail.title}</h3><p className="publish-help">{detail.account_name||'账号待分配'} · {detail.status==='pending'?'待发布':'已发布'}</p><pre className="publish-preview-body">{detail.body||'未填写正文'}</pre><div className="publish-preview-images">{detail.images.map(image=><img src={image.url} key={image.id} alt="笔记图片"/>)}</div>{detail.comment&&<><h4>评论区文案</h4><pre className="publish-preview-body">{detail.comment}</pre></>}{admin&&detail.status==='pending'&&<button onClick={()=>{setEditing(detail);setDetail(null);}}><Pencil size={15}/>编辑笔记</button>}</Modal>}
+    {detail&&<Modal title="笔记预览" close={()=>setDetail(null)}><h3>{detail.title}</h3><p className="publish-help">{detail.account_name||'账号待分配'} · {detail.status==='pending'?'待发布':'已发布'}</p><pre className="publish-preview-body">{detail.body||'未填写正文'}</pre><div className="publish-preview-images">{detail.images.map(image=><img src={image.url} key={image.id} alt="笔记图片"/>)}</div>{detail.copy_text&&<><h4>文案</h4><pre className="publish-preview-body">{detail.copy_text}</pre></>}{detail.comment&&<><h4>评论区文案</h4><pre className="publish-preview-body">{detail.comment}</pre></>}{admin&&detail.status==='pending'&&<button onClick={()=>{setEditing(detail);setDetail(null);}}><Pencil size={15}/>编辑笔记</button>}</Modal>}
   </section>;
 }

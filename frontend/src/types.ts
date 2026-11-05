@@ -58,7 +58,7 @@ export interface CreatorProfile {
 export interface PublishImage { id: string; url: string }
 export interface PublishNote {
   id: number; account_id: number | null; account_name: string | null; account_status: string | null;
-  publish_enabled: number; title: string; body: string; comment: string;
+  publish_enabled: number; title: string; body: string; copy_text: string; comment: string;
   status: 'pending' | 'published'; source: string; version: number;
   created_at: string; updated_at: string; published_at: string | null; images: PublishImage[];
 }

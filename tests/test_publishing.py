@@ -166,6 +166,28 @@ class PublishingTest(unittest.TestCase):
         cookie, _ = self.login(a['name'])
         self.assertEqual(self.call('/api/publish/images/' + image, cookie=cookie)['body'], self.png)
 
+    def test_separate_copy_text_persists_and_old_clients_do_not_clear_it(self):
+        a = self.own('手机A')
+        note = self.note(a, body='原始正文', copy_text='单独的发布文案')
+        cookie, _ = self.login(a['name'])
+        mobile = self.call('/api/publish/notes', cookie=cookie)['body']['notes'][0]
+        self.assertEqual((mobile['body'], mobile['copy_text']), ('原始正文', '单独的发布文案'))
+        legacy = {k:v for k,v in note.items() if k!='copy_text'}
+        result = self.request('note-save', {**legacy, 'images': [], 'expected_version': note['version']})
+        self.assertEqual(result['status'], 200)
+        self.assertEqual(result['body']['note']['copy_text'], '单独的发布文案')
+        self.assertEqual(self.request('note-save', {'account_id':a['id'],'title':'无效','copy_text':None})['status'], 400)
+        self.assertEqual(self.request('note-save', {'account_id':a['id'],'title':'过长','copy_text':'x'*20001})['status'], 400)
+
+    def test_version_four_database_migrates_without_rewriting_existing_content(self):
+        a = self.own('手机A')
+        note = self.note(a, body='升级前正文', comment='升级前评论')
+        self.db.execute('ALTER TABLE publish_notes DROP COLUMN copy_text')
+        self.db.execute('PRAGMA user_version=4')
+        Database(self.db.path)
+        saved = self.db.rows('SELECT * FROM publish_notes')[0]
+        self.assertEqual((saved['id'],saved['body'],saved['comment'],saved['copy_text']), (note['id'],'升级前正文','升级前评论',''))
+
 
 if __name__ == '__main__':
     unittest.main()

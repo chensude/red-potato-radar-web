@@ -111,6 +111,7 @@ class Database:
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
+                "publish_notes": {"copy_text": "TEXT NOT NULL DEFAULT ''"},
                 "products": {"shop_name": "TEXT", "shop_id": "TEXT", "cover": "TEXT",
                     "active": "INTEGER DEFAULT 1", "created_at": "TEXT", "last_error": "TEXT",
                     "delisted_at": "TEXT", "delisted_reason": "TEXT", "last_failed_at": "TEXT",
@@ -136,7 +137,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=4")
+            c.execute("PRAGMA user_version=5")
 
     def rows(self, sql, args=()):
         with self.connect() as c:
