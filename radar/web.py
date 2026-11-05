@@ -164,6 +164,11 @@ class Application:
             if path == "/api/shops": return 200, {"shops": analytics.shops(self.db)}, []
             if path == "/api/series":
                 return 200, analytics.series(self.db, pid=q.get("product"), shop=q.get("shop"), day=q.get("day"), days=q.get("days", 7)), []
+            if path == '/api/sales-audit':
+                pid = q.get('product', '')
+                if not re.fullmatch(r'[a-f0-9]{24}', pid): raise ValueError('商品 ID 格式不正确')
+                if not self.db.rows('SELECT id FROM products WHERE id=?', (pid,)): raise HTTPError(404, '商品不存在')
+                return 200, analytics.sales_audit(self.db, pid), []
             if path == "/api/duplicates": return 200, {"groups": analytics.duplicate_groups(self.db)}, []
             if path == "/api/jobs":
                 job = self.worker.jobs.get(q.get("id"))
@@ -227,7 +232,7 @@ class Application:
                     counts[state] += 1
                     continue
                 if not self.db.add_pending(r["id"]): counts["duplicate"] += 1; continue
-                if state == "success": self.db.save_sample(r["id"], r["data"], r["captured_at"], r["method"])
+                if state == "success": self.db.save_sample(r["id"], r["data"], r["captured_at"], r["method"], observed_at=r["captured_at"])
                 elif state == "delisted": self.db.delist(r["id"], r["error"])
                 # Pending first samples deliberately carry no invented snapshot or sale count.
                 counts[state] += 1

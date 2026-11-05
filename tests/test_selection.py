@@ -30,7 +30,7 @@ class SelectionTest(unittest.TestCase):
 
     def add(self, sold, dt, pid=PID, price=1.99):
         self.db.add_pending(pid)
-        self.db.save_sample(pid, {'title':'测试商品', 'shop_name':'测试店铺', 'shop_id':'shop1', 'sold':sold, 'price':price}, stamp(dt), 'test', 'formal')
+        self.db.save_sample(pid, {'title':'测试商品', 'shop_name':'测试店铺', 'shop_id':'shop1', 'sold':sold, 'price':price}, stamp(dt), 'test', 'formal', observed_at=stamp(dt))
 
     def metric(self):
         return analytics.metrics(analytics.prepare(self.db.rows('SELECT * FROM snapshots WHERE product_id=?', (PID,))), self.current)
@@ -67,7 +67,8 @@ class SelectionTest(unittest.TestCase):
         result = self.metric()
         self.assertEqual(result['sold'],110)
         self.assertEqual(result['today'],10)
-        self.assertEqual(result['hot_score'],11)
+        self.assertTrue(result['today_suspect'])
+        self.assertIsNone(result['hot_score'])
 
     def test_completed_daily_trend_excludes_today(self):
         sold = 100

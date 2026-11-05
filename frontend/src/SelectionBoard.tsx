@@ -5,6 +5,7 @@ import { api } from './api';
 import { Modal } from './components';
 import ProductTable from './SelectionTable';
 import type { SortKey } from './SelectionTable';
+import SalesAudit from './SalesAudit';
 import { defaultFilters, matchesSelection, quadrants, stages } from './selection';
 import type { Preset, SelectionFilters } from './selection';
 
@@ -20,7 +21,7 @@ export default function SelectionBoard({products,loading,admin,query,setQuery,se
   const [preset,setPreset]=useState<Preset>('all');const [filters,setFilters]=useState(storedFilters);
   const [expanded,setExpanded]=useState(false);const [full,setFull]=useState(false);
   const [sort,setSort]=useState<SortKey>('today');const [ascending,setAscending]=useState(false);
-  const [research,setResearch]=useState<Product|null>(null);const [busy,setBusy]=useState(false);
+  const [research,setResearch]=useState<Product|null>(null);const [audit,setAudit]=useState<Product|null>(null);const [busy,setBusy]=useState(false);
   const searched=products.filter(p=>`${p.title} ${p.shop_name||''} ${p.id} ${p.research_note||''}`.toLowerCase().includes(query.toLowerCase()));
   const filtered=searched.filter(p=>matchesSelection(p,preset,filters));
   const counts={all:searched.filter(p=>matchesSelection(p,'all',filters)).length,new:searched.filter(p=>matchesSelection(p,'new',filters)).length,growing:searched.filter(p=>matchesSelection(p,'growing',filters)).length,focus:searched.filter(p=>matchesSelection(p,'focus',filters)).length};
@@ -37,9 +38,10 @@ export default function SelectionBoard({products,loading,admin,query,setQuery,se
     {preset==='new'&&<p className="preset-description">新晋候选：今日销量至少 {filters.minSales||30} 单、爆品值不高于 {filters.maxHot||30}，且今日有零点基线。默认按商品价值排序；这只是待研究名单。</p>}
     {preset==='growing'&&<p className="preset-description">最近三个已结束的自然日销量依次上升，三天均有完整基线。今天尚未结束，不参与连涨判断。</p>}
     <div className="panel selection-panel"><div className="table-tools"><div className="toolbar"><input className="search" value={query} onChange={e=>{setQuery(e.target.value);select(new Set());}} placeholder="搜索商品、店铺、ID 或研究备注" aria-label="搜索选品商品"/>{selected.size>0&&<span className="hint-text">已选 {selected.size} 项</span>}{admin&&selected.size>0&&<button className="small danger" onClick={()=>void remove([...selected])}>删除选中</button>}</div><div className="toolbar"><span className="list-count">{loading?'正在读取…':`${filtered.length} / ${products.length} 个商品`}</span><button className="small" onClick={onExcluded}>超上限档案</button><button className="small" onClick={()=>setFull(v=>!v)}>{full?'收起扩展字段':'全部数据列'}</button><button className="small" onClick={refresh}>刷新</button></div></div>
-      <ProductTable products={filtered} mode="board" selected={selected} select={select} detail={detail} sort={sort} ascending={ascending} setSort={key=>{if(sort===key)setAscending(v=>!v);else{setSort(key);setAscending(key==='hot_score');}}} context={context} add={products.length===0&&admin?add:undefined} research={p=>setResearch(p)} focus={admin?p=>void save({...p,is_focus:p.is_focus?0:1}):undefined} focusBusy={busy} full={full} thresholds={filters}/>
+      <ProductTable products={filtered} mode="board" selected={selected} select={select} detail={detail} sort={sort} ascending={ascending} setSort={key=>{if(sort===key)setAscending(v=>!v);else{setSort(key);setAscending(key==='hot_score');}}} context={context} add={products.length===0&&admin?add:undefined} research={p=>setResearch(p)} audit={p=>setAudit(p)} focus={admin?p=>void save({...p,is_focus:p.is_focus?0:1}):undefined} focusBusy={busy} full={full} thresholds={filters}/>
       <div className="panel-bottom"><span>双击查看历史 · 星标重点关注 · 点击表头排序 · 横向滚动查看完整字段</span><span>按{({today:'今日销量',yesterday:'昨日销量',hour:'上小时销量',sold:'累计已售',hot_score:'爆品值',value_score:'商品价值',amount:'今日试算',avg3:'近3日日均',growth_days:'连续增长'} as Record<SortKey,string>)[sort]}{ascending?'升序':'降序'}</span></div></div>
-    <p className="method-note selection-method">* 表示今日缺少零点基线：分数可查看，但默认不进入新晋候选。“—”表示数据不足或今日尚无成交。今日试算按当前价格估算，不代表实际成交额。选品分类按你设置的分界计算。</p>
+    <p className="method-note selection-method">* 表示今日缺少零点基线：分数可查看，但默认不进入新晋候选。“—”表示数据不足或今日尚无成交。点击今日数字查看起止读数；公开已售增量不是卖家支付订单数。今日试算按当前价格估算，不代表实际成交额。选品分类按你设置的分界计算。</p>
+    {audit&&<Modal title="已售增量计算依据" close={()=>setAudit(null)}><h3>{audit.title}</h3><SalesAudit id={audit.id}/></Modal>}
     {research&&<Modal title="选品跟进记录" close={()=>setResearch(null)}><div className="research-heading"><div><h3>{research.title}</h3><p>{research.shop_name||'未知店铺'} · {research.id}</p></div><span className="badge">团队共享记录</span></div><form className="research-form" onSubmit={e=>{e.preventDefault();void save(research);}}><label>跟进阶段<select disabled={!admin} value={research.research_status||'observing'} onChange={e=>setResearch({...research,research_status:e.target.value as Product['research_status']})}>{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label><label className="inline"><input type="checkbox" disabled={!admin} checked={!!research.is_focus} onChange={e=>setResearch({...research,is_focus:e.target.checked?1:0})}/>设为重点关注</label><label>研究备注<textarea disabled={!admin} maxLength={2000} rows={6} value={research.research_note||''} onChange={e=>setResearch({...research,research_note:e.target.value})} placeholder="记录人群需求、产品差异、制作成本和下一步测试计划…"/></label><small>{(research.research_note||'').length}/2000 字 · 暂不跟进只改变阶段，仍会继续监控</small><div className="toolbar">{admin&&<button className="primary" disabled={busy}><Save size={14}/>保存记录</button>}<button type="button" onClick={()=>setResearch(null)}><X size={14}/>关闭</button></div></form></Modal>}
   </section>;
 }

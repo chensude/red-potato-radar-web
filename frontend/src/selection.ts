@@ -17,7 +17,7 @@ export function quadrant(p:Product, filters:SelectionFilters) {
 }
 export function matchesSelection(p:Product, preset:Preset, f:SelectionFilters) {
   if(f.completeOnly&&p.score_partial)return false;
-  if(preset==='new'&&(p.score_partial||p.today==null||p.today<(numeric(f.minSales)??30)||p.hot_score==null||p.hot_score>(numeric(f.maxHot)??30)))return false;
+  if(preset==='new'&&(p.score_partial||p.today_suspect||p.today==null||p.today<(numeric(f.minSales)??30)||p.hot_score==null||p.hot_score>(numeric(f.maxHot)??30)))return false;
   if(preset==='growing'&&(p.growth_days==null||p.growth_days<2))return false;
   if(preset==='focus'&&!p.is_focus)return false;
   const ranges:[number|null,string,boolean][]=[[p.today,f.minSales,true],[p.hot_score,f.maxHot,false],[p.value_score,f.minValue,true],[p.price,f.minPrice,true],[p.price,f.maxPrice,false]];

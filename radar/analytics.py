@@ -19,7 +19,8 @@ def recent_trend(rows, midnight, current):
     for offset in range(7, 0, -1):
         start = midnight - timedelta(days=offset)
         delta = day_delta(rows, start, current)
-        days.append({"date": start.date().isoformat(), "sales": delta["sales"] if not delta["partial"] else None})
+        trustworthy = not delta['partial'] and not delta_evidence(rows, delta)['suspect']
+        days.append({"date": start.date().isoformat(), "sales": delta["sales"] if trustworthy else None})
     values = [day["sales"] for day in days]
     def average(window):
         return round(sum(window) / len(window), 2) if all(n is not None for n in window) else None
@@ -78,6 +79,44 @@ def day_delta(rows, start, current):
     return difference(base, end, partial)
 
 
+def delta_evidence(rows, delta):
+    base = next((row for row in rows if row['captured_at'] == delta['from']), None)
+    end = next((row for row in rows if row['captured_at'] == delta['to']), None)
+    selected = [row for row in rows if base and end and base['dt'] <= row['dt'] <= end['dt']]
+    regression = any(row.get('raw_sold') is not None and row['raw_sold'] < row['sold'] for row in selected)
+    delayed = False
+    if base and base.get('kind') == 'formal' and base.get('observed_at'):
+        delayed = (parse(base['observed_at']) - base['dt']).total_seconds() > 120
+    return {'from': delta['from'], 'to': delta['to'], 'start_sold': base['sold'] if base else None,
+            'end_sold': end['sold'] if end else None, 'start_raw': base.get('raw_sold') if base else None,
+            'end_raw': end.get('raw_sold') if end else None, 'partial': delta['partial'],
+            'raw_regression': regression, 'delayed_baseline': delayed,
+            'suspect': regression or delayed}
+
+
+def sales_audit(db, pid, current=None):
+    current = current or now()
+    midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = [row for row in prepare(db.rows('SELECT * FROM snapshots WHERE product_id=? ORDER BY captured_at', (pid,))) if row['dt'] <= current]
+    delta = day_delta(rows, midnight, current)
+    basis = delta_evidence(rows, delta)
+    relevant = [row for row in rows if midnight <= row['dt'] <= current]
+    warnings = []
+    if delta['partial']: warnings.append('缺少零点基线，显示的是今天已观察时段的累计已售增量，不是完整今日订单数。')
+    if basis['raw_regression']: warnings.append('区间内原始已售读数低于历史高水位，存在回退读数，增量与评分需要核对。')
+    if basis['delayed_baseline']: warnings.append('基线记录时间晚于归属整点超过2分钟，不能视为精确零点读数。')
+    if any(row.get('raw_sold') is None for row in relevant): warnings.append('部分旧记录没有保留原始读数，只能核对当时保存的统计高水位。')
+    if delta['sales'] is None: warnings.append('不足两条有效快照，暂时无法计算增量。')
+    visible = relevant if len(relevant) <= 200 else [relevant[0], *relevant[-199:]]
+    records = [{key: row.get(key) for key in ('captured_at', 'observed_at', 'raw_sold', 'sold', 'method', 'kind')} for row in visible]
+    return {'product_id': pid, 'day': midnight.date().isoformat(), 'time_zone': 'Asia/Shanghai',
+            'data_time': stamp(current), 'source': '公开商品接口 priceH5.itemAnalysisDataText',
+            'definition': '公开累计已售的快照差值，未按SKU/规格拆分，不能据此认定为某个规格的支付订单数。',
+            'sales': delta['sales'], 'basis': basis, 'records': records, 'total_records': len(relevant),
+            'truncated': len(relevant) > 200, 'warnings': warnings,
+            'formula': f"{basis['end_sold']} - {basis['start_sold']} = {delta['sales']}" if delta['sales'] is not None else None}
+
+
 def metrics(rows, current=None):
     current = current or now()
     rows = [row for row in rows if row['dt'] <= current]
@@ -87,12 +126,15 @@ def metrics(rows, current=None):
     yesterday = day_delta(rows, midnight - timedelta(days=1), current)
     hour_end = current.replace(minute=0, second=0, microsecond=0)
     hour = difference(exact(rows, hour_end - timedelta(hours=1)), exact(rows, hour_end))
+    basis = delta_evidence(rows, today)
+    scores = selection_scores(latest.get('sold'), today['sales'], latest.get('price')) if not basis['suspect'] else {'hot_score': None, 'value_score': None}
     return {"today": today["sales"], "yesterday": yesterday["sales"], "hour": hour["sales"],
             "today_partial": today["partial"], "yesterday_partial": yesterday["partial"],
             "amount": today["amount"], "sold": latest.get("sold"), "price": latest.get("price"),
             "last_captured": latest.get("observed_at") or latest.get("captured_at"),
-            **selection_scores(latest.get('sold'), today['sales'], latest.get('price')),
-            "score_partial": today['partial'], **recent_trend(rows, midnight, current)}
+            **scores, 'today_basis': basis, 'today_suspect': basis['suspect'],
+            'raw_sold': latest.get('raw_sold'),
+            "score_partial": today['partial'] or basis['suspect'], **recent_trend(rows, midnight, current)}
 
 
 def products(db, keyword="", state="active", shop=None):

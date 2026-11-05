@@ -7,6 +7,7 @@ test('new candidate uses minimum volume, hot score and a complete midnight basel
   assert.equal(matchesSelection(product,'new',defaultFilters),true);
   assert.equal(matchesSelection({...product,today:1},'new',defaultFilters),false);
   assert.equal(matchesSelection({...product,score_partial:true},'new',defaultFilters),false);
+  assert.equal(matchesSelection({...product,today_suspect:true},'new',defaultFilters),false);
   assert.equal(matchesSelection({...product,hot_score:null},'new',defaultFilters),false);
 });
 test('numeric filters combine rather than replace each other',()=>{

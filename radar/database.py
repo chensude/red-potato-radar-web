@@ -133,7 +133,7 @@ class Database:
             c.execute("DELETE FROM deleted_products WHERE id=?", (pid,))
         return True
 
-    def save_sample(self, pid, data, captured_at, method, kind="manual"):
+    def save_sample(self, pid, data, captured_at, method, kind="manual", observed_at=None):
         with self.connect() as c:
             p = c.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
             if not p or not p["active"]:
@@ -152,7 +152,7 @@ class Database:
                 (product_id,captured_at,sold,raw_sold,shop_sold,price,fans,stock_status,deliverable,observed_at,method,kind)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", (pid, captured_at, high, data["sold"], data.get("shop_sold"),
                 data.get("price"), data.get("fans"), str(data.get("stock_status", "")), data.get("deliverable"),
-                stamp(), method, kind))
+                observed_at or stamp(), method, kind))
         return "success"
 
     def delist(self, pid, reason):

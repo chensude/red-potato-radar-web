@@ -201,7 +201,8 @@ class Worker:
             try:
                 data, method = collector.collect(pid)
                 collector.check()  # Never commit an obsolete round after an in-flight response.
-                result = self.db.save_sample(pid, data, job["slot"] if job["formal"] else stamp(), method, "formal" if job["formal"] else "manual")
+                observed = stamp()
+                result = self.db.save_sample(pid, data, job["slot"] if job["formal"] else observed, method, "formal" if job["formal"] else "manual", observed_at=observed)
                 consecutive = 0
                 failures.pop(pid, None)
                 self.db.log("success", method, "采集成功" if result == "success" else "累计已售超过10000，已停止监控", pid)
