@@ -26,3 +26,17 @@ export function matchesSelection(p:Product, preset:Preset, f:SelectionFilters) {
   return !f.quadrant||quadrant(p,f)===f.quadrant;
 }
 export const score = (value:number|null|undefined) => value==null?'—':value>0&&value<0.01?'<0.01':value.toLocaleString('zh-CN',{maximumFractionDigits:2,minimumFractionDigits:2});
+
+export function salesLabel(p:Product) {
+  if(p.today_manual)return '人工校准';
+  if(p.today_recovered)return '曾回退·已恢复';
+  if(p.today_basis?.delayed_baseline)return '基线时间待核对';
+  if(p.today_suspect)return '读数回退待恢复';
+  return p.today_partial?'仅观察时段':'公开已售增量';
+}
+export function salesHint(p:Product) {
+  if(p.today_recovered)return '接口已售读数曾低于历史高水位，目前已恢复。今日增量不重复计算恢复部分，选品评分仅作参考。';
+  if(p.today_basis?.delayed_baseline)return '起始基线采集延迟，选品评分暂时暂停。';
+  if(p.today_suspect)return '接口原始已售读数仍低于历史高水位，等待恢复后显示参考评分。';
+  return p.today_manual?'今日数据经过人工校准，后续新增继续累加。':'公开已售快照之差，不等于卖家后台支付订单数。';
+}

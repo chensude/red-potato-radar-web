@@ -6,7 +6,7 @@ export interface Product {
   today: number | null; yesterday: number | null; hour: number | null; sold: number | null;
   amount: number | null; price: number | null; last_captured: string | null;
   today_partial: boolean; yesterday_partial: boolean; status: string;
-  today_suspect: boolean; today_manual: boolean; raw_sold: number | null;
+  today_suspect: boolean; today_manual: boolean; today_recovered: boolean; raw_sold: number | null;
   today_basis: SalesBasis;
   hot_score: number | null; value_score: number | null; score_partial: boolean;
   avg3: number | null; avg7: number | null; growth_days: number | null;
@@ -19,6 +19,7 @@ export interface SalesBasis {
   from:string|null;to:string|null;start_sold:number|null;end_sold:number|null;
   start_raw:number|null;end_raw:number|null;partial:boolean;raw_regression:boolean;delayed_baseline:boolean;suspect:boolean;
   manual:boolean;
+  raw_recovered:boolean;score_blocked:boolean;
 }
 export interface DailySalesEdit {product_id:string;day:string;sales:number|null;sold:number|null;captured_at:string|null;manual:boolean}
 export interface SalesAuditData {

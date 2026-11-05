@@ -92,6 +92,7 @@ def delta_evidence(rows, delta):
     end = next((row for row in rows if row['captured_at'] == delta['to']), None)
     selected = [row for row in rows if base and end and base['dt'] <= row['dt'] <= end['dt']]
     regression = any(row.get('raw_sold') is not None and row['raw_sold'] < row['sold'] for row in selected)
+    recovered = bool(regression and end and end.get('raw_sold') is not None and end['raw_sold'] >= end['sold'])
     delayed = False
     if base and base.get('kind') == 'formal' and base.get('observed_at'):
         delayed = (parse(base['observed_at']) - base['dt']).total_seconds() > 120
@@ -101,6 +102,7 @@ def delta_evidence(rows, delta):
             'end_sold': end['sold'] if end else None, 'start_raw': None if calibration else base.get('raw_sold') if base else None,
             'end_raw': end.get('raw_sold') if end else None, 'partial': delta['partial'],
             'raw_regression': regression, 'delayed_baseline': delayed,
+            'raw_recovered': recovered, 'score_blocked': delayed or (regression and not recovered),
             'suspect': regression or delayed}
 
 
@@ -114,7 +116,8 @@ def sales_audit(db, pid, current=None):
     warnings = []
     if basis['manual']: warnings.append('今日增量经过人工校准；等效起点为推算值，不是采集到的零点读数。小时快照保持原样。')
     if delta['partial']: warnings.append('缺少零点基线，显示的是今天已观察时段的累计已售增量，不是完整今日订单数。')
-    if basis['raw_regression']: warnings.append('区间内原始已售读数低于历史高水位，存在回退读数，增量与评分需要核对。')
+    if basis['raw_regression']:
+        warnings.append('区间内原始已售读数曾低于历史高水位，目前已恢复；恢复部分不重复计算增量，选品评分仅作参考。' if basis['raw_recovered'] else '当前原始已售读数仍低于历史高水位，暂时暂停选品评分。')
     if basis['delayed_baseline']: warnings.append('基线记录时间晚于归属整点超过2分钟，不能视为精确零点读数。')
     if any(row.get('raw_sold') is None for row in relevant): warnings.append('部分旧记录没有保留原始读数，只能核对当时保存的统计高水位。')
     if delta['sales'] is None: warnings.append('不足两条有效快照，暂时无法计算增量。')
@@ -151,12 +154,13 @@ def metrics(rows, current=None, calibrations=None):
     hour_end = current.replace(minute=0, second=0, microsecond=0)
     hour = difference(exact(rows, hour_end - timedelta(hours=1)), exact(rows, hour_end))
     basis = delta_evidence(rows, today)
-    scores = selection_scores(latest.get('sold'), today['sales'], latest.get('price')) if not basis['suspect'] else {'hot_score': None, 'value_score': None}
+    scores = selection_scores(latest.get('sold'), today['sales'], latest.get('price')) if not basis['score_blocked'] else {'hot_score': None, 'value_score': None}
     return {"today": today["sales"], "yesterday": yesterday["sales"], "hour": hour["sales"],
             "today_partial": today["partial"], "yesterday_partial": yesterday["partial"],
             "amount": today["amount"], "sold": latest.get("sold"), "price": latest.get("price"),
             "last_captured": latest.get("observed_at") or latest.get("captured_at"),
             **scores, 'today_basis': basis, 'today_suspect': basis['suspect'], 'today_manual': basis['manual'],
+            'today_recovered': basis['raw_recovered'] and not basis['delayed_baseline'],
             'raw_sold': latest.get('raw_sold'),
             "score_partial": today['partial'] or basis['suspect'], **recent_trend(rows, midnight, current, calibrations)}
 

@@ -78,6 +78,63 @@ class SalesAuditTest(unittest.TestCase):
         self.assertTrue(result['score_partial'])
         self.assertIsNone(result['value_score'])
 
+    def recovered_samples(self):
+        self.add(1322, self.mid-timedelta(hours=1))
+        self.add(1317, self.mid, kind='formal')
+        self.add(1317, self.mid+timedelta(hours=3), kind='formal')
+        self.add(1322, self.mid+timedelta(hours=4), kind='formal')
+        self.add(1325, self.current, kind='formal')
+        self.db.execute('UPDATE snapshots SET price=19.8')
+        return self.db.rows('SELECT * FROM snapshots ORDER BY captured_at')
+
+    def test_recovered_reading_resumes_scores_without_counting_recovery_as_sales(self):
+        before = self.recovered_samples()
+        result = metrics(prepare(before), self.current)
+        self.assertEqual(result['today'], 3)
+        self.assertEqual(result['sold'], 1325)
+        self.assertAlmostEqual(result['hot_score'], 1325/3, places=4)
+        self.assertAlmostEqual(result['value_score'], 19.8*3*3/1325, places=4)
+        self.assertTrue(result['today_recovered'])
+        self.assertTrue(result['today_suspect'])
+        self.assertTrue(result['score_partial'])
+        self.assertFalse(result['today_basis']['score_blocked'])
+        audit = sales_audit(self.db, PID, self.current)
+        self.assertEqual(audit['formula'], '1325 - 1322 = 3')
+        self.assertTrue(audit['basis']['raw_regression'])
+        self.assertEqual(before, self.db.rows('SELECT * FROM snapshots ORDER BY captured_at'))
+
+    def test_recovery_does_not_use_future_readings_and_new_regression_blocks_again(self):
+        rows = prepare(self.recovered_samples())
+        early = metrics(rows, self.mid+timedelta(hours=3))
+        self.assertFalse(early['today_recovered'])
+        self.assertIsNone(early['hot_score'])
+        self.add(1320, self.current+timedelta(hours=1))
+        late = metrics(prepare(self.db.rows('SELECT * FROM snapshots')), self.current+timedelta(hours=1))
+        self.assertEqual(late['today'], 3)
+        self.assertFalse(late['today_recovered'])
+        self.assertIsNone(late['value_score'])
+
+    def test_recovered_day_stays_out_of_complete_trend_and_delayed_baseline_stays_blocked(self):
+        rows = self.recovered_samples()
+        tomorrow = self.mid+timedelta(days=1)
+        self.add(1325, tomorrow)
+        result = metrics(prepare(self.db.rows('SELECT * FROM snapshots')), tomorrow+timedelta(minutes=1))
+        self.assertEqual(result['complete_days'], 0)
+        self.assertIsNone(result['recent_days'][-1]['sales'])
+        self.db.execute('UPDATE snapshots SET observed_at=? WHERE captured_at=?', (stamp(self.mid+timedelta(minutes=8)), stamp(self.mid)))
+        delayed = metrics(prepare(self.db.rows('SELECT * FROM snapshots')), self.current)
+        self.assertTrue(delayed['today_basis']['raw_recovered'])
+        self.assertTrue(delayed['today_basis']['delayed_baseline'])
+        self.assertFalse(delayed['today_recovered'])
+        self.assertIsNone(delayed['value_score'])
+
+    def test_legacy_missing_latest_raw_reading_does_not_claim_recovery(self):
+        self.recovered_samples()
+        self.db.execute('UPDATE snapshots SET raw_sold=NULL WHERE captured_at=?', (stamp(self.current),))
+        result = metrics(prepare(self.db.rows('SELECT * FROM snapshots')), self.current)
+        self.assertFalse(result['today_recovered'])
+        self.assertIsNone(result['hot_score'])
+
     def test_single_snapshot_is_unknown_not_zero(self):
         self.add(422,self.current)
         audit=sales_audit(self.db,PID,self.current)
