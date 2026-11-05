@@ -1,10 +1,10 @@
-"""Shared creator records. Saving a profile never contacts the external platform."""
+"""Shared creator records. Only resolving share links contacts the official short-link host."""
 import re
 import sqlite3
-from urllib.parse import urlsplit
 
 from .timeutil import stamp
 from . import security
+from .profile_links import resolve_homepage, share_name
 
 
 class ProfileConflict(ValueError):
@@ -32,19 +32,7 @@ SELECT = '''SELECT p.*,a.name account_name,
 def homepage(value):
     if not value:
         return ''
-    try:
-        url = urlsplit(value)
-        match = re.fullmatch(r'/user/profile/([a-fA-F0-9]{24})/?', url.path)
-        valid = (url.scheme in ('http', 'https') and
-                 url.hostname in ('xiaohongshu.com', 'www.xiaohongshu.com') and
-                 url.username is None and url.password is None and
-                 url.port in (None, 443) and match)
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError('请填写小红书完整主页链接，例如 https://www.xiaohongshu.com/user/profile/24位ID；短链请先在浏览器打开后复制主页地址')
-    # The stable profile identity is sufficient; never store share authentication parameters.
-    return 'https://www.xiaohongshu.com/user/profile/' + match.group(1).lower()
+    return resolve_homepage(value)['profile_url']
 
 
 def records(db, kind):
@@ -64,11 +52,12 @@ def save(db, kind, body):
         if not isinstance(value, str) or len(value) > maximum or '\x00' in value:
             raise ValueError(f'{label}最多{maximum}字，且不能包含空字符')
         values[field] = value.strip()
+    if not values['name'] and kind == 'competitor':
+        values['name'] = share_name(values['profile_url'])
     if not values['name']:
         raise ValueError('请填写账号名称')
     if values['platform_id'] and not re.fullmatch(r'[\w.-]{1,64}', values['platform_id']):
         raise ValueError('小红书号请填写账号号码，不要填写昵称、链接或空格')
-    values['profile_url'] = homepage(values['profile_url'])
     status = body.get('status', 'active')
     if status not in ('active', 'paused'):
         raise ValueError('请选择有效的账号状态')
@@ -95,6 +84,7 @@ def save(db, kind, body):
     if not isinstance(password, str):
         raise ValueError('手机发布页密码格式错误')
     hashed = security.password_hash(password, minimum=6) if password and kind == 'owned' else None
+    values['profile_url'] = homepage(values['profile_url'])
     try:
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')

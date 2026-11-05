@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import accounts, analytics, security, wecom, publishing
+from . import accounts, analytics, security, wecom, publishing, profile_links
 from .timeutil import now, stamp
 
 
@@ -166,6 +166,8 @@ class Application:
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
         if path == '/api/notes' or path.startswith(('/api/note-', '/api/note-images/')):
             return publishing.desktop(self, user, method, path, q, body)
+        if method == 'POST' and path == '/api/bloggers-resolve':
+            return 200, profile_links.resolve_homepage(body.get('profile_url', '')), []
         profile_routes = {
             '/api/bloggers': ('competitor', 'list'), '/api/accounts': ('owned', 'list'),
             '/api/bloggers-save': ('competitor', 'save'), '/api/accounts-save': ('owned', 'save'),

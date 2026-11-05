@@ -24,15 +24,32 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [password,setPassword]=useState('');
+  const [identifying,setIdentifying]=useState(false);
+  const [linkHint,setLinkHint]=useState('');
   const owned=kind==='owned';
+  const working=busy||identifying;
   function update<K extends keyof Draft>(key: K,value: Draft[K]) {setDraft(old=>({...old,[key]:value}));}
+  function homepageInput(value:string) {
+    const nickname=value.match(/(?:^|\s)@([^\r\n]{1,80}?)\s+在小红书/)?.[1]?.trim()||'';
+    setDraft(old=>({...old,profile_url:value,name:old.name||nickname}));setLinkHint('');setError('');
+  }
+  async function identify() {
+    if(working)return;
+    setIdentifying(true);setError('');setLinkHint('');
+    try {
+      const result=await api<{profile_url:string;name:string}>('/bloggers-resolve',{profile_url:draft.profile_url});
+      setDraft(old=>({...old,profile_url:result.profile_url,name:old.name||result.name}));
+      setLinkHint('主页已识别，可以保存博主资料。笔记采集尚未接入。');
+    }catch(e){setError(e instanceof Error?e.message:String(e));}
+    finally{setIdentifying(false);}
+  }
   function cancel() {
-    if(busy)return;
+    if(working)return;
     if((password||JSON.stringify(draft)!==JSON.stringify(draftOf(profile)))&&!window.confirm('还有未保存的修改，确认关闭？'))return;
     close();
   }
   async function submit() {
-    if(busy)return;
+    if(working)return;
     setBusy(true);setError('');
     try {
       const result=await api<{profile:CreatorProfile}>(route(kind)+'-save', {...draft,publish_password:password,id:profile?.id,expected_version:profile?.version});
@@ -42,13 +59,13 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
   }
   return <Modal title={(profile?'编辑':'添加')+(owned?'我的账号':'竞品博主')} close={cancel}>
     <form className="creator-form" onSubmit={e=>{e.preventDefault();void submit();}}>
-      <p className="creator-form-intro">{owned?'给每台手机对应的账号设置名称和发布页密码，用来领取它自己的待发布笔记。':'把值得持续研究的同行收进来，记录你关注他的原因。'}</p>
-      <fieldset disabled={busy}>
+      <p className="creator-form-intro">{owned?'给每台手机对应的账号设置名称和发布页密码，用来领取它自己的待发布笔记。':'先保存博主主页和研究备注，笔记采集尚未接入。'}</p>
+      <fieldset disabled={working}>
         <div className="creator-form-grid">
+          {!owned&&<div className="creator-full"><label>小红书主页 / 分享内容<textarea aria-label="小红书主页 / 分享内容" rows={3} maxLength={4096} value={draft.profile_url} onChange={e=>homepageInput(e.target.value)} placeholder="直接粘贴小红书主页分享的整段文字，或 https://xhslink.cn/o/…"/></label><div className="creator-link-actions"><button type="button" disabled={!draft.profile_url.trim()} onClick={()=>void identify()}><RefreshCw size={14}/>{identifying?'正在识别…':'识别主页'}</button><small>支持 App 分享文字、短链接和完整主页地址。</small></div>{linkHint&&<small className="creator-link-hint" role="status">{linkHint}</small>}</div>}
           <label>账号名称 <span className="required-mark">*</span><input autoFocus required maxLength={80} value={draft.name} onChange={e=>update('name',e.target.value)} placeholder={owned?'例如：英语资料1号，手机用这个名称登录':'填写博主昵称'}/></label>
           {owned?<label>{profile?.publish_enabled?'重设发布页密码':'手机发布页密码'}<input type="password" autoComplete="new-password" required={!profile?.publish_enabled} minLength={6} maxLength={256} value={password} onChange={e=>setPassword(e.target.value)} placeholder={profile?.publish_enabled?'留空则保留原密码':'至少6个字符'}/><small>工作台的登录密码，无需填写小红书密码。{profile?.publish_enabled?'修改账号后，手机需要重新登录。':''}</small></label>:<>
             <label>小红书号<input maxLength={64} value={draft.platform_id} onChange={e=>update('platform_id',e.target.value)} placeholder="主页上显示的小红书号，可稍后补充"/></label>
-            <label className="creator-full">小红书主页<input type="url" maxLength={4096} value={draft.profile_url} onChange={e=>update('profile_url',e.target.value)} placeholder="https://www.xiaohongshu.com/user/profile/…"/><small>复制浏览器里的完整主页地址；保存时会移除分享验证参数。</small></label>
             <label>内容赛道 / 定位<input maxLength={100} value={draft.niche} onChange={e=>update('niche',e.target.value)} placeholder="例如：英语演讲、教师资料、手抄报"/></label>
           </>}
           <label>店铺名称<input list="creator-shop-names" maxLength={120} value={draft.shop_name} onChange={e=>update('shop_name',e.target.value)} placeholder="可选已有店铺，也可填写新店铺"/><datalist id="creator-shop-names">{shops.map(s=><option key={s.id} value={s.name}/>)}</datalist></label>
@@ -59,7 +76,7 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
         {!owned&&<label className="creator-checkbox"><input type="checkbox" checked={draft.is_focus} onChange={e=>update('is_focus',e.target.checked)}/>设为重点关注</label>}
       </fieldset>
       {error&&<p className="creator-error" role="alert">{error}</p>}
-      <div className="creator-form-footer"><button type="button" disabled={busy} onClick={cancel}>取消</button><button className="primary" disabled={busy}><Check size={16}/>{busy?'正在保存…':'保存资料'}</button></div>
+      <div className="creator-form-footer"><button type="button" disabled={working} onClick={cancel}>取消</button><button className="primary" disabled={working}><Check size={16}/>{identifying?'正在识别…':busy?'正在保存…':'保存资料'}</button></div>
     </form>
   </Modal>;
 }

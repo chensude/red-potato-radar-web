@@ -60,6 +60,9 @@
 .creator-form-grid input,.creator-form-grid textarea,.creator-form-grid select { width:100%; box-sizing:border-box; font-size:14px; color:#243b48; border:1px solid #cbd6dd; border-radius:7px; padding:10px 12px; background:#fff; }
 .creator-form-grid textarea { line-height:1.8; resize:vertical; }
 .creator-form-grid .creator-full { grid-column:1/-1; }
+.creator-link-actions { margin-top:9px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.creator-link-actions button { display:inline-flex; align-items:center; gap:6px; flex-shrink:0; }
+.creator-form-grid small.creator-link-hint { color:#28734d; }
 .creator-form-grid .creator-prompt-input { font-size:14px; }
 .required-mark { color:#8d4c39; display:contents; }
 .creator-form .creator-checkbox { display:flex; flex-direction:row; align-items:center; gap:9px; margin:20px 0 0; font-size:14px; color:#355545; }

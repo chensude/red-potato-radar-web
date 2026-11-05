@@ -2,6 +2,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from radar import security
@@ -83,10 +84,43 @@ class CreatorLibraryTest(unittest.TestCase):
                'https://www.xiaohongshu.com.evil.example/user/profile/'+'a'*24,
                'https://evil@www.xiaohongshu.com/user/profile/'+'a'*24,
                'https://www.xiaohongshu.com:8080/user/profile/'+'a'*24,
-               'https://www.xiaohongshu.com/explore/'+'a'*24, 'https://xhslink.com/a/test']
+               'https://www.xiaohongshu.com/explore/'+'a'*24, 'https://xhslink.com/not-a-share']
         for url in bad:
             with self.subTest(url=url):
                 self.assertEqual(self.request('bloggers-save', {'name': '不安全链接', 'profile_url': url})['status'], 400)
+
+    def test_resolve_and_save_app_share_extracts_nickname_without_storing_share_tokens(self):
+        share='@讲好中国文化 在小红书已经有6.9万个粉丝，点击链接或复制口令查看Ta的主页>> https://xhslink.cn/o/4MYYd0YnDjb'
+        canonical='https://www.xiaohongshu.com/user/profile/6485250200000000120361fb'
+        with patch('radar.profile_links.redirect_location', return_value=canonical+'?xsec_token=private-test') as redirect:
+            result=self.request('bloggers-resolve', {'profile_url':share})
+            self.assertEqual(result['status'],200)
+            self.assertEqual(result['body'],{'profile_url':canonical,'name':'讲好中国文化','notes_available':False})
+            self.assertFalse(self.db.rows('SELECT * FROM creator_profiles'))
+            saved=self.create('bloggers', name='', profile_url=share)
+            self.assertEqual(saved['name'],'讲好中国文化')
+            self.assertEqual(saved['profile_url'],canonical)
+            self.assertEqual(redirect.call_count,2)
+        stored=json.dumps(self.db.rows('SELECT * FROM creator_profiles'))+json.dumps(self.db.rows('SELECT * FROM logs'))
+        self.assertNotIn('private-test',stored)
+        self.assertNotIn('6.9万',stored)
+        self.assertNotIn('xhslink',stored)
+        with patch('radar.profile_links.redirect_location') as network:
+            duplicate=self.request('bloggers-save', {'name':'重复','profile_url':canonical})
+            self.assertEqual(duplicate['status'],409)
+            network.assert_not_called()
+
+    def test_resolver_requires_admin_csrf_and_never_writes_on_failure(self):
+        body={'profile_url':'https://xhslink.cn/o/test'}
+        with patch('radar.profile_links.redirect_location') as network:
+            self.assertEqual(self.request('bloggers-resolve', body, token='')['status'],401)
+            self.assertEqual(self.request('bloggers-resolve', body, token=self.reader,csrf=self.reader_csrf)['status'],403)
+            self.assertEqual(self.request('bloggers-resolve', body, csrf='wrong')['status'],403)
+            self.assertEqual(self.request('bloggers-resolve', body, origin='https://evil.example')['status'],403)
+            network.assert_not_called()
+        with patch('radar.profile_links.redirect_location', side_effect=ValueError('解析失败')):
+            self.assertEqual(self.request('bloggers-save',{'name':'待保存',**body})['status'],400)
+        self.assertFalse(self.db.rows('SELECT * FROM creator_profiles'))
 
     def test_competitor_association_and_owner_deletion_preserve_the_competitor(self):
         own = self.create(name='自有账号')
