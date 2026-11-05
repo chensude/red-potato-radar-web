@@ -1,13 +1,63 @@
 import json
+import io
+import hashlib
 from pathlib import Path
+import ssl
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import URLError
 
 from radar import windows_https as https
 
 
 class WindowsHTTPSTests(unittest.TestCase):
+    def test_system_certificate_success_does_not_change_tls_context(self):
+        response = Mock()
+        with patch.object(https, 'urlopen', return_value=response) as request:
+            self.assertIs(https.open_download(), response)
+            request.assert_called_once_with(https.DOWNLOAD, timeout=60)
+
+    def test_missing_system_root_retries_with_strict_mozilla_trust(self):
+        response = Mock()
+        error = URLError(ssl.SSLCertVerificationError('missing issuer'))
+        with patch.object(https, 'urlopen', side_effect=[error, response]) as request:
+            self.assertIs(https.open_download(), response)
+            self.assertEqual(request.call_count, 2)
+            context = request.call_args.kwargs['context']
+            self.assertTrue(context.check_hostname)
+            self.assertEqual(context.verify_mode, ssl.CERT_REQUIRED)
+            self.assertGreater(len(context.get_ca_certs()), 100)
+            self.assertEqual(request.call_args.args[0], https.DOWNLOAD)
+
+    def test_network_errors_do_not_trigger_certificate_fallback(self):
+        with patch.object(https, 'urlopen', side_effect=URLError('connection reset')) as request:
+            with self.assertRaises(URLError):
+                https.open_download()
+            self.assertEqual(request.call_count, 1)
+
+    def test_invalid_certificate_is_rejected_after_fallback(self):
+        error = URLError(ssl.SSLCertVerificationError('hostname mismatch'))
+        with patch.object(https, 'urlopen', side_effect=error) as request:
+            with self.assertRaisesRegex(RuntimeError, '证书验证仍未通过'):
+                https.open_download()
+            self.assertEqual(request.call_count, 2)
+
+    def test_download_is_hash_checked_before_becoming_executable(self):
+        contents = b'MZ-test-fixture'
+        for expected, accepted in [(hashlib.sha256(contents).hexdigest(), True), ('incorrect', False)]:
+            with self.subTest(accepted=accepted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                with patch.object(https, 'open_download', return_value=io.BytesIO(contents)), \
+                        patch.object(https, 'CADDY_SHA256', expected):
+                    if accepted:
+                        self.assertEqual(https.executable(root).read_bytes(), contents)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, '校验不通过'):
+                            https.executable(root)
+                        self.assertFalse((root / 'tools/caddy.exe').exists())
+                self.assertFalse((root / 'tools/caddy.download').exists())
+
     def test_untrusted_domains_cannot_inject_config_or_arguments(self):
         for value in ['https://example.com', 'example.com:443', 'example.com/x',
                       'example.com\n{ admin :2019 }', '*.example.com', '', None, '-x.example.com']:

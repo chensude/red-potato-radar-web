@@ -6,8 +6,10 @@ import os
 from pathlib import Path
 import re
 import socket
+import ssl
 import subprocess
 import time
+from urllib.error import URLError
 from urllib.request import urlopen
 
 DEFAULT_DOMAIN = 'publish.xinghuocut.com'
@@ -45,11 +47,11 @@ def caddy_config(domain, storage):
 def executable(root):
     target = root / 'tools/caddy.exe'
     if not target.is_file():
-        print('首次准备官方 HTTPS 组件（仅需一次；修复包已包含时无需下载）……', flush=True)
+        print('首次下载官方 HTTPS 组件（仅需一次）……', flush=True)
         target.parent.mkdir(parents=True, exist_ok=True)
         pending = target.with_suffix('.download')
         try:
-            with urlopen(DOWNLOAD, timeout=60) as response, pending.open('wb') as output:
+            with open_download() as response, pending.open('wb') as output:
                 size = 0
                 while chunk := response.read(1024 * 1024):
                     size += len(chunk)
@@ -66,7 +68,30 @@ def executable(root):
 
 def verify_binary(path):
     if hashlib.sha256(path.read_bytes()).hexdigest() != CADDY_SHA256:
-        raise RuntimeError('HTTPS 组件校验不通过，尚未执行。请使用配套 HTTPS 修复包里的 tools/caddy.exe。')
+        raise RuntimeError('HTTPS 组件校验不通过，尚未执行。请保留报错，检查官方组件版本和代码中的校验值；不要关闭校验。')
+
+
+def open_download():
+    try:
+        return urlopen(DOWNLOAD, timeout=60)
+    except URLError as exc:
+        if not isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise
+    except ssl.SSLCertVerificationError:
+        pass
+    # Some Windows Server images lack roots in Python's system certificate store.
+    # Retry with Mozilla's public trust roots, retaining chain and hostname checks.
+    from .ca_bundle import CA_CERTIFICATES
+    context = ssl.create_default_context(cadata=CA_CERTIFICATES)
+    print('系统证书链验证失败，改用随代码提供的 Mozilla 根证书重新验证下载站……', flush=True)
+    try:
+        return urlopen(DOWNLOAD, timeout=60, context=context)
+    except URLError as exc:
+        if not isinstance(exc.reason, ssl.SSLCertVerificationError):
+            raise
+        raise RuntimeError('下载站证书验证仍未通过。请检查服务器日期、时间及代理的证书设置；尚未执行下载组件。') from exc
+    except ssl.SSLCertVerificationError as exc:
+        raise RuntimeError('下载站证书验证仍未通过。请检查服务器日期、时间及代理的证书设置；尚未执行下载组件。') from exc
 
 
 def check_ports():
