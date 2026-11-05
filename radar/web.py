@@ -12,7 +12,7 @@ from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
 from . import analytics, security, wecom
-from .timeutil import stamp
+from .timeutil import now, stamp
 
 
 class HTTPError(Exception):
@@ -169,6 +169,11 @@ class Application:
                 if not re.fullmatch(r'[a-f0-9]{24}', pid): raise ValueError('商品 ID 格式不正确')
                 if not self.db.rows('SELECT id FROM products WHERE id=?', (pid,)): raise HTTPError(404, '商品不存在')
                 return 200, analytics.sales_audit(self.db, pid), []
+            if path == '/api/daily-sales':
+                pid = q.get('product', '')
+                if not re.fullmatch(r'[a-f0-9]{24}', pid): raise ValueError('商品 ID 格式不正确')
+                if not self.db.rows('SELECT id FROM products WHERE id=?', (pid,)): raise HTTPError(404, '商品不存在')
+                return 200, analytics.daily_sales_edit(self.db, pid), []
             if path == "/api/duplicates": return 200, {"groups": analytics.duplicate_groups(self.db)}, []
             if path == "/api/jobs":
                 job = self.worker.jobs.get(q.get("id"))
@@ -241,6 +246,20 @@ class Application:
         if path == "/api/collect":
             ids = self.ids(body) if "ids" in body else None
             return 201, self.worker.submit("collect", {"ids": ids} if ids else {}), []
+        if path == '/api/daily-sales':
+            pid = body.get('id')
+            if not isinstance(pid, str) or not re.fullmatch(r'[a-f0-9]{24}', pid): raise ValueError('商品 ID 格式不正确')
+            current = now()
+            if body.get('day') != current.date().isoformat(): raise ValueError('日期已变化，请重新打开校准窗口')
+            if not self.db.rows('SELECT id FROM products WHERE id=?', (pid,)): raise HTTPError(404, '商品不存在')
+            reset = body.get('reset', False)
+            if type(reset) is not bool: raise ValueError('恢复标记格式错误')
+            sales = None if reset else body.get('sales')
+            if not reset and (type(sales) is not int or sales < 0): raise ValueError('今日增量必须是非负整数')
+            if type(body.get('expected_sold')) is not int or not isinstance(body.get('expected_captured_at'), str):
+                raise ValueError('缺少采集版本，请重新打开校准窗口')
+            self.db.calibrate_sales(pid, body['day'], sales, body['expected_sold'], body['expected_captured_at'], user['username'], current)
+            return 200, {'message': '已恢复自动计算' if reset else '今日增量已校准'}, []
         if path == "/api/monitor":
             enabled = body.get("enabled")
             if not isinstance(enabled, bool): raise ValueError("监控开关格式错误")

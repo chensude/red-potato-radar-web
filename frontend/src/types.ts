@@ -6,26 +6,28 @@ export interface Product {
   today: number | null; yesterday: number | null; hour: number | null; sold: number | null;
   amount: number | null; price: number | null; last_captured: string | null;
   today_partial: boolean; yesterday_partial: boolean; status: string;
-  today_suspect: boolean; raw_sold: number | null;
+  today_suspect: boolean; today_manual: boolean; raw_sold: number | null;
   today_basis: SalesBasis;
   hot_score: number | null; value_score: number | null; score_partial: boolean;
   avg3: number | null; avg7: number | null; growth_days: number | null;
   trend: 'rising'|'falling'|'steady'|'starting'|'insufficient'; growth_rate: number | null;
-  complete_days: number; recent_days: {date:string;sales:number|null}[];
+  complete_days: number; recent_days: {date:string;sales:number|null;manual?:boolean}[];
   research_status: 'observing'|'testing'|'producing'|'archived'; research_note: string;
   is_focus: number; research_updated_at: string | null;
 }
 export interface SalesBasis {
   from:string|null;to:string|null;start_sold:number|null;end_sold:number|null;
   start_raw:number|null;end_raw:number|null;partial:boolean;raw_regression:boolean;delayed_baseline:boolean;suspect:boolean;
+  manual:boolean;
 }
+export interface DailySalesEdit {product_id:string;day:string;sales:number|null;sold:number|null;captured_at:string|null;manual:boolean}
 export interface SalesAuditData {
   product_id:string;day:string;time_zone:string;data_time:string;source:string;definition:string;
   sales:number|null;basis:SalesBasis;formula:string|null;warnings:string[];total_records:number;truncated:boolean;
   records:{captured_at:string;observed_at:string|null;raw_sold:number|null;sold:number;method:string|null;kind:string|null}[];
 }
 export interface Shop { id: string; name: string; count: number; today: number | null; hour: number | null; sold: number | null; partial: boolean }
-export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; coverage: number; total: number }
+export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; manual?:boolean; coverage: number; total: number }
 export interface Series { points: Point[]; methodology: string; data_time: string; product_count: number }
 export interface PreviewRecord {
   input: string; id: string | null; state: string; error?: string; method?: string;

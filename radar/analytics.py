@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from .timeutil import now, parse, stamp, SHANGHAI
 
-METHODOLOGY = "累计已售高水位之差；缺基线显示空值；当天首条替代零点时标记不完整；模糊销售额为增量×区间末实际价格，不代表真实成交额。爆品值=累计已售÷今日销量；商品价值=当前价格×今日销量²÷累计已售；今日销量不大于0时不评分。不完整数据的评分仅作参考；连续增长与日均销量仅使用已结束且基线完整的自然日。"
+METHODOLOGY = "累计已售高水位之差；人工校准按当天锚点继续累加并明确标记，不改写小时快照；缺基线显示空值；当天首条替代零点时标记不完整；模糊销售额为增量×区间末实际价格，不代表真实成交额。爆品值=累计已售÷今日销量；商品价值=当前价格×今日销量²÷累计已售；今日销量不大于0时不评分。不完整数据的评分仅作参考；连续增长与日均销量仅使用已结束且基线完整的自然日。"
 
 
 def selection_scores(sold, today, price):
@@ -14,14 +14,15 @@ def selection_scores(sold, today, price):
     return {"hot_score": round(sold / today, 4), "value_score": round(value, 4) if value is not None else None}
 
 
-def recent_trend(rows, midnight, current):
+def recent_trend(rows, midnight, current, calibrations=None):
     days = []
     for offset in range(7, 0, -1):
         start = midnight - timedelta(days=offset)
-        delta = day_delta(rows, start, current)
+        delta = day_delta(rows, start, current, calibrations)
         trustworthy = not delta['partial'] and not delta_evidence(rows, delta)['suspect']
-        days.append({"date": start.date().isoformat(), "sales": delta["sales"] if trustworthy else None})
-    values = [day["sales"] for day in days]
+        manual = bool(delta.get('calibration'))
+        days.append({"date": start.date().isoformat(), "sales": delta["sales"] if trustworthy or manual else None, 'manual': manual})
+    values = [None if day['manual'] else day["sales"] for day in days]
     def average(window):
         return round(sum(window) / len(window), 2) if all(n is not None for n in window) else None
     growth_days = None
@@ -68,7 +69,7 @@ def difference(start, end, partial=False):
             "to": end["captured_at"] if end else None}
 
 
-def day_delta(rows, start, current):
+def day_delta(rows, start, current, calibrations=None):
     end_time = start + timedelta(days=1)
     base = exact(rows, start)
     partial = False
@@ -76,10 +77,17 @@ def day_delta(rows, start, current):
         base = next((r for r in rows if start <= r["dt"] < min(end_time, current + timedelta(seconds=1))), None)
         partial = True
     end = next((r for r in reversed(rows) if start <= r["dt"] <= current), None) if current < end_time else exact(rows, end_time)
-    return difference(base, end, partial)
+    result = difference(base, end, partial)
+    calibration = (calibrations or {}).get(start.date().isoformat())
+    if calibration and end and end['dt'] >= parse(calibration['anchor_captured_at']):
+        value = max(0, calibration['sales'] + end['sold'] - calibration['anchor_sold'])
+        result.update(sales=value, amount=round(value * end['price'], 2) if end.get('price') is not None else None,
+                      partial=True, calibration=calibration)
+    return result
 
 
 def delta_evidence(rows, delta):
+    calibration = delta.get('calibration')
     base = next((row for row in rows if row['captured_at'] == delta['from']), None)
     end = next((row for row in rows if row['captured_at'] == delta['to']), None)
     selected = [row for row in rows if base and end and base['dt'] <= row['dt'] <= end['dt']]
@@ -87,8 +95,10 @@ def delta_evidence(rows, delta):
     delayed = False
     if base and base.get('kind') == 'formal' and base.get('observed_at'):
         delayed = (parse(base['observed_at']) - base['dt']).total_seconds() > 120
-    return {'from': delta['from'], 'to': delta['to'], 'start_sold': base['sold'] if base else None,
-            'end_sold': end['sold'] if end else None, 'start_raw': base.get('raw_sold') if base else None,
+    return {'from': None if calibration else delta['from'], 'to': delta['to'],
+            'manual': bool(calibration), 'calibration': calibration,
+            'start_sold': calibration['anchor_sold'] - calibration['sales'] if calibration else base['sold'] if base else None,
+            'end_sold': end['sold'] if end else None, 'start_raw': None if calibration else base.get('raw_sold') if base else None,
             'end_raw': end.get('raw_sold') if end else None, 'partial': delta['partial'],
             'raw_regression': regression, 'delayed_baseline': delayed,
             'suspect': regression or delayed}
@@ -98,10 +108,11 @@ def sales_audit(db, pid, current=None):
     current = current or now()
     midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
     rows = [row for row in prepare(db.rows('SELECT * FROM snapshots WHERE product_id=? ORDER BY captured_at', (pid,))) if row['dt'] <= current]
-    delta = day_delta(rows, midnight, current)
+    delta = day_delta(rows, midnight, current, calibration_map(db, pid))
     basis = delta_evidence(rows, delta)
     relevant = [row for row in rows if midnight <= row['dt'] <= current]
     warnings = []
+    if basis['manual']: warnings.append('今日增量经过人工校准；等效起点为推算值，不是采集到的零点读数。小时快照保持原样。')
     if delta['partial']: warnings.append('缺少零点基线，显示的是今天已观察时段的累计已售增量，不是完整今日订单数。')
     if basis['raw_regression']: warnings.append('区间内原始已售读数低于历史高水位，存在回退读数，增量与评分需要核对。')
     if basis['delayed_baseline']: warnings.append('基线记录时间晚于归属整点超过2分钟，不能视为精确零点读数。')
@@ -117,13 +128,26 @@ def sales_audit(db, pid, current=None):
             'formula': f"{basis['end_sold']} - {basis['start_sold']} = {delta['sales']}" if delta['sales'] is not None else None}
 
 
-def metrics(rows, current=None):
+def calibration_map(db, pid):
+    return {r['day']: r for r in db.rows('SELECT * FROM sales_calibrations WHERE product_id=?', (pid,))}
+
+
+def daily_sales_edit(db, pid, current=None):
+    current = current or now()
+    rows = [r for r in prepare(db.rows('SELECT * FROM snapshots WHERE product_id=? ORDER BY captured_at', (pid,))) if r['dt'] <= current]
+    result = metrics(rows, current, calibration_map(db, pid))
+    return {'product_id': pid, 'day': current.date().isoformat(), 'sales': result['today'],
+            'sold': result['sold'], 'captured_at': rows[-1]['captured_at'] if rows else None,
+            'manual': result['today_manual']}
+
+
+def metrics(rows, current=None, calibrations=None):
     current = current or now()
     rows = [row for row in rows if row['dt'] <= current]
     midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
     latest = rows[-1] if rows else {}
-    today = day_delta(rows, midnight, current)
-    yesterday = day_delta(rows, midnight - timedelta(days=1), current)
+    today = day_delta(rows, midnight, current, calibrations)
+    yesterday = day_delta(rows, midnight - timedelta(days=1), current, calibrations)
     hour_end = current.replace(minute=0, second=0, microsecond=0)
     hour = difference(exact(rows, hour_end - timedelta(hours=1)), exact(rows, hour_end))
     basis = delta_evidence(rows, today)
@@ -132,16 +156,19 @@ def metrics(rows, current=None):
             "today_partial": today["partial"], "yesterday_partial": yesterday["partial"],
             "amount": today["amount"], "sold": latest.get("sold"), "price": latest.get("price"),
             "last_captured": latest.get("observed_at") or latest.get("captured_at"),
-            **scores, 'today_basis': basis, 'today_suspect': basis['suspect'],
+            **scores, 'today_basis': basis, 'today_suspect': basis['suspect'], 'today_manual': basis['manual'],
             'raw_sold': latest.get('raw_sold'),
-            "score_partial": today['partial'] or basis['suspect'], **recent_trend(rows, midnight, current)}
+            "score_partial": today['partial'] or basis['suspect'], **recent_trend(rows, midnight, current, calibrations)}
 
 
 def products(db, keyword="", state="active", shop=None):
-    # Bound DB I/O to two queries, rather than per-product queries.
+    # Load histories and corrections in batches rather than per product.
     histories = defaultdict(list)
     for s in db.rows("SELECT * FROM snapshots ORDER BY product_id,captured_at"):
         histories[s["product_id"]].append(s)
+    calibrations = defaultdict(dict)
+    for item in db.rows('SELECT * FROM sales_calibrations'):
+        calibrations[item['product_id']][item['day']] = item
     result = []
     for p in db.rows("SELECT * FROM products"):
         if state == "active" and not p["active"]: continue
@@ -150,7 +177,7 @@ def products(db, keyword="", state="active", shop=None):
         if state == "excluded" and not p.get("excluded_reason"): continue
         if shop and (p["shop_id"] or p["shop_name"] or "unknown") != shop: continue
         if keyword and keyword.casefold() not in " ".join(str(p.get(k) or "") for k in ("title", "shop_name", "id")).casefold(): continue
-        p.update(metrics(prepare(histories[p["id"]])))
+        p.update(metrics(prepare(histories[p["id"]]), calibrations=calibrations[p['id']]))
         p["status"] = "已下架" if p["delisted_at"] else "超上限" if p.get("excluded_reason") else "异常" if p["last_error"] else "正常" if p["sold"] is not None else "待采集"
         result.append(p)
     return sorted(result, key=lambda p: (p["today"] is not None, p["today"] or 0), reverse=True)
@@ -180,8 +207,10 @@ def series(db, pid=None, shop=None, day=None, days=7):
     else:
         ids = [p["id"] for p in products(db, shop=shop)]
     histories = {}
+    calibrations = {}
     for item in ids:
         histories[item] = prepare(db.rows("SELECT * FROM snapshots WHERE product_id=? ORDER BY captured_at", (item,)))
+        calibrations[item] = calibration_map(db, item)
     current = now()
     if day:
         start = datetime.combine(date.fromisoformat(day), datetime.min.time(), SHANGHAI)
@@ -192,9 +221,10 @@ def series(db, pid=None, shop=None, day=None, days=7):
         slots = [(end - timedelta(days=n), end - timedelta(days=n-1)) for n in reversed(range(days))]
     points = []
     for a, b in slots:
-        entries = [difference(exact(rs, a), exact(rs, b)) if day else day_delta(rs, a, current) for rs in histories.values()]
+        entries = [difference(exact(rs, a), exact(rs, b)) if day else day_delta(rs, a, current, calibrations[item]) for item,rs in histories.items()]
         points.append({"time": stamp(a), "sales": sum_known(e["sales"] for e in entries),
                        "amount": sum_known(e["amount"] for e in entries), "partial": any(e["partial"] for e in entries),
+                       "manual": any(bool(e.get('calibration')) for e in entries),
                        "coverage": sum(e["sales"] is not None for e in entries), "total": len(entries)})
     return {"points": points, "methodology": METHODOLOGY, "data_time": stamp(), "product_count": len(ids)}
 

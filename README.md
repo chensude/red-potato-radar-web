@@ -139,6 +139,14 @@ tests/                    关键行为测试
 参考：[React TypeScript](https://react.dev/learn/typescript)、[Vite](https://vite.dev/guide/)、[Playwright浏览器](https://playwright.dev/python/docs/browsers)。版本以随项目交付的package-lock.json与requirements.txt为准。
 
 
+## 手动校准今日增量
+
+管理员点击看板“今日已售增量”数字，直接填写希望显示的数字并保存。原先点击数字展示采集记录的弹框已移除，改为简单修改框。只读成员只能查看结果。
+
+校准只对指定商品的上海时间当天生效；按保存时累计已售作为锚点，后续增量继续累加。例如累计425时把13改成3，累计426时显示4。次日重新按新一天的快照计算；校准保留在对应日期的历史日表中，可点击数字恢复自动计算。试算金额、爆品值、商品价值与店铺日汇总同步按校准值计算，并明确标记人工校准；校准数据不算作自动完整基线，不进入完整数据筛选或完整日均/连涨统计。
+
+原始快照和每小时增量不被改写，也不自动把日校准差额分摊到某个小时。保存前若采集读数或日期已经变化，页面要求重新打开修改窗口。校准记录及恢复操作留存于运行日志供管理核对，销量修改框不展示日志。只读MCP与网页读取相同的日校准结果。
+
 ## Windows启动脚本修复
 
 启动入口为 `start.bat` 或 `启动红薯雷达.bat`（功能相同）。所有批处理脚本采用ASCII内容与Windows标准CRLF换行，避免CMD在中文系统上截断命令。`install.bat` 与 `build-frontend.bat` 分别对应中文安装和构建入口。开发人员可运行 `start.bat --check`、`install.bat --check`、`build-frontend.bat --check` 检查环境。

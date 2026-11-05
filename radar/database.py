@@ -63,6 +63,12 @@ class Database:
             CREATE TABLE IF NOT EXISTS sessions (
               token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL,csrf TEXT NOT NULL,
               expires_at TEXT NOT NULL,FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS sales_calibrations (
+              product_id TEXT NOT NULL,day TEXT NOT NULL,sales INTEGER NOT NULL,
+              anchor_sold INTEGER NOT NULL,anchor_captured_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,updated_by TEXT NOT NULL,
+              PRIMARY KEY(product_id,day),
+              FOREIGN KEY(product_id) REFERENCES products(id) ON DELETE CASCADE);
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
@@ -158,6 +164,30 @@ class Database:
     def delist(self, pid, reason):
         self.execute("UPDATE products SET active=0,delisted_at=?,delisted_reason=?,last_error=NULL,last_failed_at=NULL WHERE id=?",
                      (stamp(), reason, pid))
+
+    def calibrate_sales(self, pid, day, sales, expected_sold, expected_captured_at, actor, current):
+        """Anchor a day-only correction without rewriting collected snapshots."""
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            latest = c.execute('SELECT captured_at FROM snapshots WHERE product_id=? AND captured_at<=? ORDER BY captured_at DESC LIMIT 1', (pid, stamp(current))).fetchone()
+            high = c.execute('SELECT MAX(sold) FROM snapshots WHERE product_id=? AND captured_at<=?', (pid, stamp(current))).fetchone()[0]
+            if not latest or latest['captured_at'][:10] != day:
+                raise ValueError('今天还没有有效采集记录，请先采集商品')
+            if high != expected_sold or latest['captured_at'] != expected_captured_at:
+                raise ValueError('采集数据已更新，请关闭后重新点击数字再修改')
+            if sales is not None and (type(sales) is not int or not 0 <= sales <= high):
+                raise ValueError('今日增量必须是0到累计已售之间的整数')
+            previous = c.execute('SELECT * FROM sales_calibrations WHERE product_id=? AND day=?', (pid, day)).fetchone()
+            if sales is None:
+                c.execute('DELETE FROM sales_calibrations WHERE product_id=? AND day=?', (pid, day))
+            else:
+                c.execute('INSERT OR REPLACE INTO sales_calibrations VALUES (?,?,?,?,?,?,?)',
+                          (pid, day, sales, high, latest['captured_at'], stamp(current), actor))
+            details = json.dumps({'day': day, 'previous': dict(previous) if previous else None,
+                                  'sales': sales, 'anchor_sold': high, 'operator': actor}, ensure_ascii=False)
+            c.execute('INSERT INTO logs(time,level,source,product_id,message,details) VALUES (?,?,?,?,?,?)',
+                      (stamp(current), 'info', 'calibration', pid,
+                       '恢复今日自动计算' if sales is None else '人工校准今日已售增量', details))
 
     def delete_products(self, ids):
         with self.connect() as c:
