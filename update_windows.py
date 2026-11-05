@@ -17,7 +17,7 @@ REPOSITORY = 'https://github.com/chensude/red-potato-radar-web.git'
 ROOT_FILES = {'app.py', 'server_entry.py', 'mcp_server.py', 'windows_runtime.py',
               'update_windows.py', 'start.bat', 'install.bat', 'update.bat',
               '启动红薯雷达.bat', '安装依赖.bat', 'requirements.txt', 'README.md',
-              'Windows更新说明.md'}
+              'Windows更新说明.md', 'https.bat', 'Windows-HTTPS说明.md'}
 
 
 def safe_name(name):

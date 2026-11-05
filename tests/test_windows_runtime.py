@@ -52,6 +52,22 @@ class WindowsRuntimeTests(unittest.TestCase):
             self.assertTrue(all(cmd[0] == str(runtime.VENV) for cmd in commands))
             self.assertEqual(len(commands), 2)
 
+    def test_first_update_creates_https_shortcut_without_changing_local_http_start(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'app.py').touch()
+            (root / 'frontend/dist').mkdir(parents=True)
+            (root / 'frontend/dist/index.html').touch()
+            with patch.object(runtime, 'ROOT', root), patch.object(runtime.sys, 'argv', ['windows_runtime.py', '--no-open']), \
+                    patch.object(runtime, 'resolve_runtime', return_value=['python']), \
+                    patch.object(runtime.subprocess, 'call', return_value=0) as call:
+                self.assertEqual(runtime.main(), 0)
+                self.assertIn('--https', (root / 'https.bat').read_text())
+                self.assertNotIn('--secure-cookie', call.call_args.args[0])
+                (root / 'https.bat').write_text('custom launcher')
+                runtime.main()
+                self.assertEqual((root / 'https.bat').read_text(), 'custom launcher')
+
 
 if __name__ == '__main__':
     with contextlib.redirect_stdout(io.StringIO()):

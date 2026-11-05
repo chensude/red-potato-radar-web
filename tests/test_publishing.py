@@ -104,6 +104,17 @@ class PublishingTest(unittest.TestCase):
         self.assertEqual(self.call('/api/publish/logout', {}, cookie, csrf)['status'], 200)
         self.assertEqual(self.call('/api/publish/me', cookie=cookie)['status'], 401)
 
+    def test_https_proxy_login_uses_secure_cookie_and_preserves_origin_validation(self):
+        account = self.own('HTTPS手机')
+        self.app.secure_cookie = True
+        self.app.public_origin = 'https://publish.xinghuocut.com'
+        payload = {'name': account['name'], 'password': self.password}
+        result = self.call('/api/publish/login', payload, origin=self.app.public_origin)
+        self.assertEqual(result['status'], 200)
+        self.assertIn('; Secure', result['headers']['Set-Cookie'])
+        self.assertIn('HttpOnly', result['headers']['Set-Cookie'])
+        self.assertEqual(self.call('/api/publish/login', payload, origin='https://evil.example')['status'], 403)
+
     def test_reassignment_removes_old_phone_access_and_preserves_image_order(self):
         a, b = self.own('手机A'), self.own('手机B')
         i1, i2 = self.image(), self.image()

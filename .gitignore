@@ -25,3 +25,5 @@ windows-wheels/
 github-recovery-codes*
 *setup-token*
 *.tsbuildinfo
+tools/caddy.exe
+tools/*.download

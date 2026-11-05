@@ -12,7 +12,7 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(safe_name(name), name)
 
     def test_required_code_paths_accepted(self):
-        for name in ['app.py', 'radar/analytics.py', 'frontend/dist/assets/app.js', 'update.bat']:
+        for name in ['app.py', 'radar/analytics.py', 'radar/windows_https.py', 'frontend/dist/assets/app.js', 'update.bat']:
             self.assertTrue(safe_name(name))
 
     def test_copy_failure_restores_code_and_leaves_data_intact(self):

@@ -122,7 +122,15 @@ def main():
         if check or install_only:
             print('检查完成。' if check else '依赖已就绪。双击 start.bat 启动。', flush=True)
             return 0
-        print('正在启动红薯雷达，关闭此窗口会停止服务。', flush=True)
+        # Older updaters already copy radar/*.py, but ignore new root BAT files.
+        # Create the shortcut once so the first GitHub update is sufficient.
+        https_launcher = ROOT / 'https.bat'
+        if not https_launcher.exists():
+            https_launcher.write_bytes(b'@echo off\r\ncall "%~dp0start.bat" --https %*\r\nexit /b %errorlevel%\r\n')
+        if '--https' in args or (ROOT / 'data/https/settings.json').is_file():
+            from radar.windows_https import serve_https
+            return serve_https(ROOT, runtime, args)
+        print('正在启动小红书工作台，关闭此窗口会停止服务。', flush=True)
         return subprocess.call([*runtime, '-u', str(ROOT / 'app.py'),
                                 '--host', '0.0.0.0', '--port', '8765', '--open', *args], cwd=ROOT)
 
