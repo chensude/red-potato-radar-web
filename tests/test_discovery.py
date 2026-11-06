@@ -160,6 +160,47 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(j['status'],'partial')
         self.assertNotIn('stat',self.d.keyword('英语'))
 
+    def test_forbidden_first_api_preserves_input_and_direct_products_are_independent(self):
+        def handler(name, params):
+            if name=='suggest':raise d.DiscoveryAPIError('suggest',403)
+            if name=='products':return {'items':[product(1)],'has_more':False}
+            raise AssertionError('Unknown/global refusal must stop automatic requests')
+        Client.handler=handler
+        failed=self.run_job('keywords')
+        self.assertEqual(failed['status'],'error')
+        self.assertEqual(failed['requests'],1)
+        self.assertEqual(failed['result']['keywords'],[{'word':'英语','origin':'输入词'}])
+        call=failed['result']['calls'][0]
+        self.assertEqual((call['api'],call['http_status'],call['status']),('suggest',403,'error'))
+        self.assertEqual(call['path'],'/api/v1/xiaohongshu/web_v3/fetch_search_suggest')
+        self.assertIn('搜索联想词',failed['message'])
+        direct=self.run_job('products')
+        self.assertEqual((direct['status'],direct['requests']),('done',1))
+        self.assertEqual(direct['result']['calls'][0]['api'],'products')
+
+    def test_scoped_permission_refusal_retains_other_keyword_apis(self):
+        def handler(name,params):
+            if name=='suggest':raise d.DiscoveryAPIError('suggest',403,'route_permission')
+            if name=='related':return {'upSearchWords':[{'searchWord':'英语资料','searchScore':10}]}
+            if name=='stat':return {'searchWordData':{'searchScore':120}}
+            return {'dailyData':[{'dateKey':'20261106','searchScore':120}]}
+        Client.handler=handler
+        j=self.run_job('keywords')
+        self.assertEqual(j['status'],'partial')
+        self.assertEqual(j['requests'],4)
+        self.assertEqual(j['result']['keyword']['stat']['score'],120)
+        self.assertEqual(len(j['result']['keywords']),2)
+        self.assertEqual([c['status'] for c in j['result']['calls']],['error','done','done','done'])
+        self.assertEqual(len(j['result']['warnings']),1)
+
+    def test_account_rejections_stop_with_no_followup_paid_requests(self):
+        for reason in ('email_unverified','account_disabled','unknown'):
+            def handler(name,p):raise d.DiscoveryAPIError(name,403,reason)
+            Client.handler=handler
+            failed=self.run_job('keywords')
+            self.assertEqual((failed['status'],failed['requests']),('error',1))
+            self.assertEqual(len(failed['result']['calls']),1)
+
     def test_save_persistence_remove_and_dedupe(self):
         p=d.product_row(product())
         self.d.put_product(p,'英语');self.d.put_product(p,'复习')
@@ -262,6 +303,27 @@ class DiscoveryTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
+    def test_forbidden_reason_uses_allowlisted_diagnosis_without_leaking_response(self):
+        cases=[({'detail':'API token lacks required permissions'},'route_permission',False),
+               ({'error':{'code':'capability_denied'}},'route_permission',False),
+               ({'detail':'Email is not verified'},'email_unverified',True),
+               ({'detail':'Account is disabled'},'account_disabled',True),
+               ({'detail':'Unexpected denial fixture-secret-key'},'unknown',True)]
+        for payload,reason,fatal in cases:
+            client=d.DiscoveryClient('fixture-secret-key',lambda:None,lambda _:None)
+            class Opener:
+                def open(self,*args,**kwargs):
+                    raise HTTPError('https://api.tikhub.io',403,'Forbidden',{},io.BytesIO(json.dumps(payload).encode()))
+            client.opener=Opener()
+            with self.assertRaises(d.DiscoveryAPIError) as error:client.call('suggest',{'keyword':'冬至'})
+            self.assertEqual(error.exception.reason,reason)
+            self.assertEqual(error.exception.fatal,fatal)
+            self.assertIn('搜索联想词',str(error.exception))
+            self.assertNotIn('fixture-secret-key',str(error.exception))
+            self.assertNotIn('Unexpected denial',str(error.exception))
+            self.assertEqual(client.requests,1)
+        self.assertEqual(d.forbidden_reason(b'<html>Forbidden</html>'),'unknown')
+
     def test_post_utf8_static_endpoint_and_nested_envelope(self):
         client=d.DiscoveryClient('fixture-key',lambda:None,lambda _:None)
         class Response(io.BytesIO):pass

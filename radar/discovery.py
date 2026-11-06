@@ -23,6 +23,48 @@ PATHS = {
     'products': ('GET', 'app_v2/search_products'),
     'detail': ('GET', 'app_v2/get_product_detail'),
 }
+API_LABELS = {'suggest': '搜索联想词', 'related': '蒲公英关联词', 'stat': '蒲公英热度概览',
+              'daily': '蒲公英逐日趋势', 'products': '商品搜索', 'detail': '商品详情'}
+
+
+def forbidden_reason(raw):
+    """Classify a bounded JSON error; never persist upstream free text or credentials."""
+    try:
+        node = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return 'unknown'
+    parts, pending = [], [node]
+    for _ in range(12):
+        if not pending:
+            break
+        current = pending.pop(0)
+        if isinstance(current, str):
+            parts.append(current[:1500].lower())
+        elif isinstance(current, dict):
+            pending.extend(current[k] for k in ('detail', 'error', 'code', 'message', 'message_zh', 'reason') if k in current)
+    text = ' '.join(parts)
+    if any(t in text for t in ('email is not verified', 'email not verified', 'unverified email', '邮箱未验证')):
+        return 'email_unverified'
+    if any(t in text for t in ('account_disabled', 'account is disabled', 'account disabled', '账户已禁用', '账号已禁用')):
+        return 'account_disabled'
+    if any(t in text for t in ('capability_denied', 'missing permissions', 'required permissions', 'route permission', 'endpoint permission', '接口所需权限', '令牌缺少所需权限', 'permission to access this endpoint', 'permissions to access this endpoint')):
+        return 'route_permission'
+    return 'unknown'
+
+
+class DiscoveryAPIError(TrackingError):
+    def __init__(self, api, status, reason='unknown'):
+        self.api, self.http_status, self.reason = api, status, reason
+        explanation = {401: '令牌未获认证，请在设置中核对 TikHub Key',
+                       402: '余额或可用额度不足',
+                       403: {'email_unverified': '上游提示邮箱未验证', 'account_disabled': '上游提示账号已禁用',
+                             'route_permission': '上游提示缺少该接口权限',
+                             'unknown': '访问被拒绝，尚不能区分该接口权限与账号状态'}.get(reason, '访问被拒绝'),
+                       404: '接口未找到，请核对 TikHub 当前接口列表',
+                       429: '请求频率受限，已停止本轮请求'}.get(status, '接口请求失败')
+        # Only an explicitly scoped permission rejection may allow OTHER APIs to run.
+        fatal = status in (401, 402, 429) or status == 403 and reason != 'route_permission'
+        super().__init__(f'{API_LABELS[api]}接口（HTTP {status}）：{explanation}；未自动重试', fatal)
 
 
 def word(value):
@@ -198,8 +240,10 @@ class DiscoveryClient(TikHub):
         body = json.dumps(params, ensure_ascii=False).encode('utf-8') if method == 'POST' else None
         if method == 'GET':
             url += '?'+urlencode(params)
-        req = Request(url, data=body, method=method, headers={'Authorization': 'Bearer '+self.key,
-            'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'XHS-Workspace/1.0'})
+        headers = {'Authorization': 'Bearer '+self.key, 'Accept': 'application/json', 'User-Agent': 'XHS-Workspace/1.0'}
+        if body is not None:
+            headers['Content-Type'] = 'application/json'
+        req = Request(url, data=body, method=method, headers=headers)
         try:
             with self.opener.open(req, timeout=30) as response:
                 raw = response.read(8*1024*1024+1)
@@ -210,10 +254,13 @@ class DiscoveryClient(TikHub):
             return result
         except HTTPError as e:
             code = e.code
-            e.close()
-            if code in (401, 402, 403, 429):
-                raise TrackingError(f'TikHub 拒绝请求（HTTP {code}），请检查 Key、权限或额度；未自动重试', True) from None
-            raise TrackingError(f'TikHub 请求失败（HTTP {code}），未自动重试') from None
+            try:
+                reason = forbidden_reason(e.read(32768)) if code == 403 else 'unknown'
+            except (OSError, ValueError, TypeError):
+                reason = 'unknown'
+            finally:
+                e.close()
+            raise DiscoveryAPIError(name, code, reason) from None
         except (URLError, TimeoutError, OSError):
             raise TrackingError('连接 TikHub 失败或超时，未自动重试') from None
         except (json.JSONDecodeError, UnicodeError):
@@ -397,15 +444,34 @@ class Discovery:
         return {'message': message, 'id': item, 'added': added}
 
     def execute(self, jid, kind, keyword, limit, product):
-        result = {'keywords': [], 'products': [], 'warnings': [], 'pages': []}
+        result = {'keywords': [], 'products': [], 'warnings': [], 'pages': [], 'calls': []}
         self.db.execute("UPDATE discovery_jobs SET status='running',message='正在获取数据' WHERE id=?", (jid,))
         def progress(n):
             self.db.execute('UPDATE discovery_jobs SET requests=? WHERE id=?', (n, jid))
         def persist():
             self.db.execute('UPDATE discovery_jobs SET result=? WHERE id=?', (json.dumps(result, ensure_ascii=False, allow_nan=False), jid))
+        def request(name, params):
+            method, path = PATHS[name]
+            call = {'api': name, 'label': API_LABELS[name], 'method': method,
+                    'path': '/api/v1/xiaohongshu/'+path, 'status': 'running'}
+            result['calls'].append(call)
+            self.db.execute('UPDATE discovery_jobs SET message=? WHERE id=?', ('正在获取'+API_LABELS[name], jid))
+            persist()
+            try:
+                raw = client.call(name, params)
+                call['status'] = 'done'
+                return raw
+            except TrackingError as e:
+                call['status'] = 'error'
+                if isinstance(e, DiscoveryAPIError):
+                    call.update(http_status=e.http_status, reason=e.reason)
+                call['message'] = str(e)
+                raise
+            finally:
+                persist()
         def attempt(name, params):
             try:
-                return client.call(name, params)
+                return request(name, params)
             except TrackingError as e:
                 if e.fatal:
                     raise
@@ -416,6 +482,9 @@ class Discovery:
             if kind in ('keywords', 'trend'):
                 found = {keyword.casefold(): {'word': keyword, 'origin': '输入词'}}
                 if kind == 'keywords':
+                    # Keep the user's input usable even when the first optional API fails.
+                    result['keywords'] = list(found.values())
+                    persist()
                     for name, params, origin in [('suggest', {'keyword': keyword}, '搜索联想'), ('related', {'search_word': keyword}, '关联搜索')]:
                         raw = attempt(name, params)
                         if raw is not None:
@@ -425,8 +494,8 @@ class Discovery:
                             for r in rows:
                                 previous = found.get(r['word'].casefold(), {})
                                 found[r['word'].casefold()] = {**previous, **r}
-                    result['keywords'] = list(found.values())[:31]
-                    persist()
+                        result['keywords'] = list(found.values())[:31]
+                        persist()
                 raw = attempt('stat', {'search_word': keyword})
                 if raw is not None:
                     stat = raw.get('searchWordData') if isinstance(raw, dict) else None
@@ -457,7 +526,7 @@ class Discovery:
                     params = {'keyword': keyword, 'page': page}
                     if session:
                         params['search_id'] = session
-                    raw = client.call('products', params)
+                    raw = request('products', params)
                     items, metadata = product_page(raw)
                     token = metadata.get('search_id')
                     if isinstance(token, str) and len(token) <= 1024:
@@ -489,7 +558,7 @@ class Discovery:
                     result['stop_reason'] = '已达5页上限'
                 result['target'] = limit
             else:
-                raw = client.call('detail', {'sku_id': product['sku_id']})
+                raw = request('detail', {'sku_id': product['sku_id']})
                 item = product_row(raw)
                 if not item:
                     raise TrackingError('商品详情结构暂未适配，保留原列表数据')
@@ -507,7 +576,9 @@ class Discovery:
         except Exception as e:
             persist()
             message = str(e) if isinstance(e, (TrackingError, ValueError)) else '选品任务异常，请查看运行日志'
-            status = 'cancelled' if self.cancel.is_set() or self.stop.is_set() else 'partial' if result['products'] or result['keywords'] else 'error'
+            has_results = bool(result['products'] or any(w.get('origin') != '输入词' for w in result['keywords'])
+                               or result.get('keyword', {}).get('stat_at') or result.get('keyword', {}).get('daily_at'))
+            status = 'cancelled' if self.cancel.is_set() or self.stop.is_set() else 'partial' if has_results else 'error'
             self.db.execute('UPDATE discovery_jobs SET status=?,message=?,finished_at=? WHERE id=?', (status, message, stamp(), jid))
             if not isinstance(e, (TrackingError, ValueError)):
                 self.db.log('error', 'discovery', '选品任务异常：'+type(e).__name__)

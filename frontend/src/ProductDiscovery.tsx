@@ -7,7 +7,7 @@ import './discovery.css';
 type Metrics={score?:number|null;notes?:number|null;users?:number|null;reads?:number|null;change?:number|null;score_text?:string;notes_text?:string;change_text?:string};
 type Keyword=Metrics&{word:string;origin?:string;metrics_at?:string};
 type Trend={word:string;stat?:Metrics;stat_at?:string;daily_at?:string;daily?:({date:string}&Metrics)[]};
-type Job={id:string;kind:string;keyword:string;status:string;message:string;requests:number;created_at:string;finished_at?:string;result?:{keywords?:Keyword[];keyword?:Trend;products?:string[];warnings?:string[];pages?:{page:number;returned:number;new:number}[];stop_reason?:string;target?:number}};
+type Job={id:string;kind:string;keyword:string;status:string;message:string;requests:number;created_at:string;finished_at?:string;result?:{keywords?:Keyword[];keyword?:Trend;products?:string[];warnings?:string[];calls?:{api:string;label:string;method:string;path:string;status:string;http_status?:number;message?:string}[];pages?:{page:number;returned:number;new:number}[];stop_reason?:string;target?:number}};
 type State={key_saved:boolean;active:string|null;jobs:Job[];saved_count:number};
 type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
 type Products={products:Product[];total:number;page:number};
@@ -48,7 +48,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
   function accept(j:Job){
     setJob(j);
     if(j.kind==='keywords'){
-      if(j.result?.keywords?.length)setWords(j.result.keywords);
+      setWords(j.result?.keywords?.length?j.result.keywords:[{word:j.keyword,origin:'输入词'}]);
       if(j.result?.keyword&&(!selectedRef.current||selectedRef.current===j.keyword))setTrend(j.result.keyword);
     }
     if(j.kind==='trend'&&j.keyword===selectedRef.current&&j.result?.keyword)setTrend(j.result.keyword);
@@ -59,7 +59,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
     async function init(){try{
       const s=await api<State>('/discovery/state');if(!alive)return;setState(s);
       const kw=s.jobs.find(j=>j.kind==='keywords'),p=s.jobs.find(j=>j.kind==='products');
-      if(kw){const j=await api<Job>('/discovery/job?id='+kw.id);if(!alive)return;setWords(j.result?.keywords||[]);setSeed(j.keyword);}
+      if(kw){const j=await api<Job>('/discovery/job?id='+kw.id);if(!alive)return;setWords(j.result?.keywords?.length?j.result.keywords:[{word:j.keyword,origin:'输入词'}]);setSeed(j.keyword);}
       if(p){setSearchTerm(p.keyword);setSearchJob(p.id);}
       const recent=s.active||s.jobs[0]?.id;lastPolled.current=recent||'';if(recent){const j=await api<Job>('/discovery/job?id='+recent);if(alive)accept(j);}
     }catch(e){if(alive)report(e);}}
@@ -116,25 +116,26 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
       <section className="discovery-panel">
         <form className="discovery-search" onSubmit={e=>{e.preventDefault();void start('keywords',seed.trim());}}>
           <label><Search size={18}/><input aria-label="起步关键词" value={seed} maxLength={80} onChange={e=>setSeed(e.target.value)} placeholder="输入资料方向，例如：英语演讲、小学期末复习" required/></label>
-          <button className="primary" disabled={!canRun||!seed.trim()}>发现关键词</button>
+          <div className="discovery-search-actions"><label className="discovery-count">商品数量 <select aria-label="商品获取数量" value={count} disabled={blocked} onChange={e=>setCount(Number(e.target.value))}><option value={20}>20件</option><option value={50}>50件</option><option value={100}>100件</option></select></label><button type="button" disabled={!canRun||!seed.trim()} onClick={()=>void start('products',seed.trim())}>直接找商品</button><button className="primary" disabled={!canRun||!seed.trim()}>发现关键词</button></div>
         </form>
         {state&&!state.key_saved&&<p className="discovery-hint">尚未配置 TikHub。{admin&&<button className="discovery-link" onClick={settings}>前往设置</button>}</p>}
         <p className="discovery-hint">先找搜索需求，再看商品。热度为平台指数，商品按接口返回顺序展示。</p>
         {!!words.length&&<div className="discovery-table-scroll discovery-keyword-scroll"><table className="discovery-words"><thead><tr><th>关键词</th><th>搜索热度</th><th>30日变化</th><th>相关笔记数</th><th>来源</th><th/></tr></thead><tbody>{words.map(w=><tr key={w.word} className={selected===w.word?'is-selected':''}>
           <td><button className="discovery-word" onClick={()=>void choose(w.word)}>{w.word}</button></td><td>{value(w,'score')}</td><td>{value(w,'change')}{w.change!=null?'%':''}</td><td>{value(w,'notes')}</td><td>{w.origin||'—'}</td><td><button className="small" disabled={!canRun} onClick={()=>{void choose(w.word);void start('products',w.word);}}>找商品</button></td>
         </tr>)}</tbody></table></div>}
-        {selected&&<div className="discovery-trend"><div className="discovery-section-head"><div><h2>{selected} <span>搜索趋势</span></h2><small>{trend?.stat_at?'热度更新 '+dateTime(trend.stat_at):'尚未获取该词的热度'}</small></div><button className="small" disabled={!canRun} onClick={()=>void start('trend',selected)}>{trend?.daily_at?'更新热度':'获取热度趋势'}</button></div>
+        {selected&&(trend?.stat_at||trend?.daily_at)&&<div className="discovery-trend"><div className="discovery-section-head"><div><h2>{selected} <span>搜索趋势</span></h2><small>{trend?.stat_at?'热度更新 '+dateTime(trend.stat_at):'尚未获取该词的热度'}</small></div><button className="small" disabled={!canRun} onClick={()=>void start('trend',selected)}>{trend?.daily_at?'更新热度':'获取热度趋势'}</button></div>
           <div className="discovery-metrics"><span>搜索热度 <strong>{value(trend?.stat,'score')}</strong></span><span>30日变化 <strong>{value(trend?.stat,'change')}{trend?.stat?.change!=null?'%':''}</strong></span><span>相关笔记 <strong>{value(trend?.stat,'notes')}</strong></span></div>
           <TrendChart points={trend?.daily||[]}/>{trend?.daily_at&&<small>趋势更新 {dateTime(trend.daily_at)}</small>}
         </div>}
+        {selected&&!trend?.stat_at&&!trend?.daily_at&&!running(job)&&<div className="discovery-trend-absent"><span>「{selected}」尚未取得热度数据</span><button className="small" disabled={!canRun} onClick={()=>void start('trend',selected)}>获取热度趋势</button></div>}
       </section>
     </>}
     {job&&mode==='discover'&&<section className={'discovery-task '+(['error','partial','interrupted'].includes(job.status)?'has-warning':'')} aria-live="polite">
       <div className="discovery-section-head"><span><strong>{labels[job.kind]} · {job.keyword}</strong><small>{job.message}{running(job)?'…':''}</small></span>{admin&&running(job)&&<button className="small" onClick={()=>api('/discovery/cancel',{}).then(()=>notify('当前请求返回后停止')).catch(report)}>停止</button>}</div>
-      {(!!job.result?.warnings?.length||!running(job))&&<details><summary>采集详情</summary><p>{dateTime(job.created_at)} · 请求 {job.requests} 次{job.result?.target?` · 目标 ${job.result.target} 件，实际 ${job.result.products?.length||0} 件`:''}</p>{job.result?.stop_reason&&<p>{job.result.stop_reason}</p>}{job.result?.pages?.map(p=><p key={p.page}>第 {p.page} 页：返回 {p.returned} 件，新增 {p.new} 件</p>)}{job.result?.warnings?.map((w,i)=><p key={i}>{w}</p>)}</details>}
+      {(!!job.result?.warnings?.length||!running(job))&&<details><summary>采集详情</summary><p>{dateTime(job.created_at)} · 请求 {job.requests} 次{job.result?.target?` · 目标 ${job.result.target} 件，实际 ${job.result.products?.length||0} 件`:''}</p>{job.result?.stop_reason&&<p>{job.result.stop_reason}</p>}{job.result?.pages?.map(p=><p key={p.page}>第 {p.page} 页：返回 {p.returned} 件，新增 {p.new} 件</p>)}{job.result?.warnings?.map((w,i)=><p key={i}>{w}</p>)}{job.result?.calls?.map((c,i)=><div className="discovery-call" key={i}><strong>{i+1}. {c.label} · {c.http_status?`HTTP ${c.http_status}`:c.status==='done'?'已返回':c.status==='error'?'失败':'请求中'}</strong><code>{c.method} {c.path}</code>{c.message&&<p>{c.message}</p>}</div>)}</details>}
     </section>}
-    <section ref={resultsRef} className="discovery-panel discovery-results">
-      <div className="discovery-section-head"><h2>{mode==='saved'?'我的选品':searchTerm?`「${searchTerm}」的商品`:'商品结果'} <span>{products.total||''}</span></h2>{mode==='discover'&&<label className="discovery-count">获取数量 <select aria-label="商品获取数量" value={count} disabled={blocked} onChange={e=>setCount(Number(e.target.value))}><option value={20}>20件</option><option value={50}>50件</option><option value={100}>100件</option></select></label>}{mode==='saved'&&<button className="small" onClick={monitor}>商品监控 <ChevronRight size={14}/></button>}</div>
+    {(mode==='saved'||!!searchTerm)&&<section ref={resultsRef} className="discovery-panel discovery-results">
+      <div className="discovery-section-head"><h2>{mode==='saved'?'我的选品':searchTerm?`「${searchTerm}」的商品`:'商品结果'} <span>{products.total||''}</span></h2>{mode==='saved'&&<button className="small" onClick={monitor}>商品监控 <ChevronRight size={14}/></button>}</div>
       {mode==='discover'&&!searchTerm&&<p className="discovery-empty">在关键词列表点击“找商品”，结果会显示在这里。</p>}
       {(mode==='saved'||!!searchTerm)&&<>
         <form className="discovery-filter" onSubmit={e=>{e.preventDefault();setFilter(query);setPage(1);}}><input aria-label="筛选已获取商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="筛选名称或店铺"/><button className="small">筛选</button>{mode==='discover'&&<button type="button" className="small" disabled={!canRun} onClick={()=>void start('products',searchTerm)}>重新搜索</button>}</form>
@@ -147,7 +148,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
         {products.total>30&&<div className="discovery-pagination"><button className="small" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {Math.ceil(products.total/30)}</span><button className="small" disabled={page*30>=products.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
         {mode==='discover'&&searchTerm&&<p className="discovery-hint">价格、销量保留接口原始口径；“—”表示未提供。加入监控后再观察实际增量。</p>}
       </>}
-    </section>
+    </section>}
     <button className="discovery-history-toggle" onClick={()=>setHistoryOpen(v=>!v)} aria-expanded={historyOpen}>历史任务 {historyOpen?'收起':'展开'}</button>
     {historyOpen&&<section className="discovery-panel"><div className="discovery-history">{state?.jobs.map(j=><button key={j.id} onClick={async()=>{try{const full=await api<Job>('/discovery/job?id='+j.id);if(!mounted.current)return;setMode('discover');setJob(full);if(j.kind==='keywords'){setWords(full.result?.keywords||[]);setSeed(j.keyword);void choose(j.keyword);}if(j.kind==='products'){setSearchTerm(j.keyword);setSearchJob(j.id);setPage(1);setFilter('');}if(j.kind==='trend')void choose(j.keyword);}catch(e){report(e);}}}><strong>{j.keyword}</strong><span>{labels[j.kind]} · {j.message}</span><small>{dateTime(j.created_at)}</small></button>)}</div></section>}
     {detail&&<Modal title="商品信息" close={()=>setDetail(null)}><div className="discovery-detail"><h3>{detail.title}</h3><p>{detail.shop_name||'店铺未提供'}</p><dl><dt>价格信息</dt><dd>{detail.price_text||'—'}</dd><dt>销量信息</dt><dd>{detail.sold_text||'—'}</dd><dt>发现关键词</dt><dd>{detail.keywords.join('、')||'—'}</dd><dt>首次获取</dt><dd>{dateTime(detail.first_seen)}</dd><dt>最近获取</dt><dd>{dateTime(detail.last_seen)}</dd></dl>{detail.url&&<a href={detail.url} target="_blank" rel="noreferrer">查看商品</a>}
