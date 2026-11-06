@@ -259,9 +259,12 @@ class Research:
         row['collection']={**runs[0],'details':json.loads(runs[0]['details'])} if runs else None
         return row
 
-    def listing(self):
+    def listing(self,keyword=''):
+        if not isinstance(keyword,str) or len(keyword.strip())>80 or any(ord(c)<32 for c in keyword):raise ValueError('研究关键词最多80字')
+        keyword=keyword.strip()
+        where=' WHERE keyword=? COLLATE NOCASE' if keyword else ''
         return self.db.rows('''SELECT id,keyword,status,stage,message,created_at,updated_at,completed_at,
-            collected,analyzed,skipped,batch_done,batch_total,ai_calls FROM xhs_reports ORDER BY rowid DESC LIMIT 50''')
+            collected,analyzed,skipped,batch_done,batch_total,ai_calls FROM xhs_reports'''+where+' ORDER BY rowid DESC LIMIT 50',(keyword,) if keyword else ())
 
     def create(self,body):
         keyword=body.get('keyword','')
@@ -404,7 +407,7 @@ class Research:
     def route(self,method,path,params,body):
         if method=='GET':
             if path=='/api/xhs/ai-settings':return self.public_settings()
-            if path=='/api/xhs/reports':return {'reports':self.listing()}
+            if path=='/api/xhs/reports':return {'reports':self.listing(params.get('keyword',''))}
             if path=='/api/xhs/report':return self.get(params.get('id'))
         if method=='POST':
             if path=='/api/xhs/ai-settings':return self.save_settings(body)

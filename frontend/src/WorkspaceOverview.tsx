@@ -4,6 +4,7 @@ import type { Product } from './types';
 import { api, dateTime, num } from './api';
 import { salesLabel, salesHint } from './selection';
 import { NoteDetail } from './NoteCollectionShared';
+import { useViewState } from './workspaceMemory';
 import type { Note } from './NoteCollectionShared';
 
 type ProductSort='today'|'yesterday'|'sold';
@@ -18,7 +19,7 @@ function total(n:Note){return sumKnown([n.likes,n.collects,n.comments]);}
 function statusOf(p:Product){return p.today===null?'缺少今日数据':p.today_suspect&&!p.today_manual&&!p.today_recovered?'读数待核对':salesLabel(p);}
 
 export default function WorkspaceOverview({products,loading,revision,openProduct}:{products:Product[];loading:boolean;revision:number;openProduct:(product:Product)=>void}){
-  const [productSort,setProductSort]=useState<ProductSort>('today'),[noteSort,setNoteSort]=useState<NoteSort>('engagement'),[scope,setScope]=useState('');
+  const [productSort,setProductSort]=useViewState<ProductSort>('home:productSort','today'),[noteSort,setNoteSort]=useViewState<NoteSort>('home:noteSort','growth'),[scope,setScope]=useViewState('home:scope','');
   const [notes,setNotes]=useState<Note[]>([]),[noteTotal,setNoteTotal]=useState(0),[noteLoading,setNoteLoading]=useState(true),[error,setError]=useState(''),[reload,setReload]=useState(0),[note,setNote]=useState('');
   const requestId=useRef(0);
   useEffect(()=>{let alive=true;let timer:number|undefined;
@@ -48,7 +49,7 @@ export default function WorkspaceOverview({products,loading,revision,openProduct
           </tr>)}
         </tbody></table></div>
       </section>
-      <section className="dash-panel" aria-label="笔记排行"><header className="dash-panel-heading"><div><h2>笔记互动排行</h2><span>{noteLoading?'读取中':`${noteTotal} 篇已采集笔记`}</span></div><div className="dash-note-filters"><select aria-label="笔记排行范围" value={scope} onChange={e=>setScope(e.target.value)}><option value="">全部笔记</option><option value="blogger">关注博主</option></select><select aria-label="笔记排行方式" value={noteSort} onChange={e=>setNoteSort(e.target.value as NoteSort)}>{Object.entries(noteSortNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></div></header>
+      <section className="dash-panel" aria-label="笔记排行"><header className="dash-panel-heading"><div><h2>{noteSort==='growth'?'笔记互动增长排行':'笔记互动排行'}</h2><span>{noteLoading?'读取中':`${noteTotal} 篇已采集笔记`}</span></div><div className="dash-note-filters"><select aria-label="笔记排行范围" value={scope} onChange={e=>setScope(e.target.value)}><option value="">全部笔记</option><option value="blogger">关注博主</option></select><select aria-label="笔记排行方式" value={noteSort} onChange={e=>setNoteSort(e.target.value as NoteSort)}>{Object.entries(noteSortNames).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></div></header>
         <div className="dash-table-wrap"><table className="dash-table dash-notes"><thead><tr><th className="dash-rank-col">排名</th><th>笔记 / 作者</th><th className={['engagement','growth'].includes(noteSort)?'dash-sorted':''}>{noteSort==='growth'?'互动增长':'已知互动'}</th><th className={noteSort==='likes'?'dash-sorted':''}>点赞</th><th className={noteSort==='collects'?'dash-sorted':''}>收藏</th><th className={noteSort==='comments'?'dash-sorted':''}>评论</th></tr></thead><tbody>
           {error?<tr><td colSpan={6} className="dash-empty error-text">读取失败：{error}<button onClick={()=>setReload(v=>v+1)}><RefreshCw size={13}/>重试</button></td></tr>:noteLoading?<tr><td colSpan={6} className="dash-empty">正在读取笔记…</td></tr>:!notes.length?<tr><td colSpan={6} className="dash-empty">{scope?'暂无关注博主的笔记':'暂无已采集笔记'}</td></tr>:notes.map((n,i)=>{const value=metricValue(n),partial=noteSort==='growth'?[n.delta_likes,n.delta_collects,n.delta_comments].some(v=>v===null):[n.likes,n.collects,n.comments].some(v=>v===null);return <tr key={n.id}>
             <td className={'dash-rank '+(i<3&&primaryNoteValue(n)!==null?'leading':'')}>{primaryNoteValue(n)===null?'—':i+1}</td>

@@ -69,6 +69,19 @@ class ResearchTests(unittest.TestCase):
         self.research.create({'keyword':'英语演讲','count':20,**values})
         return self.drain()
 
+    def test_keyword_report_lookup_filters_before_limit_without_research(self):
+        for i in range(53):
+            self.db.execute('''INSERT INTO xhs_reports(id,keyword,target_count,sort,status,stage,message,created_at,updated_at,model)
+                VALUES (?,?,20,'general','done','done','已完成','2026-11-06','2026-11-06','fixture')''',
+                (str(i),'平潭亲子旅游' if i==0 else '其他方向'))
+        self.assertEqual(len(self.research.listing()),50)
+        rows=self.research.route('GET','/api/xhs/reports',{'keyword':' 平潭亲子旅游 '},{})['reports']
+        self.assertEqual([r['id'] for r in rows],['0'])
+        self.assertEqual(self.research.listing('不存在'),[])
+        with self.assertRaises(ValueError):self.research.listing('x'*81)
+        self.assertEqual(AI.calls,0)
+        self.assertTrue(self.tracker.queue.empty())
+
     def test_full_pipeline_batches_merge_snapshot_and_exports(self):
         report=self.research_once()
         self.assertEqual(report['status'],'done',report['message'])

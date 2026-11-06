@@ -3,6 +3,7 @@ import { ArrowRight, Download, Heart, Lightbulb, MessageCircle, Star, TrendingUp
 import { dateTime, num } from './api';
 import type { Note, CollectionDetail } from './NoteCollectionShared';
 import CollectionDetails from './CollectionDetails';
+import { useViewState } from './workspaceMemory';
 
 type Analysis = {
   topics: { name: string; summary: string; notes: string[]; count: number }[];
@@ -37,7 +38,7 @@ type Tab = typeof tabs[number][0];
 
 export function ReportContent({ report, onNote }: { report: ResearchReport; onNote: (id: string) => void }) {
   const r = report.result!;
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useViewState<Tab>('report:'+report.id+':tab','overview');
   const tablist = useRef<HTMLDivElement>(null);
   const notes = new Map(r.notes.map(n => [n.id, n]));
   const top = Math.max(1, ...r.topics.map(t => t.count));
@@ -90,7 +91,7 @@ export function ReportContent({ report, onNote }: { report: ResearchReport; onNo
   return <div className="research-report report-layout" aria-label="热点研究报告">
     <div className="report-heading"><div><span className="report-eyebrow">热点研究报告</span><h2>{r.meta.keyword}</h2>
       <p>{dateTime(r.meta.created_at)} · 分析 {r.meta.analyzed} 篇笔记 · {r.suggestions.length} 个选题方向</p>
-    </div><div className="report-downloads"><a className="button-link small" href={'/api/xhs/report-export?id=' + report.id + '&format=md'}><Download size={14} />Markdown</a><a className="button-link small" href={'/api/xhs/report-export?id=' + report.id + '&format=json'}><Download size={14} />JSON</a></div></div>
+    </div><details className="workflow-export"><summary>导出报告</summary><div className="report-downloads"><a className="button-link small" href={'/api/xhs/report-export?id=' + report.id + '&format=md'}><Download size={14} />Markdown 文档</a><a className="button-link small" href={'/api/xhs/report-export?id=' + report.id + '&format=json'}><Download size={14} />JSON 数据</a></div></details></div>
 
     {r.meta.collected < r.meta.target_count && <p className="report-sample-notice">本次目标 {r.meta.target_count} 篇，实际采集 {r.meta.collected} 篇；以下结论基于实际样本。</p>}
     {r.meta.analyzed === 0 ? <div className="callout">这次采到的笔记已在该关键词下分析过，没有重复消耗 AI 额度。请查看历史报告，或勾选“重新分析历史笔记”再研究。</div> : <>

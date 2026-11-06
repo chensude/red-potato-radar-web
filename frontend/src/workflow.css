@@ -1,0 +1,29 @@
+/* Shared workflow hierarchy; monitor table styling remains in its own stylesheet. */
+.workspace-nav-group>p{font-size:11px;letter-spacing:.08em;color:#929aa8;margin:20px 15px 7px}
+.workspace-sidebar-bottom .workspace-settings-entry{min-height:40px}
+.simple-page .simple-page-heading{margin-bottom:20px}
+.workflow-text-button{border:0;background:transparent;color:#65748a;padding:6px 8px;box-shadow:none;white-space:nowrap}
+.workflow-text-button:hover{color:#de214a;background:#fff6f8}
+.workflow-context{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:0 0 18px;margin-bottom:18px;border-bottom:1px solid #edf0f4;font-size:12px;color:#8390a1}
+.workflow-context strong{color:#26364c;font-size:14px;margin-left:8px}
+.workflow-context button{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:#d51f47;padding:4px 0;font-size:12px}
+.workflow-related{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 0 18px;border-bottom:1px solid #edf0f4;margin-bottom:18px}
+.workflow-related>span{font-size:12px;color:#8390a1;margin-right:5px}
+.workflow-related button,.workflow-keywords button{font-size:12px;padding:5px 9px;background:#fff7f9;border:1px solid #f3dce2;color:#c82749;border-radius:5px}
+.workflow-keywords{display:flex;gap:7px;flex-wrap:wrap}
+.workflow-action-note{font-size:12px;color:#8791a2;margin:12px 0 0;line-height:1.6}
+.workflow-current-word{font-size:12px;color:#7e8a9c;margin-left:auto}
+.keyword-library-scroll{max-height:65vh;overflow:auto}
+.keyword-library-tools .discovery-filter{flex:1}
+.keyword-library-table td:last-child{width:190px}
+.keyword-row-actions{gap:8px}
+.discovery-search-actions>.workflow-text-button{border:0;background:none;color:#718097;font-weight:400}
+.discovery .discovery-history-toggle{font-size:11px;color:#939ca9;margin-top:2px}
+.discovery .discovery-section-head h2{line-height:1.5}
+.discovery-detail>.workflow-related{margin-top:12px}
+.research-start-form .primary{min-width:130px}
+.simple-page .research-report .report-heading h2{font-size:25px}
+@media(min-width:1100px){.simple-page .discovery-panel{padding:22px 24px}.simple-page .research-start{padding:22px 24px}}
+@media(max-width:700px){.workflow-context{align-items:flex-start;flex-direction:column;gap:8px}.workflow-related{gap:7px}.keyword-library-tools .discovery-filter{min-width:0}.workflow-current-word{margin-left:0}.keyword-library-tools{gap:12px}.discovery-search-actions{gap:8px}}
+
+.workflow-trend{border-top:1px solid #edf0f4;padding-top:14px;margin-top:18px!important}.workflow-trend>summary{color:#748397;font-size:12px}.workflow-trend>summary strong{margin-left:12px;color:#2e4058;font-weight:600}.workflow-trend .discovery-trend{margin-top:14px;padding-top:0;border:0}.workflow-export{position:relative;margin:0!important;font-size:12px;color:#8490a1}.workflow-export>summary{cursor:pointer;white-space:nowrap;padding:8px 10px;border:1px solid #e3e7ed;border-radius:6px;list-style:none}.workflow-export[open] .report-downloads{position:absolute;right:0;top:40px;z-index:3;display:flex;flex-direction:column;min-width:155px;padding:8px;background:white;border:1px solid #e3e7ed;border-radius:8px;box-shadow:0 8px 28px #14263b10}

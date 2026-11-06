@@ -11,18 +11,20 @@ import CollectionDetails from './CollectionDetails';
 import './note-collection.css';
 import './research.css';
 import './report.css';
+import { useViewState } from './workspaceMemory';
 
-type Props={admin:boolean;report:(e:unknown)=>void;notify:(s:string)=>void;initialProfile:CreatorProfile|null;initialReport?:string;openSettings:(section:'notes'|'ai')=>void;showProducts:(shop:string)=>void};
+type Props={admin:boolean;report:(e:unknown)=>void;notify:(s:string)=>void;initialProfile:CreatorProfile|null;initialReport?:string;initialKeyword?:string;openSettings:(section:'notes'|'ai')=>void;showProducts:(shop:string)=>void};
 const nameOf=(s:Source)=>s.kind==='blogger'?(s.name||'已删除博主'):s.keyword;
 const enabled=(s:Source)=>!!s.enabled&&s.profile_status==='active';
 function Delta({value}:{value:number|null}){return value==null||value===0?null:<small className={'nc-delta '+(value<0?'negative':'')}>较上次 {value>0?'+':''}{num(value)}</small>;}
 
-export default function NoteCollection({admin,report,notify,initialProfile,initialReport,openSettings,showProducts}:Props){
-  const [pane,setPane]=useState(initialReport?'research':'notes'),[state,setState]=useState<State|null>(null),[statusError,setStatusError]=useState('');
-  const [notes,setNotes]=useState<Note[]>([]),[total,setTotal]=useState(0),[source,setSource]=useState(''),[scope,setScope]=useState('blogger');
-  const [query,setQuery]=useState(''),[search,setSearch]=useState(''),[sort,setSort]=useState('published'),[days,setDays]=useState('');
-  const [page,setPage]=useState(1),[busy,setBusy]=useState(false),[detail,setDetail]=useState(''),[revision,setRevision]=useState(0);
-  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[preset,setPreset]=useState(''),[manage,setManage]=useState(false);
+export default function NoteCollection({admin,report,notify,initialProfile,initialReport,initialKeyword,openSettings,showProducts}:Props){
+  const memory='notes:'+(initialKeyword||'workspace')+':';
+  const [pane,setPane]=useViewState(memory+'pane',initialReport||initialKeyword?'research':'notes'),[state,setState]=useState<State|null>(null),[statusError,setStatusError]=useState('');
+  const [notes,setNotes]=useState<Note[]>([]),[total,setTotal]=useState(0),[source,setSource]=useViewState(memory+'source',''),[scope,setScope]=useViewState(memory+'scope','blogger');
+  const [query,setQuery]=useViewState(memory+'query',''),[search,setSearch]=useViewState(memory+'search',''),[sort,setSort]=useViewState(memory+'sort','published'),[days,setDays]=useViewState(memory+'days','');
+  const [page,setPage]=useViewState(memory+'page',1),[busy,setBusy]=useState(false),[detail,setDetail]=useState(''),[revision,setRevision]=useState(0);
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[preset,setPreset]=useViewState(memory+'preset',initialKeyword||''),[manage,setManage]=useState(false);
   const appliedProfile=useRef<number|null>(null),requestNumber=useRef(0);
   async function loadState(){const r=await api<State>('/xhs/status');setState(r);setStatusError('');return r;}
   useEffect(()=>{let alive=true;async function poll(){try{const r=await api<State>('/xhs/status');if(alive){setState(r);setStatusError('');}}catch(e){if(alive)setStatusError(e instanceof Error?e.message:String(e));}}void poll();const t=window.setInterval(()=>void poll(),4000);return()=>{alive=false;window.clearInterval(t);};},[]);
@@ -45,9 +47,9 @@ export default function NoteCollection({admin,report,notify,initialProfile,initi
     <div className="study-toolbar"><div className="study-tabs" role="tablist" aria-label="研究方式">
       <button role="tab" aria-selected={pane==='notes'} onClick={()=>setPane('notes')}>同行笔记</button>
       <button role="tab" aria-selected={pane==='research'} onClick={()=>setPane('research')}>关键词研究</button>
-    </div>{pane==='notes'&&<div className="study-actions"><button onClick={()=>setManage(true)}><UsersRound size={15}/>关注博主</button>{admin&&<button className="primary" disabled={busy||running||!bloggers.some(enabled)} onClick={()=>void update()}><RefreshCw size={15}/>{running?'正在更新…':'更新笔记'}</button>}</div>}</div>
+    </div>{initialKeyword&&pane==='research'&&<span className="workflow-current-word">{initialKeyword}</span>}{pane==='notes'&&<div className="study-actions"><button onClick={()=>setManage(true)}><UsersRound size={15}/>关注博主</button>{admin&&<button className="primary" disabled={busy||running||!bloggers.some(enabled)} onClick={()=>void update()}><RefreshCw size={15}/>{running?'正在更新…':'更新笔记'}</button>}</div>}</div>
     {statusError&&<p className="creator-error" role="alert">{statusError}</p>}
-    {pane==='research'&&<ResearchView admin={admin} report={report} notify={notify} openSettings={openSettings} dataReady={!!state?.config?.key_saved} preset={preset} collectorBusy={running} initialReport={initialReport}/>}
+    {pane==='research'&&<ResearchView key={preset||'workspace'} admin={admin} report={report} notify={notify} openSettings={openSettings} dataReady={!!state?.config?.key_saved} preset={preset} collectorBusy={running} initialReport={initialReport}/>}
     {pane==='notes'&&<>
       {admin&&state?.config&&!state.config.key_saved&&<div className="study-notice">尚未配置笔记采集接口。<button onClick={()=>openSettings('notes')}>前往设置</button></div>}
       {running&&<div className="study-notice" role="status"><span>{currentRun?.message||'后台任务执行中'}</span>{admin&&<button onClick={()=>api('/xhs/cancel',{}).then(()=>notify('已请求停止')).catch(report)}>停止</button>}</div>}

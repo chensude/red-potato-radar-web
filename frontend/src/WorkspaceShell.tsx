@@ -7,7 +7,9 @@ import { num } from './api';
 
 type NavItem = {id:string;label:string;icon:LucideIcon;admin?:boolean};
 const groups:{label:string;items:NavItem[]}[]=[
-  {label:'',items:[{id:'home',label:'工作台',icon:LayoutDashboard},{id:'discovery',label:'选品库',icon:Bookmark},{id:'keywords',label:'关键词库',icon:Tags},{id:'board',label:'商品监控',icon:Radar},{id:'collection',label:'笔记研究',icon:BookOpen},{id:'pending',label:'待发布笔记',icon:Send},{id:'accounts',label:'我的账号',icon:CircleUserRound}]},
+  {label:'',items:[{id:'home',label:'工作台',icon:LayoutDashboard}]},
+  {label:'选品',items:[{id:'keywords',label:'关键词库',icon:Tags},{id:'discovery',label:'选品库',icon:Bookmark},{id:'board',label:'商品监控',icon:Radar}]},
+  {label:'内容',items:[{id:'collection',label:'笔记研究',icon:BookOpen},{id:'pending',label:'待发布笔记',icon:Send}]},
 ];
 
 export default function WorkspaceShell({user,status,tab,navigate,account,logout,children}:{
@@ -39,7 +41,7 @@ export default function WorkspaceShell({user,status,tab,navigate,account,logout,
     return()=>{document.body.style.overflow=previous;document.removeEventListener('keydown',keydown);};
   },[open,mobile]);
   function go(id:string){navigate(id);setOpen(false);}
-  const label=groups.flatMap(group=>group.items).find(item=>item.id===tab)?.label||({settings:'设置',logs:'运行日志',add:'添加商品',shops:'店铺分析',failed:'失败记录',delisted:'下架档案',bloggers:'关注博主'} as Record<string,string>)[tab]||'工作台';
+  const label=groups.flatMap(group=>group.items).find(item=>item.id===tab)?.label||({accounts:'我的账号',settings:'设置',logs:'运行日志',add:'添加商品',shops:'店铺分析',failed:'失败记录',delisted:'下架档案',bloggers:'关注博主'} as Record<string,string>)[tab]||'工作台';
   const cooling=!!status?.cooldown_until&&new Date(status.cooldown_until)>new Date();
   const state=cooling?'采集冷却中':status?.active?'正在采集':status?.monitoring?'监控运行中':'监控未启动';
   return <div id="app" className="workspace-shell">
@@ -50,7 +52,7 @@ export default function WorkspaceShell({user,status,tab,navigate,account,logout,
         const items=group.items.filter(item=>!item.admin||user.role==='admin');
         return items.length>0&&<div className="workspace-nav-group" key={group.label}>{group.label&&<p>{group.label}</p>}{items.map(({id,label,icon:Icon})=><button key={id} className={tab===id?'is-current':''} aria-current={tab===id?'page':undefined} onClick={()=>go(id)}><Icon size={18}/><span>{label}</span>{tab===id&&<i/>}</button>)}</div>;
       })}</nav>
-      <div className="workspace-sidebar-bottom"><button className={'workspace-settings-entry '+(tab==='settings'||tab==='logs'?'is-current':'')} onClick={()=>go('settings')}><Settings size={18}/><span>设置</span></button><button className="workspace-member" onClick={()=>{setOpen(false);account();}}><span className="workspace-member-avatar">{Array.from(user.username)[0]}</span><span><strong>{user.username}</strong><small>{user.role==='admin'?'管理员':'只读成员'}</small></span><ChevronRight size={16}/></button><div className="workspace-sidebar-links"><button onClick={logout}><LogOut size={14}/>退出</button></div></div>
+      <div className="workspace-sidebar-bottom"><button className={'workspace-settings-entry '+(tab==='accounts'?'is-current':'')} onClick={()=>go('accounts')}><CircleUserRound size={18}/><span>我的账号</span></button><button className={'workspace-settings-entry '+(tab==='settings'||tab==='logs'?'is-current':'')} onClick={()=>go('settings')}><Settings size={18}/><span>设置</span></button><button className="workspace-member" onClick={()=>{setOpen(false);account();}}><span className="workspace-member-avatar">{Array.from(user.username)[0]}</span><span><strong>{user.username}</strong><small>{user.role==='admin'?'管理员':'只读成员'}</small></span><ChevronRight size={16}/></button><div className="workspace-sidebar-links"><button onClick={logout}><LogOut size={14}/>退出</button></div></div>
     </aside>
     <div className="workspace-page">
       <header className="workspace-topbar"><div className="workspace-breadcrumb">{mobile&&<button ref={menuRef} className="workspace-menu-toggle" aria-label="打开导航" aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={21}/></button>}<span className="workspace-breadcrumb-root">小红书工作台</span><ChevronRight className="workspace-breadcrumb-separator" size={14}/><strong>{label}</strong></div><div className="workspace-topbar-meta">{(cooling||status?.active)&&<span className={'workspace-runtime '+(cooling?'cooling':'on')}><i/>{state}</span>}</div></header>

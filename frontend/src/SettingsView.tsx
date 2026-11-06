@@ -9,7 +9,7 @@ import { AISettings } from './ResearchView';
 
 export type SettingsSection='notes'|'ai'|'products'|'team'|'maintenance';
 interface Props {report:(e:unknown)=>void;notify:(s:string)=>void;startJob:(j:Job)=>void;userId:number;admin:boolean;status:Status|null;section:SettingsSection;navigate:(tab:string)=>void}
-const sections:[SettingsSection,string][]=[['notes','笔记采集'],['ai','AI 分析'],['products','商品与通知'],['team','团队成员'],['maintenance','数据维护']];
+const sections:[SettingsSection,string][]=[['notes','数据接口'],['ai','AI 分析'],['products','商品与通知'],['team','团队成员'],['maintenance','数据维护']];
 export default function SettingsView({report,notify,startJob,userId,admin,status,section,navigate}:Props){
   const [pane,setPane]=useState<SettingsSection>(admin?section:'maintenance');
   const [cfg,setCfg]=useState<Settings|null>(null),[collector,setCollector]=useState<Config|null>(null),[shops,setShops]=useState<Shop[]>([]),[users,setUsers]=useState<Member[]>([]);
@@ -27,7 +27,7 @@ export default function SettingsView({report,notify,startJob,userId,admin,status
     {admin&&<div className="settings-section-tabs" role="tablist" aria-label="设置分类">{sections.map(([id,label])=><button role="tab" aria-selected={pane===id} key={id} disabled={busy} onClick={()=>setPane(id)}>{label}</button>)}</div>}
     {error&&<p className="creator-error" role="alert">{error}<button onClick={()=>void load()}>重试</button></p>}
     <div className="settings-body">
-      {admin&&pane==='notes'&&<div className="card"><h3>TikHub 笔记采集</h3>{collector?<CollectorSettings cfg={collector} close={()=>{}} embedded saved={()=>{notify('采集设置已保存');void load();}}/>:<p>正在读取设置…</p>}</div>}
+      {admin&&pane==='notes'&&<div className="card"><h3>TikHub 采集接口</h3>{collector?<CollectorSettings cfg={collector} close={()=>{}} embedded saved={()=>{notify('采集设置已保存');void load();}}/>:<p>正在读取设置…</p>}</div>}
       {admin&&pane==='ai'&&<div className="card"><h3>APIMart 文字模型</h3><AISettings embedded close={()=>{}} saved={()=>notify('AI 设置已保存')} report={report}/></div>}
       {admin&&pane==='products'&&cfg&&<form className="settings-product-form" onSubmit={e=>{e.preventDefault();void save();}}>
         <div className="card"><h3>商品采集</h3><div className="form-grid"><label>采集周期 · 分钟<input type="number" min={1} max={1440} value={cfg.interval} onChange={e=>change('interval',Number(e.target.value))}/></label></div>
