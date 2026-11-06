@@ -19,6 +19,10 @@ def product(i=1, **extra):
             'price_text': '¥19.9', 'sold_text': '已售1.2万+', 'shop_name': '资料店', **extra}
 
 
+def dsl_fixture():
+    return json.loads((Path(__file__).parent/'fixtures/xhs_product_search_dsl.json').read_text(encoding='utf8'))
+
+
 class Client:
     calls = []
     handler = None
@@ -80,6 +84,70 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([p['item_id'] for p in listed['products']],[f'{i:024x}' for i in range(1,31)])
         self.assertEqual(self.d.products({'scope':'saved'})['total'],0)
         self.assertEqual(self.db.rows('SELECT COUNT(*) n FROM products')[0]['n'],0)
+
+    def test_observed_dsl_response_keeps_outer_pagination_and_goods_fields(self):
+        raw=dsl_fixture()
+        cards,meta=d.product_page(d.product_payload(raw))
+        self.assertEqual(len(cards),2)  # The third DSL card only recommends search words.
+        self.assertEqual((meta['search_id'],meta['next_page']),('fixture-session',2))
+        row=d.product_row(cards[0])
+        self.assertEqual(row['item_id'],f'{1:024x}')
+        self.assertEqual(row['url'],'https://www.xiaohongshu.com/goods-detail/'+f'{1:024x}')
+        self.assertEqual(row['shop_name'],'演示店铺')
+        self.assertEqual(row['sold'],13325)
+        self.assertEqual(row['sold_text'],'13.3k+ sold')
+        self.assertEqual(row['price_text'],'7.5 · ≈$1.14')
+        self.assertTrue(row['cover'])
+        self.assertNotIn('trade_ext',json.dumps(row))
+        self.assertNotIn('private-cache',json.dumps(d.product_payload(raw)))
+        raw['data']['success']=False
+        with self.assertRaises(d.TrackingError):d.product_payload(raw)
+
+    def test_dsl_pagination_can_collect_50_using_outer_search_session(self):
+        def handler(name,params):
+            raw=dsl_fixture();page=params['page']
+            if page>1:self.assertEqual(params['search_id'],'fixture-session')
+            raw['data']['page']=page;raw['data']['next_page']=page+1
+            template=raw['data']['data']['module']['data'][0]
+            cards=[]
+            for i in range((page-1)*20+1,page*20+1):
+                card=json.loads(json.dumps(template));card['id']='goods_'+str(i)
+                card['content']['id']=f'{i:024x}'
+                card['content']['link']='xhsdiscover://goods_detail/'+f'{i:024x}'+'?trade_ext=private'
+                cards.append(card)
+            raw['data']['data']['module']['data']=cards
+            return d.product_payload(raw)
+        Client.handler=handler
+        j=self.run_job()
+        self.assertEqual((j['status'],j['requests'],len(j['result']['products'])),('done',3,50))
+
+    def test_explicit_dsl_pagination_end_and_unknown_templates_are_distinct(self):
+        raw=dsl_fixture();raw['data']['next_page']=0
+        Client.handler=lambda *_:d.product_payload(raw)
+        j=self.run_job()
+        self.assertEqual(j['requests'],1)
+        self.assertIn('结束',j['result']['stop_reason'])
+        with self.assertRaises(d.TrackingError):d.product_page({'module':{'data':[{'card_name':'unknown_layout'}]}})
+
+    def test_keyword_library_manual_save_metrics_notes_and_remove_without_api(self):
+        self.d.save_keyword({'word':'  AI工具  ','note':'记录方向'})
+        self.d.save_keyword({'word':'ai工具'})
+        self.d.cache_word('AI工具',summary={'score':0,'notes':3},summary_at='2026-11-01',origin='关联搜索')
+        rows=self.d.keyword_library({})['keywords']
+        self.assertEqual(len(rows),1)
+        self.assertEqual((rows[0]['note'],rows[0]['metrics']['score']),('记录方向',0))
+        self.d.cache_word('AI工具',stat={'score':9},stat_at='2026-11-06')
+        self.assertEqual(self.d.keyword_library({'q':'方向'})['keywords'][0]['metrics']['score'],9)
+        self.d.save_keyword({'word':'AI工具','note':'新备注'})
+        self.assertEqual(self.d.keyword_library({'q':'新备注'})['total'],1)
+        rebuilt=d.Discovery(self.worker,Client)
+        self.assertEqual(rebuilt.keyword_library({})['total'],1)
+        self.d.delete_keyword({'word':'AI工具'})
+        self.assertEqual(self.d.keyword_library({})['total'],0)
+        self.assertEqual(self.d.keyword('AI工具')['stat']['score'],9)
+        self.assertEqual(Client.calls,[])
+        with self.assertRaises(ValueError):self.d.save_keyword({'word':'x','note':'a'*2001})
+        with self.assertRaises(ValueError):self.d.save_keyword({'word':''})
 
     def test_current_job_excludes_old_search_results(self):
         Client.handler = lambda *_: {'items':[product(1)], 'has_more':False}
@@ -275,7 +343,7 @@ class DiscoveryTests(unittest.TestCase):
         self.db.execute('INSERT INTO products(id,title) VALUES (?,?)',('e'*24,'已有商品'))
         self.db.migrate();self.db.migrate()
         self.assertEqual(self.db.rows('SELECT title FROM products')[0]['title'],'已有商品')
-        self.assertEqual(self.db.rows('PRAGMA user_version')[0]['user_version'],8)
+        self.assertEqual(self.db.rows('PRAGMA user_version')[0]['user_version'],9)
 
     def test_auth_csrf_and_no_paid_calls_on_reads(self):
         for name,role in [('admin','admin'),('reader','viewer')]:
@@ -292,10 +360,10 @@ class DiscoveryTests(unittest.TestCase):
             return result
         self.assertEqual(request('state',t='')['status'],401)
         self.assertEqual(request('state',t=reader)['status'],200)
-        for path in ('start','save','monitor','cancel'):
+        for path in ('start','save','monitor','cancel','keyword-save','keyword-delete'):
             self.assertEqual(request(path,{},t=reader,c=reader_csrf)['status'],403)
             self.assertEqual(request(path,{},c='wrong')['status'],403)
-        for path in ('state','products'):
+        for path in ('state','products','keywords'):
             response=request(path)
             self.assertEqual(response['status'],200)
             self.assertNotIn('fixture-only-key',json.dumps(response))

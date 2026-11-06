@@ -16,6 +16,7 @@ import WorkspaceOverview from './WorkspaceOverview';
 import PendingNotes from './PendingNotes';
 import NoteCollection from './NoteCollection';
 import ProductDiscovery from './ProductDiscovery';
+import KeywordLibrary from './KeywordLibrary';
 
 const jobNames:Record<string,string>={preview:'商品采集预览',collect:'商品采集',verification:'浏览器验证',cleanup:'历史数据清理',wecom_test:'企业微信测试'};
 type Dialog = {kind:'product'; product:Product}|{kind:'context';product:Product}|{kind:'duplicates';groups:DuplicateGroup[]}|{kind:'log';log:Log}|{kind:'account'}|null;
@@ -34,6 +35,7 @@ export default function App(){
   const [initialToken]=useState(()=>{const p=new URLSearchParams(location.hash.slice(1));const t=p.get('setup')||'';if(t)history.replaceState(null,'',location.pathname);return t;});
   const [tab,setTab]=useState('home');const [state,setState]=useState('active');const [products,setProducts]=useState<Product[]>([]);const [shops,setShops]=useState<Shop[]>([]);
   const [noteProfile,setNoteProfile]=useState<CreatorProfile|null>(null);
+  const [discoveryIntent,setDiscoveryIntent]=useState<{keyword:string;action:'trend'|'products'}|null>(null);
   const [settingsSection,setSettingsSection]=useState<SettingsSection>('notes');
   const [query,setQuery]=useState('');const [selected,setSelected]=useState(new Set<string>());const [sort,setSort]=useState<SortKey>('today');const [ascending,setAscending]=useState(false);
   const [status,setStatus]=useState<Status|null>(null);const [job,setJob]=useState<Job|null>(null);const [preview,setPreview]=useState<Job|null>(null);const [hiddenJob,setHiddenJob]=useState('');
@@ -68,16 +70,17 @@ export default function App(){
     void poll();const id=window.setInterval(()=>void poll(),3000);return()=>{alive=false;window.clearInterval(id);};
   },[user?.id]);
   useEffect(()=>{
-    if(!user)return;let alive=true;setLoading(true);setSelected(new Set());
+    if(!user)return;let alive=true,readId=0;let timer:number|undefined;setLoading(true);setSelected(new Set());
     const load=async()=>{
+      const currentRead=++readId;
       if(['home','board','failed','delisted'].includes(tab)){
         const mode=tab==='home'?'active':tab==='board'?state:tab;
-        const r=await api<{products:Product[]}>('/products?state='+mode);if(alive)setProducts(r.products);
+        const r=await api<{products:Product[]}>('/products?state='+mode);if(alive&&currentRead===readId)setProducts(r.products);
       }else if(tab==='shops'){const r=await api<{shops:Shop[]}>('/shops');if(alive)setShops(r.shops);}
       else if(tab==='logs'){const r=await api<{logs:Log[]}>('/logs?level='+level);if(alive)setLogs(r.logs);}
-    };load().catch(report).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};
+    };load().catch(report).finally(()=>{if(alive)setLoading(false);});if(tab==='home')timer=window.setInterval(()=>void load().catch(e=>{if(alive)report(e);}),30000);return()=>{alive=false;window.clearInterval(timer);};
   },[user?.id,tab,state,revision,level]);
-  function navigate(t:string){if(t!=='collection'){setNoteProfile(null);}setTab(t);setQuery('');setSelected(new Set());}
+  function navigate(t:string){if(t!=='discovery')setDiscoveryIntent(null);if(t!=='collection'){setNoteProfile(null);}setTab(t);setQuery('');setSelected(new Set());}
   function openSettings(section:SettingsSection){setSettingsSection(section);navigate('settings');}
   function startJob(j:Job){tracked.current=j.id;sessionStorage.setItem('radar-job',j.id);setJob(j);setHiddenJob('');if(j.kind==='preview')setPreview(j);}
   async function action(path:string,body:object={}){try{const j=await api<Job>(path,body);startJob(j);}catch(e){report(e);}}
@@ -91,7 +94,7 @@ export default function App(){
   const admin=user?.role==='admin';const filtered=products.filter(p=>`${p.title} ${p.shop_name||''} ${p.id}`.toLowerCase().includes(query.toLowerCase()));
   const displayedJob=job&&job.id!==hiddenJob?job:status?.active&&status.active.id!==hiddenJob?status.active:null;
   const running=displayedJob?.status==='running'||displayedJob?.status==='queued';
-  const title=tab==='home'?'工作台':tab==='discovery'?'选品库':tab==='board'?'竞品监控看板':tab==='bloggers'?'博主竞品库':tab==='accounts'?'我的账号':tab==='pending'?'待发布笔记':tab==='collection'?'笔记研究':tab==='add'?'添加监控商品':tab==='failed'?'采集失败列表':tab==='delisted'?'下架商品档案':tab==='shops'?'店铺销量分析':tab==='settings'?'设置':'运行日志';
+  const title=tab==='home'?'工作台':tab==='discovery'?'选品库':tab==='keywords'?'关键词库':tab==='board'?'竞品监控看板':tab==='bloggers'?'博主竞品库':tab==='accounts'?'我的账号':tab==='pending'?'待发布笔记':tab==='collection'?'笔记研究':tab==='add'?'添加监控商品':tab==='failed'?'采集失败列表':tab==='delisted'?'下架商品档案':tab==='shops'?'店铺销量分析':tab==='settings'?'设置':'运行日志';
   if(!booted)return <div className="initial-loading"><Radar size={30}/><p>正在打开小红书工作台…</p></div>;
   return <>{!user?<Auth setup={setup} loggedIn={login} initialToken={initialToken}/>:<WorkspaceShell user={user} status={status} tab={tab} navigate={navigate} account={()=>setDialog({kind:'account'})} logout={()=>void logout()}>
     <main className={tab==='board'?'monitor-page':'simple-page'}>{displayedJob&&(tab==='board'||tab==='settings'||running||displayedJob.status==='error')&&<section className="job-panel" aria-live="polite"><span className={'spinner '+(!running?'done':'')}/><div><strong>{jobNames[displayedJob.kind]||'后台任务'} · {displayedJob.status==='done'?'已完成':displayedJob.status==='error'?'失败':displayedJob.status==='cancelled'?'已结束':displayedJob.status==='queued'?'等待执行':'执行中'}</strong><p>{displayedJob.message}{displayedJob.kind==='cleanup'&&displayedJob.status==='done'&&displayedJob.result?` · 删除快照 ${displayedJob.result.snapshots_deleted} 条、日志 ${displayedJob.result.logs_deleted} 条，保留基线 ${displayedJob.result.baselines_kept} 条，释放 ${((Number(displayedJob.result.bytes_freed)||0)/1048576).toFixed(2)}MB`:''}</p></div><span>{displayedJob.total>0?`${displayedJob.done}/${displayedJob.total}`:''}</span>{admin&&running&&<button className="small" onClick={()=>api('/cancel',{}).then(()=>notify('已请求结束，当前网络请求返回后停止')).catch(report)}>结束任务</button>}<button className="icon-button" aria-label="收起任务提示" onClick={()=>setHiddenJob(displayedJob.id)}><X size={17}/></button></section>}
@@ -100,7 +103,8 @@ export default function App(){
       {tab==='board'&&admin&&<div className="toolbar"><button onClick={()=>void monitor()} className={status?.monitoring?'':'primary'}>{status?.monitoring?<Pause size={14}/>:<Play size={14}/>} {status?.monitoring?'停止监控':'开始监控'}</button><button onClick={()=>void action('/collect',selected.size?{ids:[...selected]}:{})}><RefreshCw size={14}/>{selected.size?'采集选中':'立即采集'}</button><button onClick={()=>void deduplicate()}><Sparkles size={14}/>智能去重</button><button onClick={()=>notify('自动拓品暂不可用：原需求注明未登录店铺商品入口已受限，请手动添加商品。')} title="当前未登录店铺入口不可用">自动拓品 <span className="mini-label">暂不可用</span></button><button className="primary" onClick={()=>navigate('add')}><Plus size={15}/>添加商品</button></div>}
     </div>:tab!=='home'&&<div className="simple-page-heading"><h1>{title}</h1>{['logs','shops','failed','delisted'].includes(tab)&&<button onClick={()=>openSettings('maintenance')}>返回设置</button>}{tab==='add'&&<button onClick={()=>navigate('board')}>返回商品监控</button>}</div>}
     {tab==='home'&&<WorkspaceOverview products={products} loading={loading} revision={revision} openProduct={product=>setDialog({kind:'product',product})}/>}
-    {tab==='discovery'&&<ProductDiscovery admin={!!admin} report={report} notify={notify} settings={()=>openSettings('notes')} monitor={()=>navigate('board')}/>}
+    {tab==='discovery'&&<ProductDiscovery initialKeyword={discoveryIntent?.keyword} initialAction={discoveryIntent?.action} admin={!!admin} report={report} notify={notify} settings={()=>openSettings('notes')} monitor={()=>navigate('board')}/>}
+    {tab==='keywords'&&<KeywordLibrary admin={!!admin} notify={notify} report={report} open={(keyword,action)=>{setDiscoveryIntent({keyword,action});navigate('discovery');}}/>}
     {tab==='pending'&&<PendingNotes admin={!!admin} notify={notify} report={report}/>}
     {tab==='collection'&&<NoteCollection admin={!!admin} report={report} notify={notify} initialProfile={noteProfile} openSettings={openSettings} showProducts={shop=>{setState('active');setTab('board');setQuery(shop);}}/>}
     {tab==='board'&&state==='active'&&<SelectionBoard products={products} loading={loading} admin={!!admin} query={query} setQuery={setQuery} selected={selected} select={setSelected} detail={p=>setDialog({kind:'product',product:p})} context={p=>setDialog({kind:'context',product:p})} refresh={refresh} remove={remove} notify={notify} report={report} add={()=>navigate('add')} onExcluded={()=>{setState('excluded');setQuery('');setSelected(new Set());}}/>}

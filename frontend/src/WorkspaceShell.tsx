@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Bookmark, BookOpen, Archive, ChevronRight, CircleAlert, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, ScrollText, Send, Settings, Store, UsersRound, X } from 'lucide-react';
+import { Tags, Bookmark, BookOpen, Archive, ChevronRight, CircleAlert, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, ScrollText, Send, Settings, Store, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Status, User } from './types';
 import { num } from './api';
 
 type NavItem = {id:string;label:string;icon:LucideIcon;admin?:boolean};
 const groups:{label:string;items:NavItem[]}[]=[
-  {label:'',items:[{id:'home',label:'工作台',icon:LayoutDashboard},{id:'discovery',label:'选品库',icon:Bookmark},{id:'board',label:'商品监控',icon:Radar},{id:'collection',label:'笔记研究',icon:BookOpen},{id:'pending',label:'待发布笔记',icon:Send},{id:'accounts',label:'我的账号',icon:CircleUserRound}]},
+  {label:'',items:[{id:'home',label:'工作台',icon:LayoutDashboard},{id:'discovery',label:'选品库',icon:Bookmark},{id:'keywords',label:'关键词库',icon:Tags},{id:'board',label:'商品监控',icon:Radar},{id:'collection',label:'笔记研究',icon:BookOpen},{id:'pending',label:'待发布笔记',icon:Send},{id:'accounts',label:'我的账号',icon:CircleUserRound}]},
 ];
 
 export default function WorkspaceShell({user,status,tab,navigate,account,logout,children}:{

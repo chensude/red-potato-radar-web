@@ -6,14 +6,15 @@ import './discovery.css';
 
 type Metrics={score?:number|null;notes?:number|null;users?:number|null;reads?:number|null;change?:number|null;score_text?:string;notes_text?:string;change_text?:string};
 type Keyword=Metrics&{word:string;origin?:string;metrics_at?:string};
-type Trend={word:string;stat?:Metrics;stat_at?:string;daily_at?:string;daily?:({date:string}&Metrics)[]};
+type Trend={word:string;summary?:Metrics;summary_at?:string;stat?:Metrics;stat_at?:string;daily_at?:string;daily?:({date:string}&Metrics)[]};
 type Job={id:string;kind:string;keyword:string;status:string;message:string;requests:number;created_at:string;finished_at?:string;result?:{keywords?:Keyword[];keyword?:Trend;products?:string[];warnings?:string[];calls?:{api:string;label:string;method:string;path:string;status:string;http_status?:number;message?:string}[];pages?:{page:number;returned:number;new:number}[];stop_reason?:string;target?:number}};
 type State={key_saved:boolean;active:string|null;jobs:Job[];saved_count:number};
 type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
 type Products={products:Product[];total:number;page:number};
-type Props={admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:()=>void};
+type Props={initialKeyword?:string;initialAction?:'trend'|'products';admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:()=>void};
 const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
 const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
+const cachedTrend=(t:Trend):Trend=>!t.stat_at&&t.summary_at?{...t,stat:t.summary,stat_at:t.summary_at}:t;
 const labels:Record<string,string>={keywords:'发现关键词',trend:'查看热度',products:'找商品',detail:'补全商品'};
 
 function TrendChart({points=[]}:{points:NonNullable<Trend['daily']>}){
@@ -33,7 +34,7 @@ function TrendChart({points=[]}:{points:NonNullable<Trend['daily']>}){
   </svg>;
 }
 
-export default function ProductDiscovery({admin,notify,report,settings,monitor}:Props){
+export default function ProductDiscovery({admin,notify,report,settings,monitor,initialKeyword,initialAction}:Props){
   const [mode,setMode]=useState<'discover'|'saved'>('discover'),[seed,setSeed]=useState(''),[state,setState]=useState<State|null>(null);
   const [job,setJob]=useState<Job|null>(null),[words,setWords]=useState<Keyword[]>([]),[trend,setTrend]=useState<Trend|null>(null);
   const [selected,setSelected]=useState(''),[searchTerm,setSearchTerm]=useState(''),[searchJob,setSearchJob]=useState(''),[count,setCount]=useState(50);
@@ -41,7 +42,8 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
   const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
   const [detail,setDetail]=useState<Product|null>(null),[link,setLink]=useState('');
   const mounted=useRef(true),selectedRef=useRef(''),readSeq=useRef(0),startLock=useRef(false),lastEnd=useRef(''),lastPolled=useRef('');
-  const [historyOpen,setHistoryOpen]=useState(false);
+  const [historyOpen,setHistoryOpen]=useState(false),[savedWords,setSavedWords]=useState<Set<string>>(new Set());
+  const intentApplied=useRef(false);
   const resultsRef=useRef<HTMLElement>(null);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;readSeq.current++;};},[]);
   useEffect(()=>{selectedRef.current=selected;},[selected]);
@@ -49,15 +51,17 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
     setJob(j);
     if(j.kind==='keywords'){
       setWords(j.result?.keywords?.length?j.result.keywords:[{word:j.keyword,origin:'输入词'}]);
-      if(j.result?.keyword&&(!selectedRef.current||selectedRef.current===j.keyword))setTrend(j.result.keyword);
+      if(j.result?.keyword&&(!selectedRef.current||selectedRef.current===j.keyword))setTrend(cachedTrend(j.result.keyword));
     }
-    if(j.kind==='trend'&&j.keyword===selectedRef.current&&j.result?.keyword)setTrend(j.result.keyword);
+    if(j.kind==='trend'&&j.keyword===selectedRef.current&&j.result?.keyword)setTrend(cachedTrend(j.result.keyword));
     if(!running(j)&&lastEnd.current!==j.id){lastEnd.current=j.id;setRevision(v=>v+1);}
   }
   useEffect(()=>{
     let alive=true;
     async function init(){try{
-      const s=await api<State>('/discovery/state');if(!alive)return;setState(s);
+      const [s,library]=await Promise.all([api<State>('/discovery/state'),api<{keywords:{word:string}[]}>('/discovery/keywords')]);if(!alive)return;setState(s);setSavedWords(new Set(library.keywords.map(w=>w.word.toLocaleLowerCase())));
+      lastPolled.current=s.active?'':s.jobs[0]?.id||'';
+      if(initialKeyword){setSeed(initialKeyword);if(s.active){const active=await api<Job>('/discovery/job?id='+s.active);if(alive)accept(active);}return;}
       const kw=s.jobs.find(j=>j.kind==='keywords'),p=s.jobs.find(j=>j.kind==='products');
       if(kw){const j=await api<Job>('/discovery/job?id='+kw.id);if(!alive)return;setWords(j.result?.keywords?.length?j.result.keywords:[{word:j.keyword,origin:'输入词'}]);setSeed(j.keyword);}
       if(p){setSearchTerm(p.keyword);setSearchJob(p.id);}
@@ -79,9 +83,23 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
     api<Products>('/discovery/products?'+params).then(r=>{if(alive){setProducts(r);setDetail(old=>old?r.products.find(p=>p.key===old.key)||old:null);}}).catch(e=>{if(alive)report(e);}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;};
   },[mode,searchTerm,searchJob,page,filter,revision,job?.result?.products?.length]);
+  useEffect(()=>{
+    if(!state||!initialKeyword||intentApplied.current)return;
+    intentApplied.current=true;setSeed(initialKeyword);void choose(initialKeyword);
+    if(initialAction==='products'){
+      if(state.active||running(job)){notify('已有选品任务正在执行，完成后可搜索此关键词');return;}
+      if(!state.key_saved){notify('请先在设置中保存 TikHub Key',true);return;}
+      void start('products',initialKeyword);
+    }
+  },[state?.key_saved,state?.active,initialKeyword,initialAction]);
+  async function saveWord(w:string){
+    if(busy)return;setBusy(true);
+    try{await api('/discovery/keyword-save',{word:w});if(mounted.current){setSavedWords(old=>new Set([...old,w.toLocaleLowerCase()]));notify('已保存到左侧关键词库');}}
+    catch(e){report(e);}finally{if(mounted.current)setBusy(false);}
+  }
   async function choose(w:string){
     setSelected(w);selectedRef.current=w;setTrend(null);const seq=++readSeq.current;
-    try{const t=await api<Trend>('/discovery/keyword?word='+encodeURIComponent(w));if(mounted.current&&seq===readSeq.current)setTrend(t);}catch(e){if(mounted.current&&seq===readSeq.current)report(e);}
+    try{const t=await api<Trend>('/discovery/keyword?word='+encodeURIComponent(w));if(mounted.current&&seq===readSeq.current)setTrend(cachedTrend(t));}catch(e){if(mounted.current&&seq===readSeq.current)report(e);}
   }
   async function start(kind:string,keyword:string,key?:string){
     if(startLock.current||state?.active||running(job))return;
@@ -121,7 +139,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor}:
         {state&&!state.key_saved&&<p className="discovery-hint">尚未配置 TikHub。{admin&&<button className="discovery-link" onClick={settings}>前往设置</button>}</p>}
         <p className="discovery-hint">先找搜索需求，再看商品。热度为平台指数，商品按接口返回顺序展示。</p>
         {!!words.length&&<div className="discovery-table-scroll discovery-keyword-scroll"><table className="discovery-words"><thead><tr><th>关键词</th><th>搜索热度</th><th>30日变化</th><th>相关笔记数</th><th>来源</th><th/></tr></thead><tbody>{words.map(w=><tr key={w.word} className={selected===w.word?'is-selected':''}>
-          <td><button className="discovery-word" onClick={()=>void choose(w.word)}>{w.word}</button></td><td>{value(w,'score')}</td><td>{value(w,'change')}{w.change!=null?'%':''}</td><td>{value(w,'notes')}</td><td>{w.origin||'—'}</td><td><button className="small" disabled={!canRun} onClick={()=>{void choose(w.word);void start('products',w.word);}}>找商品</button></td>
+          <td><button className="discovery-word" onClick={()=>void choose(w.word)}>{w.word}</button></td><td>{value(w,'score')}</td><td>{value(w,'change')}{w.change!=null?'%':''}</td><td>{value(w,'notes')}</td><td>{w.origin||'—'}</td><td><div className="keyword-row-actions">{admin&&<button className="small" disabled={busy||savedWords.has(w.word.toLocaleLowerCase())} aria-label={'保存关键词 '+w.word} onClick={()=>void saveWord(w.word)}><Bookmark size={13}/>{savedWords.has(w.word.toLocaleLowerCase())?'已保存':'保存词'}</button>}<button className="small" disabled={!canRun} onClick={()=>{void choose(w.word);void start('products',w.word);}}>找商品</button></div></td>
         </tr>)}</tbody></table></div>}
         {selected&&(trend?.stat_at||trend?.daily_at)&&<div className="discovery-trend"><div className="discovery-section-head"><div><h2>{selected} <span>搜索趋势</span></h2><small>{trend?.stat_at?'热度更新 '+dateTime(trend.stat_at):'尚未获取该词的热度'}</small></div><button className="small" disabled={!canRun} onClick={()=>void start('trend',selected)}>{trend?.daily_at?'更新热度':'获取热度趋势'}</button></div>
           <div className="discovery-metrics"><span>搜索热度 <strong>{value(trend?.stat,'score')}</strong></span><span>30日变化 <strong>{value(trend?.stat,'change')}{trend?.stat?.change!=null?'%':''}</strong></span><span>相关笔记 <strong>{value(trend?.stat,'notes')}</strong></span></div>

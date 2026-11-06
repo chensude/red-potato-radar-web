@@ -50,6 +50,9 @@ class Database:
               created_at TEXT NOT NULL,finished_at TEXT,result TEXT NOT NULL DEFAULT '{}');
             CREATE TABLE IF NOT EXISTS discovery_keywords (
               word TEXT PRIMARY KEY COLLATE NOCASE,data TEXT NOT NULL,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS discovery_keyword_library (
+              word TEXT PRIMARY KEY COLLATE NOCASE,note TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS discovery_products (
               key TEXT PRIMARY KEY,data TEXT NOT NULL,first_seen TEXT NOT NULL,last_seen TEXT NOT NULL,saved_at TEXT);
             CREATE TABLE IF NOT EXISTS discovery_product_words (
@@ -203,7 +206,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=8")
+            c.execute("PRAGMA user_version=9")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

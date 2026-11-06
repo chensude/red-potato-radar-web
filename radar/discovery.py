@@ -166,6 +166,10 @@ def goods_link(value):
         return ''
     try:
         u = urlsplit(value)
+        if u.scheme == 'xhsdiscover' and u.netloc == 'goods_detail' and not u.username and not u.password:
+            match = re.fullmatch(r'/([a-f0-9]{24})/?', u.path, re.I)
+            if match:
+                return 'https://www.xiaohongshu.com/goods-detail/'+match[1].lower()
         if u.scheme == 'https' and not u.username and not u.password and u.port in (None, 443) and (u.hostname == 'xiaohongshu.com' or (u.hostname or '').endswith('.xiaohongshu.com')):
             match = re.search(r'/goods-detail/([a-f0-9]{24})(?:$|[/?#])', u.path, re.I)
             if match:
@@ -179,6 +183,11 @@ def product_row(raw):
     if not isinstance(raw, dict):
         return None
     node = raw
+    dsl = raw.get('card_name') == 'cosmos_search_goods_card'
+    if dsl:
+        if not isinstance(raw.get('content'), dict):
+            return None
+        node = raw['content']
     for _ in range(3):
         nested = next((node[k] for k in ('goods_info', 'product_info', 'item_info', 'product', 'goods', 'item') if isinstance(node.get(k), dict)), None)
         if nested is None:
@@ -206,9 +215,31 @@ def product_row(raw):
     exact = integer(sold)
     tags = first(node, ('tags', 'labels', 'tag_list', 'marketing_tags')) or []
     tags = [scalar(t.get('text') or t.get('name')) if isinstance(t, dict) else scalar(t) for t in tags[:15]] if isinstance(tags, list) else []
+    if dsl:
+        # Observed App V2 DSL cards keep the domestic and converted prices separate.
+        # symbol belongs to rds_price, not necessarily to price; never combine them.
+        info = node.get('price_info') or {}
+        price = ' · '.join(filter(None, (scalar(info.get('price')), scalar(info.get('foreign_price')))))
+        vendor = node.get('vendor') or {}
+        shop = {'name': vendor.get('vendor_name')}
+        strategy = node.get('tag_strategy_map') or {}
+        for group in ('after_price', 'behavior', 'after_shop_name', 'before_price', 'upon_title'):
+            entries = strategy.get(group, [])
+            if not isinstance(entries, list):
+                continue
+            for entry in entries[:30]:
+                if not isinstance(entry, dict):
+                    continue
+                text = scalar((entry.get('tag_content') or {}).get('content')) if isinstance(entry.get('tag_content'), dict) else ''
+                if entry.get('type') == 'sold':
+                    sold_text = text
+                    extra = entry.get('tag_ext_info') or {}
+                    exact = integer(extra.get('sold')) if isinstance(extra, dict) else None
+                elif text and text not in tags and len(tags) < 15:
+                    tags.append(text)
     cover = next((image_url(node.get(k)) for k in ('cover', 'image', 'image_url', 'image_info', 'cover_url') if image_url(node.get(k))), '')
     if not cover:
-        imgs = first(node, ('images', 'image_list'))
+        imgs = first(node, ('images', 'image_list', 'image'))
         cover = image_url(imgs[0]) if isinstance(imgs, list) and imgs else ''
     return {'key': key, 'item_id': item, 'sku_id': sku, 'external_id': external,
             'title': scalar(first(node, ('title', 'name', 'item_name', 'product_name')), 500) or '未提供商品名称',
@@ -218,13 +249,41 @@ def product_row(raw):
             'url': url or ('https://www.xiaohongshu.com/goods-detail/'+item if item else '')}
 
 
+def product_payload(payload):
+    """Validate every envelope but retain search pagination outside business data."""
+    value = unwrap(payload)
+    metadata, node = {}, payload
+    for _ in range(5):
+        if not isinstance(node, dict):
+            break
+        for key in ('search_id', 'page', 'next_page', 'has_more', 'hasMore'):
+            if key in node:
+                metadata[key] = node[key]
+        if 'data' not in node:
+            break
+        node = node['data']
+    return {'_product_payload': value, '_pagination': metadata}
+
+
 def product_page(raw):
+    metadata = {}
+    if isinstance(raw, dict) and '_product_payload' in raw:
+        metadata, raw = raw['_pagination'], raw['_product_payload']
     if isinstance(raw, list):
-        return raw, {}
+        return raw, metadata
     if isinstance(raw, dict):
+        metadata = {**metadata, **{k: raw[k] for k in ('search_id', 'page', 'next_page', 'has_more', 'hasMore') if k in raw}}
+        module = raw.get('module')
+        if isinstance(module, dict) and isinstance(module.get('data'), list):
+            cards = [r for r in module['data'] if isinstance(r, dict) and r.get('card_name') == 'cosmos_search_goods_card']
+            unknown = [r for r in module['data'] if not isinstance(r, dict) or r.get('card_name') not in ('cosmos_search_goods_card', 'cosmos_recommend_search_card')]
+            metadata['unrecognized_cards'] = len(unknown)
+            if not cards and unknown:
+                raise TrackingError('商品页面未包含可识别的商品卡片，保留原有商品记录')
+            return cards, metadata
         for k in ('items', 'goods', 'products', 'goods_list', 'product_list', 'item_list', 'results'):
             if isinstance(raw.get(k), list):
-                return raw[k], raw
+                return raw[k], metadata
     raise TrackingError('商品接口未返回可识别的列表，未将异常响应当作零商品')
 
 
@@ -249,7 +308,8 @@ class DiscoveryClient(TikHub):
                 raw = response.read(8*1024*1024+1)
             if len(raw) > 8*1024*1024:
                 raise TrackingError('接口响应超过大小限制')
-            result = unwrap(json.loads(raw))
+            payload = json.loads(raw)
+            result = product_payload(payload) if name == 'products' else unwrap(payload)
             self.check()
             return result
         except HTTPError as e:
@@ -346,6 +406,34 @@ class Discovery:
     def keyword(self, w):
         records = self.db.rows('SELECT data FROM discovery_keywords WHERE word=? COLLATE NOCASE', (word(w),))
         return json.loads(records[0]['data']) if records else {'word': w}
+
+    def keyword_library(self, query):
+        q = str(query.get('q', '')).strip()[:100]
+        rows = self.db.rows('SELECT * FROM discovery_keyword_library WHERE word LIKE ? OR note LIKE ? ORDER BY updated_at DESC,word', ('%'+q+'%', '%'+q+'%'))
+        result = []
+        for row in rows:
+            cached = self.keyword(row['word'])
+            summary = cached.get('summary', {})
+            at = cached.get('summary_at')
+            if cached.get('stat_at') and (not at or cached['stat_at'] >= at):
+                summary, at = cached.get('stat', {}), cached['stat_at']
+            result.append({**row, 'metrics': summary, 'metrics_at': at, 'origin': cached.get('origin', '手动添加')})
+        return {'keywords': result, 'total': len(result)}
+
+    def save_keyword(self, body):
+        w = word(body.get('word'))
+        note = body.get('note')
+        if note is not None and (not isinstance(note, str) or len(note) > 2000):
+            raise ValueError('关键词备注最多2000字')
+        at = stamp()
+        self.db.execute('''INSERT INTO discovery_keyword_library(word,note,created_at,updated_at) VALUES (?,?,?,?)
+            ON CONFLICT(word) DO UPDATE SET note=COALESCE(?,discovery_keyword_library.note),updated_at=excluded.updated_at''',
+            (w, note or '', at, at, note))
+        return {'message': '关键词已保存', 'word': w}
+
+    def delete_keyword(self, body):
+        self.db.execute('DELETE FROM discovery_keyword_library WHERE word=? COLLATE NOCASE', (word(body.get('word')),))
+        return {'message': '已移出关键词库，研究记录保留'}
 
     def put_product(self, data, keyword=''):
         at = stamp()
@@ -494,6 +582,7 @@ class Discovery:
                             for r in rows:
                                 previous = found.get(r['word'].casefold(), {})
                                 found[r['word'].casefold()] = {**previous, **r}
+                                self.cache_word(r['word'], summary={k: v for k, v in r.items() if k not in ('word', 'origin')}, summary_at=stamp(), origin=origin)
                         result['keywords'] = list(found.values())[:31]
                         persist()
                 raw = attempt('stat', {'search_word': keyword})
@@ -528,6 +617,8 @@ class Discovery:
                         params['search_id'] = session
                     raw = request('products', params)
                     items, metadata = product_page(raw)
+                    if metadata.get('unrecognized_cards'):
+                        result['warnings'].append(f"第{page}页有{metadata['unrecognized_cards']}张未适配卡片，未计入商品")
                     token = metadata.get('search_id')
                     if isinstance(token, str) and len(token) <= 1024:
                         session = token
@@ -553,6 +644,10 @@ class Discovery:
                         break
                     if metadata.get('has_more', metadata.get('hasMore')) in (False, 0, 'false', '0'):
                         result['stop_reason'] = '接口明确返回没有下一页'
+                        break
+                    next_page = metadata.get('next_page')
+                    if next_page is not None and (str(next_page) in ('0', '-1') or type(next_page) is int and next_page <= page):
+                        result['stop_reason'] = '接口返回翻页已结束'
                         break
                 else:
                     result['stop_reason'] = '已达5页上限'
@@ -606,11 +701,17 @@ def route(app, user, method, path, query, body):
             return d.get(query.get('id'))
         if path == '/api/discovery/keyword':
             return d.keyword(query.get('word'))
+        if path == '/api/discovery/keywords':
+            return d.keyword_library(query)
         if path == '/api/discovery/products':
             return d.products(query)
     elif method == 'POST':
         if path == '/api/discovery/start':
             return d.create(body)
+        if path == '/api/discovery/keyword-save':
+            return d.save_keyword(body)
+        if path == '/api/discovery/keyword-delete':
+            return d.delete_keyword(body)
         if path == '/api/discovery/save':
             return d.save(body)
         if path == '/api/discovery/monitor':

@@ -1,0 +1,124 @@
+{
+  "code": 200,
+  "cache_url": "https://example.invalid/private-cache",
+  "data": {
+    "code": 0,
+    "success": true,
+    "search_id": "fixture-session",
+    "page": 1,
+    "next_page": 2,
+    "data": {
+      "biz_info": {},
+      "hierarchy": {
+        "structure": {
+          "root": [
+            "card_1",
+            "card_2",
+            "recommend"
+          ]
+        }
+      },
+      "module": {
+        "data": [
+          {
+            "id": "card_1",
+            "card_type": "dsl",
+            "card_name": "cosmos_search_goods_card",
+            "content": {
+              "id": "000000000000000000000001",
+              "title": "演示商品1",
+              "link": "xhsdiscover://goods_detail/000000000000000000000001?trade_ext=fixture-private-tracking",
+              "price_info": {
+                "rds_price": 1.14,
+                "symbol": "$",
+                "price": 7.5,
+                "origin_price": 11.5,
+                "foreign_price": "≈$1.14"
+              },
+              "image": [
+                {
+                  "url": "https://sns-webpic-qc.xhscdn.com/fixture.jpg"
+                }
+              ],
+              "tag_strategy_map": {
+                "after_shop_name": [],
+                "after_price": [
+                  {
+                    "tag_ext_info": {
+                      "sold": "13325"
+                    },
+                    "type": "sold",
+                    "tag_content": {
+                      "content": "13.3k+ sold"
+                    }
+                  }
+                ],
+                "behavior": [],
+                "before_price": [],
+                "upon_title": []
+              },
+              "vendor": {
+                "vendor_name": "演示店铺"
+              }
+            }
+          },
+          {
+            "id": "card_2",
+            "card_type": "dsl",
+            "card_name": "cosmos_search_goods_card",
+            "content": {
+              "id": "000000000000000000000002",
+              "title": "演示商品2",
+              "link": "xhsdiscover://goods_detail/000000000000000000000002?trade_ext=fixture-private-tracking",
+              "price_info": {
+                "rds_price": 3.15,
+                "symbol": "$",
+                "price": 20.71,
+                "origin_price": 21.8,
+                "foreign_price": "≈$3.15"
+              },
+              "image": [
+                {
+                  "url": "https://sns-webpic-qc.xhscdn.com/fixture.jpg"
+                }
+              ],
+              "tag_strategy_map": {
+                "after_shop_name": [],
+                "after_price": [
+                  {
+                    "tag_ext_info": {
+                      "sold": "123986"
+                    },
+                    "type": "sold",
+                    "tag_content": {
+                      "content": "123.9k+ sold"
+                    }
+                  }
+                ],
+                "behavior": [],
+                "before_price": [],
+                "upon_title": []
+              },
+              "vendor": {
+                "vendor_name": "演示店铺"
+              }
+            }
+          },
+          {
+            "id": "recommend",
+            "card_type": "dsl",
+            "card_name": "cosmos_recommend_search_card",
+            "content": {
+              "id": "1_15",
+              "scene_keywords": []
+            }
+          }
+        ]
+      },
+      "container": {
+        "template": []
+      },
+      "ver": "1.0"
+    }
+  }
+}
