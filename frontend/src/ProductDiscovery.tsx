@@ -3,18 +3,20 @@ import { Search, Bookmark, ChevronRight } from 'lucide-react';
 import { api, dateTime, num } from './api';
 import { Modal } from './components';
 import './discovery.css';
+import { presentProduct } from './productPresentation';
 
 type Metrics={score?:number|null;notes?:number|null;users?:number|null;reads?:number|null;change?:number|null;score_text?:string;notes_text?:string;change_text?:string};
 type Keyword=Metrics&{word:string;origin?:string;metrics_at?:string};
 type Trend={word:string;summary?:Metrics;summary_at?:string;stat?:Metrics;stat_at?:string;daily_at?:string;daily?:({date:string}&Metrics)[]};
 type Job={id:string;kind:string;keyword:string;status:string;message:string;requests:number;created_at:string;finished_at?:string;result?:{keywords?:Keyword[];keyword?:Trend;products?:string[];warnings?:string[];calls?:{api:string;label:string;method:string;path:string;status:string;http_status?:number;message?:string}[];pages?:{page:number;returned:number;new:number}[];stop_reason?:string;target?:number}};
 type State={key_saved:boolean;active:string|null;jobs:Job[];saved_count:number};
-type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
+type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;sold?:number|null;presentation:ReturnType<typeof presentProduct>;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
 type Products={products:Product[];total:number;page:number};
 // Older saved rows may omit empty arrays; normalize the API boundary before rendering.
-const normalizeProduct=(p:Product):Product=>({...p,
-  tags:Array.isArray(p.tags)?p.tags.filter(t=>typeof t==='string'):[],
-  keywords:Array.isArray(p.keywords)?p.keywords.filter(w=>typeof w==='string'):[]});
+const normalizeProduct=(p:Product):Product=>{
+  const tags=Array.isArray(p.tags)?p.tags.filter(t=>typeof t==='string'):[];
+  return {...p,tags,keywords:Array.isArray(p.keywords)?p.keywords.filter(w=>typeof w==='string'):[],presentation:presentProduct({...p,tags})};
+};
 type Props={initialKeyword?:string;initialAction?:'trend'|'products';admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:()=>void};
 const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
 const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
@@ -162,18 +164,18 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,i
       {(mode==='saved'||!!searchTerm)&&<>
         <form className="discovery-filter" onSubmit={e=>{e.preventDefault();setFilter(query);setPage(1);}}><input aria-label="筛选已获取商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="筛选名称或店铺"/><button className="small">筛选</button>{mode==='discover'&&<button type="button" className="small" disabled={!canRun} onClick={()=>void start('products',searchTerm)}>重新搜索</button>}</form>
         {loading&&<p role="status">正在读取商品…</p>}
-        <div className="discovery-table-scroll discovery-product-scroll"><table className="discovery-products"><thead><tr><th>商品 / 店铺</th><th>价格信息</th><th>销量信息</th><th>获取时间</th><th>操作</th></tr></thead><tbody>{products.products.map(p=><tr key={p.key}>
-          <td><button className="discovery-product" onClick={()=>{setDetail(p);setLink('');}}>{p.cover&&<img src={p.cover} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span><strong>{p.title}</strong><small>{p.shop_name||'店铺未提供'}</small>{p.tags.length>0&&<small>{p.tags.slice(0,3).join(' · ')}</small>}</span></button></td>
-          <td>{p.price_text||'—'}</td><td>{p.sold_text||'—'}</td><td>{dateTime(p.last_seen)}</td><td>{admin&&(mode==='saved'?<button className="small" disabled={busy||!!p.monitor_state} onClick={()=>void addMonitor(p)}>{p.monitor_state==='active'?'监控中':p.monitor_state==='archived'?'已归档':'加入监控'}</button>:<button className="small" disabled={busy||!!p.saved_at} onClick={()=>void save(p,true)}><Bookmark size={13}/>{p.saved_at?'已入库':'加入选品库'}</button>)}</td>
+        <div className="discovery-table-scroll discovery-product-scroll"><table className="discovery-products"><thead><tr><th>商品 / 店铺</th><th>价格</th><th>累计已售</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{products.products.map(p=><tr key={p.key}>
+          <td><button className="discovery-product" onClick={()=>{setDetail(p);setLink('');}}>{p.cover&&<img src={p.cover} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span><strong>{p.title}</strong><small>{p.shop_name||'店铺未提供'}</small>{p.presentation.signals.length>0&&<small>{p.presentation.signals.join(' · ')}</small>}</span></button></td>
+          <td><strong className="discovery-number">{p.presentation.price}</strong></td><td><strong className={'discovery-number'+(p.presentation.salesNote?' is-uncertain':'')}>{p.presentation.sales}</strong>{p.presentation.salesNote&&<small className="discovery-sales-note">{p.presentation.salesNote}</small>}</td><td>{dateTime(p.last_seen)}</td><td>{admin&&(mode==='saved'?<button className="small" disabled={busy||!!p.monitor_state} onClick={()=>void addMonitor(p)}>{p.monitor_state==='active'?'监控中':p.monitor_state==='archived'?'已归档':'加入监控'}</button>:<button className="small" disabled={busy||!!p.saved_at} onClick={()=>void save(p,true)}><Bookmark size={13}/>{p.saved_at?'已入库':'加入选品库'}</button>)}</td>
         </tr>)}</tbody></table></div>
         {!products.total&&!loading&&<p className="discovery-empty">{mode==='saved'?'还没有选品，先从发现商品中挑选。':running(job)?'正在获取商品…':'本轮暂无可展示的商品，请查看采集详情。'}</p>}
         {products.total>30&&<div className="discovery-pagination"><button className="small" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {Math.ceil(products.total/30)}</span><button className="small" disabled={page*30>=products.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
-        {mode==='discover'&&searchTerm&&<p className="discovery-hint">价格、销量保留接口原始口径；“—”表示未提供。加入监控后再观察实际增量。</p>}
+        {mode==='discover'&&searchTerm&&<p className="discovery-hint">累计已售不是今日销量。加入监控后可查看近期变化。</p>}
       </>}
     </section>}
     <button className="discovery-history-toggle" onClick={()=>setHistoryOpen(v=>!v)} aria-expanded={historyOpen}>历史任务 {historyOpen?'收起':'展开'}</button>
     {historyOpen&&<section className="discovery-panel"><div className="discovery-history">{state?.jobs.map(j=><button key={j.id} onClick={async()=>{try{const full=await api<Job>('/discovery/job?id='+j.id);if(!mounted.current)return;setMode('discover');setJob(full);if(j.kind==='keywords'){setWords(full.result?.keywords||[]);setSeed(j.keyword);void choose(j.keyword);}if(j.kind==='products'){setSearchTerm(j.keyword);setSearchJob(j.id);setPage(1);setFilter('');}if(j.kind==='trend')void choose(j.keyword);}catch(e){report(e);}}}><strong>{j.keyword}</strong><span>{labels[j.kind]} · {j.message}</span><small>{dateTime(j.created_at)}</small></button>)}</div></section>}
-    {detail&&<Modal title="商品信息" close={()=>setDetail(null)}><div className="discovery-detail"><h3>{detail.title}</h3><p>{detail.shop_name||'店铺未提供'}</p><dl><dt>价格信息</dt><dd>{detail.price_text||'—'}</dd><dt>销量信息</dt><dd>{detail.sold_text||'—'}</dd><dt>发现关键词</dt><dd>{detail.keywords.join('、')||'—'}</dd><dt>首次获取</dt><dd>{dateTime(detail.first_seen)}</dd><dt>最近获取</dt><dd>{dateTime(detail.last_seen)}</dd></dl>{detail.url&&<a href={detail.url} target="_blank" rel="noreferrer">查看商品</a>}
+    {detail&&<Modal title="商品信息" close={()=>setDetail(null)}><div className="discovery-detail"><h3>{detail.title}</h3><p>{detail.shop_name||'店铺未提供'}</p><dl><dt>价格</dt><dd>{detail.presentation.price}</dd><dt>累计已售</dt><dd>{detail.presentation.sales}{detail.presentation.salesNote&&<small>不同销量标记：{detail.presentation.salesNote}</small>}</dd><dt>商品标签</dt><dd>{detail.presentation.labels.join('；')||'未提供'}</dd><dt>发现关键词</dt><dd>{detail.keywords.join('、')||'—'}</dd><dt>首次获取</dt><dd>{dateTime(detail.first_seen)}</dd><dt>最近获取</dt><dd>{dateTime(detail.last_seen)}</dd></dl><details className="discovery-source"><summary>查看原始数据</summary><dl><dt>价格原文</dt><dd>{detail.price_text||'未提供'}</dd><dt>销量原文</dt><dd>{detail.sold_text||'未提供'}</dd><dt>标签原文</dt><dd>{detail.tags.join('；')||'未提供'}</dd></dl></details>{detail.url&&<a href={detail.url} target="_blank" rel="noreferrer">查看商品</a>}
       {admin&&<><div className="discovery-detail-actions"><button disabled={busy} onClick={()=>void save(detail,!detail.saved_at)}>{detail.saved_at?'移出选品库':'加入选品库'}</button>{detail.sku_id&&<button disabled={!canRun} onClick={()=>void start('detail','',detail.key)}>补全商品信息</button>}</div>{!detail.item_id&&<label>补充完整商品链接<input aria-label="完整商品链接" value={link} maxLength={1000} onChange={e=>setLink(e.target.value)} placeholder="https://www.xiaohongshu.com/goods-detail/…"/><small>接口只有 SKU 时，需核对商品链接后再监控。</small></label>}<button className="primary" disabled={busy||!!detail.monitor_state||(!detail.item_id&&!link.trim())} onClick={()=>void addMonitor(detail,link.trim())}>{detail.monitor_state?'已在商品监控中':'加入商品监控'}</button></>}
     </div></Modal>}
   </div>;
