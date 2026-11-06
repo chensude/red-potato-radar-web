@@ -5,25 +5,27 @@ import './note-collection.css';
 
 export type Config = {enabled:boolean;interval_hours:number;limit:number;details:boolean;sort:string;next_at:string|null;key_saved:boolean;request_limit:number};
 export type Source = {id:number;kind:'blogger'|'keyword';profile_id:number|null;name:string|null;keyword:string;enabled:number;profile_status:string|null;profile_url:string|null;note_count:number};
-export type Run = {id:string;status:string;message:string;created_at:string;finished_at:string|null;requests:number;added:number;refreshed:number;failures:number;details:{name:string;status:string;notes:number;error?:string}[]};
+export type CollectionDetail = {name:string;status:string;notes:number;target?:number;error?:string;stop_reason?:string;pages?:{page:number;returned:number;new:number;has_more:boolean|null;search_id_received?:boolean;search_session_received?:boolean}[];detail_errors?:{note_id:string;error:string}[]};
+export type Run = {id:string;status:string;message:string;created_at:string;finished_at:string|null;requests:number;added:number;refreshed:number;failures:number;details:CollectionDetail[]};
 export type Metric = {captured_at:string;likes:number|null;collects:number|null;comments:number|null};
 export type Note = {id:string;title:string;body:string;author_name:string;note_type:string;cover:string;images:string[];tags:string[];published_at:string|null;first_seen:string;last_seen:string;detail_at:string|null;detail_error:string;url:string;likes:number|null;collects:number|null;comments:number|null;captured_at:string|null;previous_at:string|null;delta_likes:number|null;delta_collects:number|null;delta_comments:number|null};
 export type State = {config:Config|null;sources:Source[];runs:Run[];active:string|null};
-export function CollectorSettings({cfg,close,saved}:{cfg:Config;close:()=>void;saved:()=>void}){
+export function CollectorSettings({cfg,close,saved,embedded=false}:{cfg:Config;close:()=>void;saved:()=>void;embedded?:boolean}){
   const [draft,setDraft]=useState(cfg),[key,setKey]=useState(''),[clear,setClear]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
-  async function save(){setBusy(true);setError('');try{await api('/xhs/settings',{...draft,api_key:key,clear_key:clear});setKey('');saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  return <Modal title="笔记采集设置" close={()=>{if(!busy)close();}}><form className="nc-settings" onSubmit={e=>{e.preventDefault();void save();}}>
-    <p>通过 TikHub 获取笔记。设置保存到当前服务端，关闭网页后仍可按计划采集。</p>
-    <label>TikHub API Key<input aria-label="TikHub API Key" type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={cfg.key_saved?'已保存，留空保留原值':'粘贴你的 TikHub API Key'}/><small>只保存在服务端，不会返回浏览器，也不会上传 GitHub。</small></label>
+  async function save(){setBusy(true);setError('');try{const value=await api<Config>('/xhs/settings',{...draft,api_key:key,clear_key:clear});setDraft(value);setKey('');setClear(false);saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+  const form=<form className="nc-settings" onSubmit={e=>{e.preventDefault();void save();}}>
+
+    <label>TikHub API Key<input aria-label="TikHub API Key" type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={cfg.key_saved?'已保存，留空保留原值':'粘贴你的 TikHub API Key'}/></label>
     {cfg.key_saved&&<label className="checkbox-label"><input type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>清除已保存的 Key</label>}
     <label className="checkbox-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用定时更新关注的博主</label>
     <div className="form-grid"><label>采集频率<select aria-label="采集频率" value={draft.interval_hours} onChange={e=>setDraft({...draft,interval_hours:Number(e.target.value)})}><option value={24}>每24小时一次</option><option value={12}>每12小时一次</option></select></label><label>每个来源每轮最多发现<input type="number" min={1} max={50} value={draft.limit} onChange={e=>setDraft({...draft,limit:Number(e.target.value)})}/></label></div>
-    <label>关键词搜索排序<select value={draft.sort} onChange={e=>setDraft({...draft,sort:e.target.value})}><option value="time_descending">最新发布</option><option value="popularity_descending">最多点赞</option><option value="collect_descending">最多收藏</option><option value="comment_descending">最多评论</option><option value="general">综合排序</option></select></label>
+    <details><summary>高级选项</summary><label>关键词搜索排序<select value={draft.sort} onChange={e=>setDraft({...draft,sort:e.target.value})}><option value="time_descending">最新发布</option><option value="popularity_descending">最多点赞</option><option value="collect_descending">最多收藏</option><option value="comment_descending">最多评论</option><option value="general">综合排序</option></select></label>
     <label className="checkbox-label"><input type="checkbox" checked={draft.details} onChange={e=>setDraft({...draft,details:e.target.checked})}/>获取完整正文、图片和互动数据，并跟踪近期笔记</label>
-    <div className="callout">每页列表和每篇详情都会消耗接口额度。开启详情后，还会更新每个来源最近7天入库的最多 {draft.limit} 篇旧笔记。单轮最多 {cfg.request_limit} 次请求，达到上限即停止。</div>
-    <p className="method-note">首次启用后，从保存时间起 {draft.interval_hours} 小时后开始定时采集。可以先手动采集看效果。详情关闭时，列表未提供的正文或互动数据会留空。</p>
-    {error&&<p className="error-text" role="alert">{error}</p>}<div className="nc-modal-actions"><button type="button" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy}>{busy?'正在保存…':'保存采集设置'}</button></div>
-  </form></Modal>;
+    <p className="method-note">每页列表、每篇详情分别计费；单轮最多 {cfg.request_limit} 次请求。</p>
+</details>
+    {error&&<p className="error-text" role="alert">{error}</p>}<div className="nc-modal-actions">{!embedded&&<button type="button" disabled={busy} onClick={close}>取消</button>}<button className="primary" disabled={busy}>{busy?'正在保存…':'保存采集设置'}</button></div>
+  </form>;
+  return embedded?form:<Modal title="笔记采集设置" close={()=>{if(!busy)close();}}>{form}</Modal>;
 }
 
 export function NoteDetail({id,close}:{id:string;close:()=>void}){

@@ -1,49 +1,90 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, FileText, LoaderCircle, Search, Settings2, Sparkles } from 'lucide-react';
-import { api, dateTime, num } from './api';
+import { ArrowRight, FileText, Search, Sparkles } from 'lucide-react';
+import { api, dateTime } from './api';
 import { Modal } from './components';
 import { NoteDetail } from './NoteCollectionShared';
 import { ReportContent } from './ResearchReport';
 import type { ResearchReport } from './ResearchReport';
+import CollectionDetails from './CollectionDetails';
 
 type AIConfig={base_url:string;model:string;protocol:string;key_saved:boolean;base_urls:string[]};
 const statusNames:Record<string,string>={queued:'等待开始',running:'研究中',done:'报告已完成',error:'研究未完成',cancelled:'已停止',interrupted:'任务已中断'};
-const stages=[['collecting','采集笔记'],['dedup','历史去重'],['analyzing','分批分析'],['merging','聚合结果'],['done','生成报告']];
-
-export function AISettings({close,saved,report}:{close:()=>void;saved:()=>void;report:(e:unknown)=>void}){
+export function AISettings({close,saved,report,embedded=false}:{close:()=>void;saved:()=>void;report:(e:unknown)=>void;embedded?:boolean}){
   const [cfg,setCfg]=useState<AIConfig|null>(null),[key,setKey]=useState(''),[clear,setClear]=useState(false),[models,setModels]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState('');
   useEffect(()=>{api<AIConfig>('/xhs/ai-settings').then(setCfg).catch(e=>setError(e.message));},[]);
-  async function save(){if(!cfg)return;setBusy(true);setError('');try{await api('/xhs/ai-settings',{...cfg,api_key:key,clear_key:clear});setKey('');saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+  async function save(){if(!cfg)return;setBusy(true);setError('');try{setCfg(await api<AIConfig>('/xhs/ai-settings',{...cfg,api_key:key,clear_key:clear}));setKey('');setClear(false);saved();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
   async function loadModels(){if(!cfg)return;setBusy(true);setError('');try{await api('/xhs/ai-settings',{...cfg,api_key:key,clear_key:clear});setKey('');setClear(false);setCfg({...cfg,key_saved:!clear&&(!!key||cfg.key_saved)});const r=await api<{models:string[]}>('/xhs/ai-models',{});setModels(r.models);if(!r.models.length)setError('接口未返回文字模型列表，可手动填写控制台里的模型 ID。');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  return <Modal title="APIMart 文字模型设置" close={()=>{if(!busy)close();}}><form className="nc-settings" onSubmit={e=>{e.preventDefault();void save();}}>
-    <p>采集数据用 TikHub，分析报告用 APIMart 的文字模型。这里不调用生图、视频或语音接口。</p>{error&&<p className="error-text" role="alert">{error}</p>}{cfg&&<>
-    <label>APIMart API Key<input aria-label="APIMart API Key" type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={cfg.key_saved?'已保存，留空保留原值':'填写 APIMart Key'}/><small>仅保存在当前服务端，不回传，不提交到 GitHub。</small></label>
+  const form=<form className="nc-settings" onSubmit={e=>{e.preventDefault();void save();}}>
+{error&&<p className="error-text" role="alert">{error}</p>}{cfg&&<>
+    <label>APIMart API Key<input aria-label="APIMart API Key" type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={cfg.key_saved?'已保存，留空保留原值':'填写 APIMart Key'}/></label>
     {cfg.key_saved&&<label className="checkbox-label"><input type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>清除已保存的 APIMart Key</label>}
-    <label>APIMart 接口地址<select aria-label="APIMart 接口地址" value={cfg.base_url} onChange={e=>setCfg({...cfg,base_url:e.target.value})}>{cfg.base_urls.map(v=><option key={v} value={v}>{v}{v.includes('apib.ai')?'（图书项目同款）':''}</option>)}</select></label>
-    <label>文字模型<input aria-label="APIMart 文字模型" list="apimart-text-models" value={cfg.model} onChange={e=>setCfg({...cfg,model:e.target.value})} required maxLength={120}/><datalist id="apimart-text-models">{models.map(m=><option key={m} value={m}/>)}</datalist><small>默认沿用图书项目的 gpt-5.6-sol，也可填 APIMart 控制台中可用的文字模型 ID。</small></label>
+    <label>APIMart 接口地址<select aria-label="APIMart 接口地址" value={cfg.base_url} onChange={e=>setCfg({...cfg,base_url:e.target.value})}>{cfg.base_urls.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+    <label>文字模型<input aria-label="APIMart 文字模型" list="apimart-text-models" value={cfg.model} onChange={e=>setCfg({...cfg,model:e.target.value})} required maxLength={120}/><datalist id="apimart-text-models">{models.map(m=><option key={m} value={m}/>)}</datalist></label>
     <button type="button" disabled={busy||(!key&&!cfg.key_saved)} onClick={()=>void loadModels()}>保存并读取可用文字模型</button>{models.length>0&&<small>已读取 {models.length} 个候选文字模型，请在上方选择。</small>}
-    <details><summary>接口兼容设置</summary><label>接口类型<select value={cfg.protocol} onChange={e=>setCfg({...cfg,protocol:e.target.value})}><option value="responses">Responses（图书项目同款）</option><option value="chat">Chat Completions</option></select></label></details>
-    <p className="method-note">研究会把笔记的标题、正文、标签、公开互动数据发送至 APIMart。默认50篇，分批分析后汇总；已完成的批次会缓存。</p>
-    <div className="nc-modal-actions"><button type="button" disabled={busy} onClick={close}>取消</button><button className="primary" disabled={busy}>{busy?'正在处理…':'保存 AI 设置'}</button></div></>}</form></Modal>;
+    <details><summary>接口兼容设置</summary><label>接口类型<select value={cfg.protocol} onChange={e=>setCfg({...cfg,protocol:e.target.value})}><option value="responses">Responses</option><option value="chat">Chat Completions</option></select></label></details>
+    <p className="method-note">生成报告时，将笔记文字和互动数据发送至此接口进行分析。</p>
+    <div className="nc-modal-actions">{!embedded&&<button type="button" disabled={busy} onClick={close}>取消</button>}<button className="primary" disabled={busy}>{busy?'正在处理…':'保存 AI 设置'}</button></div></>}</form>;
+  return embedded?form:<Modal title="APIMart 文字模型设置" close={()=>{if(!busy)close();}}>{form}</Modal>;
 }
 
-export default function ResearchView({admin,notify,report,openDataSettings,dataReady,preset}:{admin:boolean;notify:(s:string)=>void;report:(e:unknown)=>void;openDataSettings:()=>void;dataReady:boolean;preset:string}){
-  const [keyword,setKeyword]=useState(preset),[count,setCount]=useState(50),[sort,setSort]=useState('popularity_descending'),[include,setInclude]=useState(false),[items,setItems]=useState<ResearchReport[]>([]),[selected,setSelected]=useState(''),[current,setCurrent]=useState<ResearchReport|null>(null),[ai,setAI]=useState<AIConfig|null>(null),[settingsOpen,setSettingsOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[formOpen,setFormOpen]=useState(false);
+export default function ResearchView({admin,notify,report,openSettings,dataReady,preset,collectorBusy=false,initialReport=''}:{
+  admin:boolean;notify:(s:string)=>void;report:(e:unknown)=>void;
+  openSettings:(section:'notes'|'ai')=>void;dataReady:boolean;preset:string;collectorBusy?:boolean;initialReport?:string;
+}) {
+  const [keyword,setKeyword]=useState(preset),[count,setCount]=useState(50),[sort,setSort]=useState('popularity_descending');
+  const [include,setInclude]=useState(false),[items,setItems]=useState<ResearchReport[]>([]),[selected,setSelected]=useState(initialReport);
+  const [current,setCurrent]=useState<ResearchReport|null>(null),[ai,setAI]=useState<AIConfig|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[readError,setReadError]=useState(''),[note,setNote]=useState(''),[formOpen,setFormOpen]=useState(!!preset);
   const selectedRef=useRef(selected);selectedRef.current=selected;
   useEffect(()=>{if(preset){setKeyword(preset);setFormOpen(true);}},[preset]);
-  async function loadAI(){if(admin)setAI(await api<AIConfig>('/xhs/ai-settings'));}
-  useEffect(()=>{let alive=true;async function poll(){try{const list=await api<{reports:ResearchReport[]}>('/xhs/reports');if(!alive)return;setItems(list.reports);let id=selectedRef.current||list.reports[0]?.id;if(id){const r=await api<ResearchReport>('/xhs/report?id='+id);if(alive){setCurrent(r);if(!selectedRef.current)setSelected(id);}}setError('');}catch(e){if(alive)setError(e instanceof Error?e.message:String(e));}}void poll();const t=window.setInterval(()=>void poll(),3000);void loadAI().catch(report);return()=>{alive=false;window.clearInterval(t);};},[selected]);
-  const running=items.some(i=>['queued','running'].includes(i.status))||!!current&&['queued','running'].includes(current.status);
+  useEffect(()=>{if(initialReport)setSelected(initialReport);},[initialReport]);
+  useEffect(()=>{if(admin)api<AIConfig>('/xhs/ai-settings').then(setAI).catch(report);},[admin]);
+  useEffect(()=>{
+    let alive=true,timer:number|undefined;
+    async function poll(){let active=false;try{
+      const list=await api<{reports:ResearchReport[]}>('/xhs/reports');if(!alive)return;
+      setItems(list.reports);active=list.reports.some(r=>['queued','running'].includes(r.status));
+      const id=selectedRef.current||list.reports[0]?.id;
+      if(id){const r=await api<ResearchReport>('/xhs/report?id='+id);if(!alive)return;setCurrent(r);if(!selectedRef.current)setSelected(id);}
+      setReadError('');
+    }catch(e){if(alive)setReadError(e instanceof Error?e.message:String(e));}
+    finally{if(alive)timer=window.setTimeout(()=>void poll(),active?3000:15000);}}
+    void poll();return()=>{alive=false;window.clearTimeout(timer);};
+  },[selected]);
+  const running=collectorBusy||items.some(i=>['queued','running'].includes(i.status))||!!current&&['queued','running'].includes(current.status);
   const completed=current?.status==='done'&&!!current.result;
-  async function start(cached=false){if(busy)return;setBusy(true);setError('');try{const r=await api<ResearchReport>('/xhs/research',{keyword:keyword.trim(),count,sort,include_analyzed:include,cached});setSelected(r.id);setCurrent(r);setFormOpen(false);notify(cached?'正在分析已采集笔记':'关键词研究已开始');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  async function retry(){if(!current)return;setBusy(true);try{const r=await api<ResearchReport>('/xhs/report-retry',{id:current.id});setCurrent(r);notify('将从未完成的分析批次继续');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  return <div className="research-view"><section className={'research-start '+(completed?'research-start-compact':'')}>{completed&&<div className="research-launcher"><div><strong>关键词研究</strong><span>报告已保存，可随时切换历史报告</span></div>{admin&&<button aria-expanded={formOpen} onClick={()=>setFormOpen(v=>!v)}>{formOpen?'收起研究设置':'研究新关键词'}</button>}</div>}{(!completed||formOpen)&&<><div className="research-start-heading"><div><span className="nc-section-label">从关键词，到可以读的研究成果</span><h2>研究一个话题</h2><p>采集热门笔记，排除已分析内容，再由 AI 分批研究并汇总成报告。</p></div>{admin&&<button onClick={()=>setSettingsOpen(true)}><Settings2 size={15}/>AI 模型设置</button>}</div>
-    {admin&&<><form className="research-start-form" onSubmit={e=>{e.preventDefault();void start();}}><label className="research-keyword"><Search size={19}/><input aria-label="研究关键词" required maxLength={80} placeholder="输入关键词，例如：英语演讲、AI工具" value={keyword} onChange={e=>setKeyword(e.target.value)}/></label><select aria-label="研究笔记数量" value={count} onChange={e=>setCount(Number(e.target.value))}><option value={20}>20篇 · 快速看</option><option value={50}>50篇 · 标准研究</option><option value={100}>100篇 · 深入研究</option></select><button className="primary" disabled={busy||running||!keyword.trim()}><Sparkles size={16}/>{busy?'正在启动…':'开始研究并生成报告'}</button></form><div className="research-options"><label>采集排序<select value={sort} onChange={e=>setSort(e.target.value)}><option value="popularity_descending">最多点赞</option><option value="collect_descending">最多收藏</option><option value="comment_descending">最多评论</option><option value="time_descending">最新发布</option><option value="general">综合排序</option></select></label><label className="checkbox-label"><input type="checkbox" checked={include} onChange={e=>setInclude(e.target.checked)}/>重新分析历史笔记</label><button className="research-cached" disabled={busy||running||!keyword.trim()} onClick={()=>void start(true)}>只分析该关键词已采集的笔记</button></div>
-    <p className="method-note">默认采集50篇最多点赞的笔记，再排除这个关键词下已分析过的笔记。实际数量、跳过数量和数据缺失都会在报告里说明。</p>{(!dataReady||!ai?.key_saved)&&<div className="research-connect">{!dataReady&&<button onClick={openDataSettings}>配置 TikHub 采集接口 <ArrowRight size={14}/></button>}{!ai?.key_saved&&<button onClick={()=>setSettingsOpen(true)}>配置 APIMart 文字模型 <ArrowRight size={14}/></button>}</div>}</>}
-    {error&&<p className="creator-error" role="alert">{error==='未找到接口'?'服务器还未加载研究接口，请更新并重启工作台后台。':error}</p>}
-  </>}</section>
-  {current&&<>{!completed&&<section className={'research-progress '+(['error','cancelled','interrupted'].includes(current.status)?'has-error':'')}><div className="research-progress-title"><div><strong>{statusNames[current.status]||current.status} · {current.keyword}</strong><p>{current.message}</p></div>{admin&&['queued','running'].includes(current.status)?<button className="small" onClick={()=>api('/xhs/cancel',{}).then(()=>notify('已请求停止，当前请求返回后结束')).catch(report)}>停止研究</button>:admin&&['error','cancelled','interrupted'].includes(current.status)?<button className="small" disabled={busy} onClick={()=>void retry()}>继续生成，不重新采集</button>:null}</div><ol>{stages.map(([key,label],i)=>{const index=stages.findIndex(([k])=>k===current.stage),done=current.status==='done'||i<index;return <li key={key} className={done?'complete':i===index?'current':''}><span>{done?<Check size={14}/>:i===index&&current.status==='running'?<LoaderCircle className="nc-spinning" size={14}/>:i+1}</span>{label}</li>;})}</ol><small>采集 {current.collected} 篇 · 待分析 {current.analyzed} 篇 · 跳过 {current.skipped} 篇 · 已完成 {current.batch_done}/{current.batch_total} 批 · AI 请求 {current.ai_calls} 次</small></section>}{completed&&<ReportContent key={current.id} report={current} onNote={setNote}/>}</>}
-  <section className="research-history"><h3><FileText size={17}/>历史研究报告</h3>{items.length?<div>{items.map(item=><button className={item.id===selected?'selected':''} key={item.id} onClick={()=>setSelected(item.id)}><span><strong>{item.keyword}</strong><small>{dateTime(item.created_at)} · 分析 {item.analyzed} 篇</small></span><span>{statusNames[item.status]||item.status}<ArrowRight size={14}/></span></button>)}</div>:<p>输入第一个关键词，生成你的第一份热点报告。</p>}</section>
-  {settingsOpen&&<AISettings report={report} close={()=>setSettingsOpen(false)} saved={()=>{setSettingsOpen(false);notify('AI 文字模型设置已保存');void loadAI().catch(report);}}/>}{note&&<NoteDetail id={note} close={()=>setNote('')}/>}
+  async function start(cached=false){if(busy||running)return;setBusy(true);setError('');try{
+    const r=await api<ResearchReport>('/xhs/research',{keyword:keyword.trim(),count,sort,include_analyzed:include,cached});
+    setSelected(r.id);setCurrent(r);setFormOpen(false);notify(cached?'正在分析已保存笔记':'研究已开始');
+  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+  async function retry(){if(!current)return;setBusy(true);setError('');try{setCurrent(await api<ResearchReport>('/xhs/report-retry',{id:current.id}));setSelected(current.id);notify('继续生成报告');}catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
+  return <div className="research-view research-simple">
+    {admin&&<section className={'research-start '+(completed?'research-start-compact':'')}>
+      {completed&&<div className="research-launcher"><strong>关键词研究</strong><button aria-expanded={formOpen} onClick={()=>setFormOpen(v=>!v)}>{formOpen?'收起':'研究新关键词'}</button></div>}
+      {(!completed||formOpen)&&<>
+        <form className="research-start-form" onSubmit={e=>{e.preventDefault();void start();}}>
+          <label className="research-keyword"><Search size={18}/><input aria-label="研究关键词" required maxLength={80} placeholder="输入关键词，例如：英语演讲" value={keyword} onChange={e=>setKeyword(e.target.value)}/></label>
+          <select aria-label="研究笔记数量" value={count} onChange={e=>setCount(Number(e.target.value))}><option value={20}>20篇</option><option value={50}>50篇</option><option value={100}>100篇</option></select>
+          <button className="primary" disabled={busy||running||!keyword.trim()}><Sparkles size={16}/>{busy?'正在启动…':'开始研究'}</button>
+        </form>
+        <details className="research-options-disclosure"><summary>研究选项</summary><div className="research-options">
+          <label>搜索排序<select value={sort} onChange={e=>setSort(e.target.value)}><option value="popularity_descending">最多点赞</option><option value="collect_descending">最多收藏</option><option value="comment_descending">最多评论</option><option value="time_descending">最新发布</option><option value="general">综合排序</option></select></label>
+          <label className="checkbox-label"><input type="checkbox" checked={include} onChange={e=>setInclude(e.target.checked)}/>重新分析历史笔记</label>
+          <button disabled={busy||running||!keyword.trim()} onClick={()=>void start(true)}>分析已保存笔记，不重新采集</button>
+        </div><p>按所选排序获取目标数量，排除本关键词已分析的笔记，再生成报告；实际样本数量以报告为准。</p></details>
+        {(!dataReady||!ai?.key_saved)&&<div className="research-connect">{!dataReady&&<button onClick={()=>openSettings('notes')}>先配置采集接口 <ArrowRight size={14}/></button>}{!ai?.key_saved&&<button onClick={()=>openSettings('ai')}>先配置 AI 接口 <ArrowRight size={14}/></button>}</div>}
+      </>}
+    </section>}
+    {collectorBusy&&!current&&<p className="study-notice" role="status">后台任务执行中，完成后可开始研究。</p>}
+    {(error||readError)&&<p className="creator-error" role="alert">{error||readError}</p>}
+    {current&&!completed&&<section className={'research-progress '+(['error','cancelled','interrupted'].includes(current.status)?'has-error':'')}>
+      <div className="research-progress-title"><div><strong>{statusNames[current.status]||current.status} · {current.keyword}</strong><p>{current.message}</p></div>
+        {admin&&['queued','running'].includes(current.status)?<button className="small" onClick={()=>api('/xhs/cancel',{}).then(()=>notify('已请求停止')).catch(report)}>停止</button>:admin&&['error','cancelled','interrupted'].includes(current.status)?<button className="small" disabled={busy} onClick={()=>void retry()}>继续生成</button>:null}
+      </div>
+      <details className="research-task-details"><summary>任务详情</summary><p>目标 {current.target_count??'—'} 篇 · 采集 {current.collected} 篇 · 待分析 {current.analyzed} 篇 · 跳过 {current.skipped} 篇 · 已完成 {current.batch_done}/{current.batch_total} 批 · AI 请求 {current.ai_calls} 次</p><CollectionDetails collection={current.collection}/></details>
+    </section>}
+    {completed&&current&&<ReportContent key={current.id} report={current} onNote={setNote}/>}
+    {items.length>0&&<details className="research-history" open={!completed||current?.analyzed===0}><summary><FileText size={16}/>历史报告 <span>{items.length}</span></summary><div>{items.map(item=><button className={item.id===selected?'selected':''} key={item.id} onClick={()=>{setSelected(item.id);setFormOpen(false);}}><span><strong>{item.keyword}</strong><small>{dateTime(item.created_at)} · 分析 {item.analyzed} 篇</small></span><span>{statusNames[item.status]||item.status}<ArrowRight size={14}/></span></button>)}</div></details>}
+    {note&&<NoteDetail id={note} close={()=>setNote('')}/>}
   </div>;
 }

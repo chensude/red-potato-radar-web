@@ -255,6 +255,8 @@ class Research:
         row=rows[0]
         row['result']=json.loads(row['result']) if row['result'] else None
         row['usage']=json.loads(row['usage'])
+        runs=self.db.rows('SELECT requests,failures,details FROM xhs_runs WHERE id=?',(row['run_id'],))
+        row['collection']={**runs[0],'details':json.loads(runs[0]['details'])} if runs else None
         return row
 
     def listing(self):

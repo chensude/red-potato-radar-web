@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react';
 import { ArrowRight, Download, Heart, Lightbulb, MessageCircle, Star, TrendingUp } from 'lucide-react';
 import { dateTime, num } from './api';
-import type { Note } from './NoteCollectionShared';
+import type { Note, CollectionDetail } from './NoteCollectionShared';
+import CollectionDetails from './CollectionDetails';
 
 type Analysis = {
   topics: { name: string; summary: string; notes: string[]; count: number }[];
@@ -24,6 +25,8 @@ export type ResearchReport = {
   id: string; keyword: string; status: string; stage: string; message: string;
   created_at: string; updated_at: string; completed_at: string | null;
   collected: number; analyzed: number; skipped: number; batch_done: number; batch_total: number; ai_calls: number;
+  target_count?:number;
+  collection?:{requests:number;failures:number;details:CollectionDetail[]}|null;
   result: Result | null;
 };
 
@@ -128,6 +131,7 @@ export function ReportContent({ report, onNote }: { report: ResearchReport; onNo
     <details className="report-data"><summary>样本数据与报告说明 · 采集 {r.meta.collected} 篇 / 分析 {r.meta.analyzed} 篇</summary>
       <p>采集目标 {r.meta.target_count} 篇 · 跳过已分析 {r.meta.skipped} 篇 · AI 请求 {report.ai_calls} 次 · 模型 {r.meta.model}</p>
       <div className="report-totals">{[['likes', '点赞'], ['collects', '收藏'], ['comments', '评论']].map(([key, label]) => <div key={key}><span>样本累计{label}</span><strong>{num(r.stats[('total_' + key) as 'total_likes' | 'total_collects' | 'total_comments'])}</strong><small>{r.stats[('known_' + key) as 'known_likes' | 'known_collects' | 'known_comments']}/{r.stats.total_notes} 篇提供数据</small></div>)}</div>
+      <CollectionDetails collection={report.collection}/>
       <ul>{r.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
     </details>
   </div>;

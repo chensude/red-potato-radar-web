@@ -234,6 +234,66 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(nt.list_notes(Database(self.db.path), {})['total'], 1)
         self.assertEqual(len(nt.note_detail(self.db, N1)['sources']), 1)
 
+    def test_keyword_missing_pagination_flag_fetches_50_and_records_stop_reason(self):
+        self.settings(limit=50,details=False)
+        self.tracker.save_source({'keyword':'翻页测试'})
+        client=nt.TikHub('fixture-private-key',lambda:None,lambda n:None)
+        calls=[]
+        def response(endpoint,params):
+            self.assertEqual(endpoint,'search_notes')
+            calls.append(dict(params));client.requests+=1
+            page=params['page'];start=(page-1)*20+1
+            return {'notes':[{'note_id':f'{i:024x}','title':'测试笔记'} for i in range(start,min(start+20,51))],
+                    'search_id':'private-session-fixture','search_session_id':'private-session-fixture-2'}
+        self.tracker.client_factory=lambda *args:client
+        with patch.object(client,'get',side_effect=response):run=self.collect('keyword')
+        self.assertEqual((run['found'],len(calls)),(50,3))
+        self.assertEqual(calls[1]['search_id'],'private-session-fixture')
+        details=json.loads(run['details'])[0]
+        self.assertEqual(details['stop_reason'],'target_reached')
+        self.assertEqual([p['returned'] for p in details['pages']],[20,20,10])
+        self.assertTrue(all(p['has_more'] is None for p in details['pages']))
+        self.assertNotIn('private-session-fixture',run['details'])
+
+    def test_keyword_explicit_end_and_repeated_page_stop_without_unbounded_requests(self):
+        self.settings(limit=50,details=False)
+        self.tracker.save_source({'keyword':'边界测试'})
+        for flag,expected,reason in ((False,1,'upstream_end'),(None,2,'no_new_notes')):
+            client=nt.TikHub('fixture-private-key',lambda:None,lambda n:None)
+            calls=[]
+            def response(endpoint,params):
+                calls.append(params['page']);client.requests+=1
+                value={'notes':[{'note_id':N1,'title':'同一篇'}]}
+                if flag is not None:value['has_more']=flag
+                return value
+            self.tracker.client_factory=lambda *args:client
+            with patch.object(client,'get',side_effect=response):run=self.collect('keyword')
+            self.assertEqual(len(calls),expected)
+            self.assertEqual(json.loads(run['details'])[0]['stop_reason'],reason)
+
+    def test_source_publication_window_and_growth_sort_use_real_history(self):
+        self.settings(details=False)
+        self.blogger();self.tracker.save_source({'keyword':'关键词'})
+        sources=nt.sources(self.db)
+        blogger=next(s for s in sources if s['kind']=='blogger')
+        keyword=next(s for s in sources if s['kind']=='keyword')
+        for run in ('r1','r2'):
+            self.db.execute('INSERT INTO xhs_runs(id,mode,status,created_at,message) VALUES (?,?,?,?,?)',(run,'all','done',stamp(),'fixture'))
+        first=fixture(N1,10,publish_time=stamp(now()-timedelta(days=1)))
+        nt.save_note(self.db,first,blogger['id'],'r1')
+        nt.save_note(self.db,{**first,'likes':100},blogger['id'],'r2')
+        nt.save_note(self.db,fixture(N2,9000,publish_time=stamp(now()-timedelta(days=1))),keyword['id'],'r2')
+        old='d'*24
+        nt.save_note(self.db,fixture(old,10000,publish_time=stamp(now()-timedelta(days=40))),blogger['id'],'r2')
+        new='e'*24
+        nt.save_note(self.db,fixture(new,500,publish_time=stamp(now()-timedelta(days=1))),blogger['id'],'r2')
+        rows=nt.list_notes(self.db,{'kind':'blogger','published_days':'7','sort':'engagement'})
+        self.assertEqual([n['id'] for n in rows['notes']],[new,N1])
+        growth=nt.list_notes(self.db,{'kind':'blogger','published_days':'7','sort':'growth'})
+        self.assertEqual(growth['notes'][0]['id'],N1)
+        self.assertEqual(growth['notes'][0]['delta_likes'],90)
+        self.assertEqual(nt.list_notes(self.db,{'kind':'keyword'})['total'],1)
+
 
 class TrackingAccessTests(unittest.TestCase):
     def setUp(self):

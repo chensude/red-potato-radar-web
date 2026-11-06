@@ -211,7 +211,11 @@ class TikHub:
         if items is None:
             raise TrackingError('接口未返回笔记列表；可能是上游异常或字段变更')
         next_cursor = metadata.get('cursor') or metadata.get('next_cursor') or (items[-1].get('cursor') if items and isinstance(items[-1],dict) else '')
-        more = metadata.get('has_more', metadata.get('hasMore', False)) in (True, 1, 'true', '1')
+        flag = metadata.get('has_more', metadata.get('hasMore'))
+        more = True if flag in (True, 1, 'true', '1') else False if flag in (False, 0, 'false', '0') else None
+        if source['kind'] == 'blogger' and more is None:
+            more = bool(next_cursor)
+        self.last_page_info = {'pagination_flag_present': flag is not None}
         session = {k: metadata[k] for k in ('search_id', 'search_session_id') if isinstance(metadata.get(k), str)}
         notes = [normalize(item) for item in items if not isinstance(item, dict) or item.get('model_type') in (None, 'note')]
         valid = [n for n in notes if n]
@@ -300,6 +304,12 @@ def list_notes(db, params):
             raise ValueError('采集来源不正确') from None
         filters.append('EXISTS(SELECT 1 FROM xhs_note_sources ns WHERE ns.note_id=n.id AND ns.source_id=?)')
         args.append(sid)
+    if params.get('kind') in ('blogger', 'keyword'):
+        filters.append('EXISTS(SELECT 1 FROM xhs_note_sources ns JOIN xhs_sources s ON s.id=ns.source_id WHERE ns.note_id=n.id AND s.kind=?)')
+        args.append(params['kind'])
+    if params.get('published_days') in ('1', '7', '30'):
+        filters.append('n.published_at>=? AND n.published_at<=?')
+        args.extend([stamp(now() - timedelta(days=int(params['published_days']))), stamp()])
     if params.get('q'):
         filters.append('(n.title LIKE ? OR n.body LIKE ? OR n.author_name LIKE ?)')
         args.extend(['%' + text(params['q'], 100) + '%'] * 3)
@@ -308,7 +318,9 @@ def list_notes(db, params):
         args.append(stamp(now() - timedelta(days=int(params['recent']))))
     where = ' WHERE ' + ' AND '.join(filters) if filters else ''
     total = db.rows('SELECT COUNT(*) count FROM xhs_notes n' + where, args)[0]['count']
-    order = {'likes': 'm.likes DESC', 'collects': 'm.collects DESC', 'comments': 'm.comments DESC',
+    growth = 'CASE WHEN (m.likes IS NOT NULL AND pm.likes IS NOT NULL) OR (m.collects IS NOT NULL AND pm.collects IS NOT NULL) OR (m.comments IS NOT NULL AND pm.comments IS NOT NULL) THEN COALESCE(m.likes-pm.likes,0)+COALESCE(m.collects-pm.collects,0)+COALESCE(m.comments-pm.comments,0) END DESC'
+    engagement = 'CASE WHEN m.likes IS NOT NULL OR m.collects IS NOT NULL OR m.comments IS NOT NULL THEN COALESCE(m.likes,0)+COALESCE(m.collects,0)+COALESCE(m.comments,0) END DESC'
+    order = {'growth': growth, 'engagement': engagement, 'likes': 'm.likes DESC', 'collects': 'm.collects DESC', 'comments': 'm.comments DESC',
              'published': 'n.published_at DESC'}.get(params.get('sort'), 'n.first_seen DESC')
     try:
         page = max(1, min(100000, int(params.get('page', 1))))
@@ -520,12 +532,19 @@ class NoteTracker:
                 self.db.execute('UPDATE xhs_runs SET message=? WHERE id=?', ('正在采集 · ' + name, jid))
                 local = set()
                 detail_errors=[]
+                result={'name':name,'notes':0,'status':'running','target':cfg['limit'],'pages':[],'stop_reason':'page_limit','detail_errors':detail_errors}
+                results.append(result)
                 try:
                     cursor, session = '', {}
                     for page in range(1, 11):
                         notes, more, next_cursor, next_session = client.page(source, page, cursor, session, cfg['sort'])
                         session.update(next_session)
                         before = len(local)
+                        page_info={'page':page,'returned':len(notes),'new':0,'has_more':more,
+                                   'search_id_received':bool(next_session.get('search_id')),
+                                   'search_session_received':bool(next_session.get('search_session_id')),
+                                   **getattr(client,'last_page_info',{})}
+                        result['pages'].append(page_info)
                         for note in notes:
                             if note['id'] in local:
                                 continue
@@ -553,9 +572,22 @@ class NoteTracker:
                                 self.db.execute('INSERT OR IGNORE INTO xhs_note_sources VALUES (?,?)', (note['id'], source['id']))
                             if len(local) >= cfg['limit']:
                                 break
-                        if len(local) >= cfg['limit'] or not more or len(local) == before:
+                        page_info['new']=len(local)-before
+                        result['notes']=len(local)
+                        if len(local) >= cfg['limit']:
+                            result['stop_reason']='target_reached'
                             break
+                        if more is False:
+                            result['stop_reason']='upstream_end'
+                            break
+                        if len(local) == before:
+                            result['stop_reason']='no_new_notes'
+                            break
+                        # A missing end flag is not an explicit end. Keyword search uses
+                        # documented page numbers; bounded empty/duplicate detection stops it.
+                        self.db.execute('UPDATE xhs_runs SET details=? WHERE id=?', (json.dumps(results,ensure_ascii=False),jid))
                         if source['kind'] == 'blogger' and (not next_cursor or next_cursor == cursor):
+                            result['stop_reason']='invalid_cursor'
                             raise TrackingError('接口未返回有效翻页游标，本次已保存当前页')
                         cursor = next_cursor
                         self.check()
@@ -578,10 +610,11 @@ class NoteTracker:
                                 self.db.execute('UPDATE xhs_notes SET detail_error=? WHERE id=?', (str(e), old['id']))
                                 if e.fatal:
                                     raise
-                    results.append({'name': name, 'notes': len(local), 'status': 'partial' if detail_errors else 'done', 'detail_errors':detail_errors})
+                    result.update(notes=len(local),status='partial' if detail_errors else 'done')
                 except TrackingError as e:
                     counters['failures'] += 1
-                    results.append({'name': name, 'notes': len(local), 'status': 'error', 'error': str(e)})
+                    result.update(notes=len(local),status='error',error=str(e))
+                    if result['stop_reason']!='invalid_cursor':result['stop_reason']='request_error'
                     if e.fatal:
                         fatal = str(e)
                         break
