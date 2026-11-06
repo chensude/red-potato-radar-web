@@ -442,6 +442,8 @@ class Discovery:
             merged = json.loads(old['data']) if old else {}
             merged.update({k: v for k, v in data.items() if v is not None and v != '' and v != []})
             merged.update({k: data.get(k) for k in ('sold', 'sold_text', 'price_text') if k in data})
+            tags = data.get('tags', merged.get('tags'))
+            merged['tags'] = [t for t in tags if isinstance(t, str)][:15] if isinstance(tags, list) else []
             c.execute('INSERT INTO discovery_products(key,data,first_seen,last_seen) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data,last_seen=excluded.last_seen',
                 (data['key'], json.dumps(merged, ensure_ascii=False), at, at))
             if keyword:
@@ -478,6 +480,7 @@ class Discovery:
         for r in rows:
             data = json.loads(r.pop('data'))
             data.update(r)
+            data['tags'] = [t for t in data['tags'] if isinstance(t, str)][:15] if isinstance(data.get('tags'), list) else []
             data['keywords'] = [x['keyword'] for x in self.db.rows('SELECT keyword FROM discovery_product_words WHERE product_key=? ORDER BY keyword', (r['key'],))]
             existing = self.db.rows('SELECT active FROM products WHERE id=?', (data.get('item_id', ''),))
             data['monitor_state'] = ('active' if existing[0]['active'] else 'archived') if existing else ''

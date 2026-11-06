@@ -282,6 +282,34 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.d.products({'scope':'all'})['total'],1)
         with self.assertRaises(ValueError):self.d.save({'key':'absent'})
 
+    def test_empty_tags_survive_save_and_clear_previous_tags(self):
+        p=d.product_row(product())
+        self.assertEqual(p['tags'],[])
+        self.d.put_product(p,'英语')
+        stored=json.loads(self.db.rows('SELECT data FROM discovery_products')[0]['data'])
+        self.assertEqual(stored['tags'],[])
+        self.d.put_product({**p,'tags':['限时优惠']})
+        self.d.put_product(p)
+        self.assertEqual(self.d.products({'scope':'all'})['products'][0]['tags'],[])
+        self.d.save({'key':p['key']})
+        self.assertEqual(self.d.products({})['products'][0]['tags'],[])
+
+    def test_existing_missing_null_and_invalid_tags_are_safe_without_recollection(self):
+        p=d.product_row(product())
+        self.d.put_product(p,'英语')
+        self.d.save({'key':p['key']})
+        for tags in ('missing',None,{},'限时优惠',[None,{'text':'x'},'电子版']):
+            old=dict(p)
+            if tags=='missing':old.pop('tags')
+            else:old['tags']=tags
+            self.db.execute('UPDATE discovery_products SET data=? WHERE key=?',(json.dumps(old),p['key']))
+            for scope in ('all','saved'):
+                row=self.d.products({'scope':scope})['products'][0]
+                self.assertEqual(row['tags'],['电子版'] if isinstance(tags,list) else [])
+                self.assertEqual(row['item_id'],p['item_id'])
+        self.assertEqual(Client.calls,[])
+        self.assertEqual(len(self.db.rows('SELECT * FROM discovery_products')),1)
+
     def test_monitor_does_not_seed_sold_snapshot_or_change_existing(self):
         p=d.product_row(product());self.d.put_product(p)
         r=self.d.monitor({'key':p['key']})

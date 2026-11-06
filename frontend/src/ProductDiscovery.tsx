@@ -11,6 +11,10 @@ type Job={id:string;kind:string;keyword:string;status:string;message:string;requ
 type State={key_saved:boolean;active:string|null;jobs:Job[];saved_count:number};
 type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
 type Products={products:Product[];total:number;page:number};
+// Older saved rows may omit empty arrays; normalize the API boundary before rendering.
+const normalizeProduct=(p:Product):Product=>({...p,
+  tags:Array.isArray(p.tags)?p.tags.filter(t=>typeof t==='string'):[],
+  keywords:Array.isArray(p.keywords)?p.keywords.filter(w=>typeof w==='string'):[]});
 type Props={initialKeyword?:string;initialAction?:'trend'|'products';admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:()=>void};
 const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
 const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
@@ -80,7 +84,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,i
     setLoading(true);
     const params=new URLSearchParams({scope:mode==='saved'?'saved':'all',page:String(page),q:filter});
     if(mode==='discover'){params.set('keyword',searchTerm);if(searchJob)params.set('job',searchJob);}
-    api<Products>('/discovery/products?'+params).then(r=>{if(alive){setProducts(r);setDetail(old=>old?r.products.find(p=>p.key===old.key)||old:null);}}).catch(e=>{if(alive)report(e);}).finally(()=>{if(alive)setLoading(false);});
+    api<Products>('/discovery/products?'+params).then(r=>{if(alive){const normalized={...r,products:r.products.map(normalizeProduct)};setProducts(normalized);setDetail(old=>old?normalized.products.find(p=>p.key===old.key)||old:null);}}).catch(e=>{if(alive)report(e);}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;};
   },[mode,searchTerm,searchJob,page,filter,revision,job?.result?.products?.length]);
   useEffect(()=>{
