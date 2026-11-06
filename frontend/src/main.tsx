@@ -9,4 +9,5 @@ import './creators.css';
 import './workbench.css';
 import './publishing.css';
 import './simplified-workbench.css';
+import './dashboard.css';
 createRoot(document.getElementById('root')!).render(window.location.pathname.replace(/\/$/,'')==='/publish'?<MobilePublish/>:<App/>);

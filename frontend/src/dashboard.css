@@ -1,0 +1,54 @@
+.dashboard-tables{display:grid;gap:20px;min-width:0}
+.dash-page-heading h1{font-size:24px!important;margin:0!important}
+.dash-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
+.dash-panel{min-width:0;background:white;border:1px solid #e4e8ef;border-radius:11px;overflow:hidden}
+.dash-panel-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:17px 18px;border-bottom:1px solid #e7ebf1;min-height:72px}
+.dash-panel-heading>div:first-child{display:grid;gap:5px}
+.dash-panel-heading h2{font-size:15px;font-weight:650;margin:0;color:#2e3a4c;line-height:1.6}
+.dash-panel-heading>div:first-child>span{font-size:11px;color:#8b96a6}
+.dash-panel-heading select{font-size:11px;padding:7px 24px 7px 8px;max-width:125px;color:#788498;background:#fafbfc;border-color:#e9edf3;height:33px}
+.dash-note-filters{display:flex;gap:7px;flex-shrink:0}
+.dash-panel-heading .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.dash-table-wrap{overflow:auto;scrollbar-width:thin;scrollbar-color:#d5dce5 #f7f9fb}
+.dashboard-tables .dash-table{width:100%;min-width:585px;table-layout:fixed;border-collapse:collapse;font-size:12px;margin:0}
+.dashboard-tables .dash-table th{font-size:11px;font-weight:500;color:#8b96a7;background:#f7f9fc;padding:11px 9px;white-space:nowrap;border-bottom:1px solid #e7ecf3;text-align:right}
+.dashboard-tables .dash-table th:nth-child(2){text-align:left}
+.dashboard-tables .dash-table td{padding:12px 9px;border-bottom:1px solid #edf0f5;background:white;height:67px;vertical-align:middle}
+.dashboard-tables .dash-table tbody tr:last-child td{border-bottom:0}
+.dashboard-tables .dash-table tbody tr:hover td{background:#fff9fb}
+.dash-table th:first-child,.dash-table td:first-child{width:39px;text-align:center}
+.dash-products th:nth-child(3){width:80px}
+.dash-products th:nth-child(4){width:70px}
+.dash-products th:nth-child(5){width:80px}
+.dash-products th:nth-child(6){width:90px;text-align:center}
+.dash-products td:nth-child(6){text-align:center}
+.dash-notes th:nth-child(3){width:82px}
+.dash-notes th:nth-child(4),.dash-notes th:nth-child(5){width:64px}
+.dash-notes th:nth-child(6){width:60px}
+.dash-table .dash-sorted{color:#bd3859;background:#fff2f6}
+.dash-rank{font-size:13px;font-weight:550;color:#9da7b6;font-variant-numeric:tabular-nums}
+.dash-rank.leading{color:#cf365a;font-weight:650}
+.dash-item-button{display:flex;width:100%;min-width:0;align-items:center;gap:9px;text-align:left;background:none;border:0;border-radius:0;padding:0;color:#37465b}
+.dash-item-button:hover{background:none;color:#b52c4f}
+.dash-item-button>span:last-child{min-width:0;flex:1;display:grid;gap:5px}
+.dash-item-button strong{font-size:13px;line-height:1.65;font-weight:550;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.dash-item-button small{font-size:10px;color:#8b97a8;line-height:1.6;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dash-product-cover{display:grid;place-items:center;width:29px;min-width:29px;height:34px;border-radius:4px;color:#c997a7;background:#fff1f5;overflow:hidden;flex:none!important}
+.dash-product-cover img{width:100%;height:100%;object-fit:cover}
+.dash-table .dash-number{text-align:right;color:#647388;font-variant-numeric:tabular-nums;font-size:12px;white-space:nowrap}
+.dash-number strong{color:#36475f;font-size:14px;font-weight:600}
+.dash-number sup{font-size:9px;color:#b9935a;position:relative;top:-3px;margin-left:2px}
+.dash-bar{display:block;appearance:none;border:0;border-radius:3px;width:100%;height:3px;background:#f7edf1;margin:8px 0 0;overflow:hidden}
+.dash-bar::-webkit-progress-bar{background:#f7edf1}
+.dash-bar::-webkit-progress-value{background:#df7892;border-radius:3px}
+.dash-bar::-moz-progress-bar{background:#df7892;border-radius:3px}
+.dash-data-state{font-size:10px;white-space:nowrap;color:#8b96a5}
+.dash-data-state.uncertain{color:#a77f3e;background:#fff8eb;border-radius:4px;padding:4px 5px}
+.dash-data-state.missing{color:#9ea7b5}
+.dashboard-tables .dash-table .dash-empty{text-align:center;font-size:12px;color:#9aa4b3;height:83px;padding:20px;white-space:normal;line-height:1.8}
+.dash-empty button{display:inline-flex;padding:3px 8px;font-size:11px;margin-left:10px}
+.dash-method{font-size:11px;color:#99a2af;line-height:1.9}
+.dash-method summary{cursor:pointer;width:fit-content}
+.dash-method p{font-size:11px;max-width:1050px;margin:9px 0 0}
+@media(max-width:1250px){.dash-grid{grid-template-columns:1fr}.dash-panel-heading{min-height:65px}.dashboard-tables .dash-table{min-width:600px}.dash-item-button strong{font-size:13px}.dash-products th:nth-child(3),.dash-products th:nth-child(4),.dash-products th:nth-child(5){width:100px}.dash-products th:nth-child(6){width:110px}.dash-notes th:nth-child(3){width:105px}.dash-notes th:nth-child(4),.dash-notes th:nth-child(5),.dash-notes th:nth-child(6){width:90px}}
+@media(max-width:650px){.dash-page-heading h1{font-size:22px!important}.dash-panel-heading{flex-wrap:wrap;padding:13px 14px;gap:10px;min-height:65px}.dash-panel-heading h2{font-size:14px}.dash-panel-heading>div:first-child>span{font-size:10px}.dash-note-filters{gap:5px}.dash-panel-heading select{font-size:10px;padding:6px 19px 6px 6px;max-width:112px}.dashboard-tables .dash-table{min-width:575px}.dashboard-tables .dash-table th,.dashboard-tables .dash-table td{padding-left:8px;padding-right:8px}.dashboard-tables .dash-table td{height:66px}.dash-products th:nth-child(3){width:76px}.dash-products th:nth-child(4){width:70px}.dash-products th:nth-child(5){width:78px}.dash-products th:nth-child(6){width:92px}.dash-notes th:nth-child(3){width:80px}.dash-notes th:nth-child(4),.dash-notes th:nth-child(5){width:62px}.dash-notes th:nth-child(6){width:58px}.dash-table th:first-child,.dash-table td:first-child{position:sticky;left:0;z-index:2;width:36px}.dash-table th:nth-child(2),.dash-table td:nth-child(2){position:sticky;left:36px;z-index:2;box-shadow:6px 0 9px -10px #15243b}.dash-item-button strong{font-size:12px}.dash-item-button small{font-size:9px}.dash-product-cover{width:24px;min-width:24px;height:30px}.dash-method{font-size:10px}}
