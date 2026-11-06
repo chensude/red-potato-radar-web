@@ -14,6 +14,8 @@ from .note_tracking import TikHub, TrackingError, unwrap, integer, image_url
 from .timeutil import stamp
 
 MAX_REQUESTS = 12
+# Apply before counting/pagination so legacy and independently monitored items disappear too.
+SAVED_CANDIDATE = "p.saved_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM products m WHERE m.id=json_extract(p.data,'$.item_id'))"
 ID = re.compile(r'^[a-f0-9]{24}$')
 PATHS = {
     'suggest': ('GET', 'web_v3/fetch_search_suggest'),
@@ -355,7 +357,7 @@ class Discovery:
     def state(self):
         return {'key_saved': bool(self.worker.notes.key()), 'active': self.active,
                 'jobs': self.db.rows('SELECT id,kind,keyword,status,message,requests,created_at,finished_at FROM discovery_jobs ORDER BY created_at DESC,rowid DESC LIMIT 15'),
-                'saved_count': self.db.rows('SELECT COUNT(*) n FROM discovery_products WHERE saved_at IS NOT NULL')[0]['n']}
+                'saved_count': self.db.rows('SELECT COUNT(*) n FROM discovery_products p WHERE '+SAVED_CANDIDATE)[0]['n']}
 
     def get(self, jid):
         records = self.db.rows('SELECT * FROM discovery_jobs WHERE id=?', (jid,))
@@ -456,7 +458,7 @@ class Discovery:
         page = max(1, min(10000, int(query.get('page', 1))))
         filters, args = [], []
         if scope == 'saved':
-            filters.append('p.saved_at IS NOT NULL')
+            filters.append(SAVED_CANDIDATE)
         elif scope != 'all':
             raise ValueError('商品范围无效')
         if w:
@@ -491,8 +493,14 @@ class Discovery:
         key, saved = body.get('key'), body.get('saved', True)
         if not isinstance(key, str) or type(saved) is not bool:
             raise ValueError('选品参数无效')
-        if not self.db.execute('UPDATE discovery_products SET saved_at=? WHERE key=?', (stamp() if saved else None, key)):
-            raise ValueError('商品不存在')
+        with self.db.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row = c.execute('SELECT data FROM discovery_products WHERE key=?', (key,)).fetchone()
+            if not row:
+                raise ValueError('商品不存在')
+            if saved and c.execute('SELECT 1 FROM products WHERE id=?', (json.loads(row['data']).get('item_id', ''),)).fetchone():
+                raise ValueError('商品已在监控或历史档案中，请到商品监控查看')
+            c.execute('UPDATE discovery_products SET saved_at=? WHERE key=?', (stamp() if saved else None, key))
         return {'message': '已加入选品库' if saved else '已移出选品库'}
 
     def monitor(self, body):
@@ -519,8 +527,9 @@ class Discovery:
                 c.execute('DELETE FROM deleted_products WHERE id=?', (item,))
             data['item_id'] = item
             data['url'] = 'https://www.xiaohongshu.com/goods-detail/'+item
-            c.execute('UPDATE discovery_products SET data=?,saved_at=COALESCE(saved_at,?) WHERE key=?',
-                (json.dumps(data, ensure_ascii=False), stamp(), body['key']))
+            c.execute('UPDATE discovery_products SET data=?,saved_at=NULL WHERE key=?',
+                (json.dumps(data, ensure_ascii=False), body['key']))
+            c.execute("UPDATE discovery_products SET saved_at=NULL WHERE json_extract(data,'$.item_id')=?", (item,))
         message = '已加入商品监控'
         if added:
             try:

@@ -322,7 +322,55 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(self.worker.jobs),1)
         existing=self.db.rows('SELECT * FROM products')[0]
         self.assertEqual((existing['title'],existing['active']),('原商品',0))
-        self.assertEqual(self.d.products({})['products'][0]['monitor_state'],'archived')
+        self.assertEqual(self.d.products({'scope':'all'})['products'][0]['monitor_state'],'archived')
+        self.assertEqual(self.d.products({})['total'],0)
+
+    def test_monitor_moves_candidate_out_but_preserves_product_and_history(self):
+        p=d.product_row(product());self.d.put_product(p,'英语');self.d.save({'key':p['key']})
+        self.assertEqual(self.d.state()['saved_count'],1)
+        self.d.monitor({'key':p['key']})
+        self.assertEqual(self.d.products({})['total'],0)
+        self.assertEqual(self.d.state()['saved_count'],0)
+        row=self.d.products({'scope':'all'})['products'][0]
+        self.assertIsNone(row['saved_at'])
+        self.assertEqual(row['monitor_state'],'active')
+        self.assertEqual(row['keywords'],['英语'])
+        with self.assertRaises(ValueError):self.d.save({'key':p['key']})
+        self.d.save({'key':p['key'],'saved':False})
+        self.assertEqual(len(self.db.rows('SELECT * FROM products')),1)
+
+    def test_legacy_and_independently_monitored_candidates_excluded_before_paging(self):
+        for i in range(1,33):
+            p=d.product_row(product(i));self.d.put_product(p,'英语');self.d.save({'key':p['key']})
+            if i<=30:
+                self.db.execute('INSERT INTO products(id,title,active) VALUES (?,?,?)',(p['item_id'],p['title'],i%2))
+        self.assertEqual(self.d.state()['saved_count'],2)
+        result=self.d.products({'scope':'saved','keyword':'英语','page':1})
+        self.assertEqual(result['total'],2)
+        self.assertEqual(len(result['products']),2)
+        self.assertEqual({r['item_id'] for r in result['products']},{f'{i:024x}' for i in (31,32)})
+        self.assertEqual(self.d.products({'scope':'all'})['total'],32)
+        self.assertEqual(len(self.db.rows('SELECT * FROM products')),30)
+        self.assertEqual(Client.calls,[])
+
+    def test_remove_candidate_is_reversible_and_does_not_delete_cached_data(self):
+        p=d.product_row(product());self.d.put_product(p,'英语');self.d.save({'key':p['key']})
+        self.d.save({'key':p['key'],'saved':False})
+        self.assertEqual(self.d.state()['saved_count'],0)
+        self.assertEqual(self.d.products({})['total'],0)
+        self.assertEqual(self.d.products({'scope':'all'})['products'][0]['keywords'],['英语'])
+        self.d.save({'key':p['key']})
+        self.assertEqual(self.d.state()['saved_count'],1)
+        self.assertEqual(Client.calls,[])
+
+    def test_manual_sku_monitor_clears_all_candidates_for_the_same_item(self):
+        p=d.product_row(product());self.d.put_product(p);self.d.save({'key':p['key']})
+        sku=d.product_row({'sku_id':'b'*24,'title':'同一商品的SKU'})
+        self.d.put_product(sku);self.d.save({'key':sku['key']})
+        self.d.monitor({'key':sku['key'],'item_id':p['item_id']})
+        self.assertEqual(self.d.products({})['total'],0)
+        self.assertEqual(self.d.state()['saved_count'],0)
+        self.assertTrue(all(r['saved_at'] is None for r in self.d.products({'scope':'all'})['products']))
 
     def test_sku_cannot_be_silently_used_as_goods_id(self):
         p=d.product_row({'sku_id':'a'*24,'id':'b'*24,'title':'资料'})
