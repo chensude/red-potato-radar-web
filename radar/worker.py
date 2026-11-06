@@ -9,6 +9,7 @@ from .collector import Collector, CollectionError, resolve_input
 from .timeutil import now, stamp, parse, next_boundary
 from . import wecom
 from .note_tracking import NoteTracker
+from .discovery import Discovery
 
 
 class Worker:
@@ -26,9 +27,11 @@ class Worker:
         self.next_run = next_boundary(now(), db.settings()["interval"])
         self.threads = []
         self.notes = NoteTracker(db, data_dir)
+        self.discovery = Discovery(self)
 
     def start(self):
         self.notes.start()
+        self.discovery.start()
         for target in (self.loop, self.schedule):
             t = threading.Thread(target=target, daemon=True)
             t.start()
@@ -66,6 +69,7 @@ class Worker:
         self.stop_event.set()
         self.cancel_event.set()
         self.notes.shutdown()
+        self.discovery.shutdown()
         for t in self.threads: t.join(timeout=2)
 
     def schedule(self):

@@ -1,0 +1,550 @@
+"""Manual keyword discovery and a durable product shortlist. No scheduled paid calls."""
+import json
+import math
+import queue
+import re
+import secrets
+import threading
+from datetime import date as calendar_date
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request
+
+from .note_tracking import TikHub, TrackingError, unwrap, integer, image_url
+from .timeutil import stamp
+
+MAX_REQUESTS = 12
+ID = re.compile(r'^[a-f0-9]{24}$')
+PATHS = {
+    'suggest': ('GET', 'web_v3/fetch_search_suggest'),
+    'related': ('POST', 'pgy/get_keyword_related'),
+    'stat': ('POST', 'pgy/get_keyword_stat'),
+    'daily': ('POST', 'pgy/get_keyword_daily'),
+    'products': ('GET', 'app_v2/search_products'),
+    'detail': ('GET', 'app_v2/get_product_detail'),
+}
+
+
+def word(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 80 or any(ord(c) < 32 for c in value):
+        raise ValueError('关键词须为1～80个字')
+    return value.strip()
+
+
+def number(value):
+    if isinstance(value, dict):
+        value = value.get('value')
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            value = value.strip().replace(',', '').removesuffix('%')
+            if not re.fullmatch(r'-?\d+(?:\.\d+)?', value):
+                return None
+        n = float(value)
+        return (int(n) if n.is_integer() else n) if math.isfinite(n) and abs(n) <= 2**53-1 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def scalar(value, limit=120):
+    if isinstance(value, dict):
+        value = next((value[k] for k in ('text', 'display', 'value') if k in value), '')
+    return str(value).strip()[:limit] if isinstance(value, (str, int, float)) and not isinstance(value, bool) else ''
+
+
+def metrics(raw):
+    if not isinstance(raw, dict):
+        return {}
+    fields = {'score': 'searchScore', 'notes': 'noteNum', 'users': 'userNum', 'reads': 'readNum', 'change': 'searchScore30bm'}
+    return {**{k: number(raw.get(v)) for k, v in fields.items()},
+            **{k+'_text': scalar(raw.get(v)) for k, v in fields.items()}}
+
+
+def keyword_rows(raw, origin):
+    """Keep actual suggested words; do not infer search volume from list order."""
+    pending = [raw]
+    found = {}
+    while pending and len(found) < 60:
+        node = pending.pop(0)
+        if isinstance(node, list):
+            pending.extend(node[:100])
+        elif isinstance(node, str):
+            try:
+                w = word(node)
+                found.setdefault(w.casefold(), {'word': w, 'origin': origin})
+            except ValueError:
+                pass
+        elif isinstance(node, dict):
+            w = next((node[k] for k in ('searchWord', 'search_word', 'keyword', 'word', 'query', 'name', 'text') if isinstance(node.get(k), str)), None)
+            if w:
+                try:
+                    w = word(w)
+                    found.setdefault(w.casefold(), {'word': w, 'origin': origin, **metrics(node)})
+                except ValueError:
+                    pass
+            for key in ('upSearchWords', 'downSearchWords', 'queries', 'query_list', 'words', 'items', 'suggestions', 'sug_items', 'search_words', 'hot_query'):
+                if isinstance(node.get(key), (list, dict)):
+                    pending.append(node[key])
+    return list(found.values())
+
+
+def trend_rows(raw):
+    values = raw if isinstance(raw, list) else raw.get('dailyData') if isinstance(raw, dict) else None
+    if not isinstance(values, list):
+        raise TrackingError('趋势接口未返回逐日数据，未推算历史热度')
+    rows = {}
+    for item in values[:400]:
+        if not isinstance(item, dict):
+            continue
+        date = scalar(item.get('dateKey'), 30)
+        if re.fullmatch(r'\d{8}', date):
+            date = date[:4]+'-'+date[4:6]+'-'+date[6:]
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date):
+            continue
+        try:
+            calendar_date.fromisoformat(date)
+        except ValueError:
+            continue
+        rows[date] = {'date': date, **metrics(item)}
+    return [rows[k] for k in sorted(rows)]
+
+
+def first(node, keys):
+    return next((node[k] for k in keys if node.get(k) is not None and node[k] != ''), None)
+
+
+def platform_id(value):
+    s = str(value or '').lower()
+    return s if ID.fullmatch(s) else ''
+
+
+def goods_link(value):
+    if not isinstance(value, str):
+        return ''
+    try:
+        u = urlsplit(value)
+        if u.scheme == 'https' and not u.username and not u.password and u.port in (None, 443) and (u.hostname == 'xiaohongshu.com' or (u.hostname or '').endswith('.xiaohongshu.com')):
+            match = re.search(r'/goods-detail/([a-f0-9]{24})(?:$|[/?#])', u.path, re.I)
+            if match:
+                return 'https://www.xiaohongshu.com/goods-detail/'+match[1].lower()
+    except ValueError:
+        pass
+    return ''
+
+
+def product_row(raw):
+    if not isinstance(raw, dict):
+        return None
+    node = raw
+    for _ in range(3):
+        nested = next((node[k] for k in ('goods_info', 'product_info', 'item_info', 'product', 'goods', 'item') if isinstance(node.get(k), dict)), None)
+        if nested is None:
+            break
+        node = nested
+    sku = platform_id(first(node, ('sku_id', 'skuId')) or first(raw, ('sku_id', 'skuId')))
+    item = platform_id(first(node, ('item_id', 'itemId', 'goods_id', 'product_id')) or first(raw, ('item_id', 'itemId', 'goods_id', 'product_id')))
+    url = goods_link(first(node, ('link', 'url', 'share_url', 'item_url')) or first(raw, ('link', 'url', 'share_url')))
+    if url:
+        item = url.rsplit('/', 1)[-1]
+    external = platform_id(node.get('id') or raw.get('id'))
+    # A SKU ID or an undocumented generic ID is NOT assumed to be an H5 item ID.
+    if not (item or sku or external):
+        return None
+    key = 'item:'+item if item else 'sku:'+sku if sku else 'external:'+external
+    shop = first(node, ('shop', 'store', 'seller', 'shop_info', 'store_info')) or {}
+    shop = shop if isinstance(shop, dict) else {}
+    price = first(node, ('price_text', 'price_desc', 'sale_price_text', 'price', 'price_info'))
+    if isinstance(price, dict):
+        price = first(price, ('price_text', 'display_price', 'price', 'text', 'value'))
+    sold = first(node, ('sold_text', 'sales_text', 'sold_desc', 'sale_desc', 'sales_desc', 'sold_count', 'sold', 'sales', 'sale_count'))
+    if isinstance(sold, dict):
+        sold = first(sold, ('text', 'value', 'count'))
+    sold_text = scalar(sold)
+    exact = integer(sold)
+    tags = first(node, ('tags', 'labels', 'tag_list', 'marketing_tags')) or []
+    tags = [scalar(t.get('text') or t.get('name')) if isinstance(t, dict) else scalar(t) for t in tags[:15]] if isinstance(tags, list) else []
+    cover = next((image_url(node.get(k)) for k in ('cover', 'image', 'image_url', 'image_info', 'cover_url') if image_url(node.get(k))), '')
+    if not cover:
+        imgs = first(node, ('images', 'image_list'))
+        cover = image_url(imgs[0]) if isinstance(imgs, list) and imgs else ''
+    return {'key': key, 'item_id': item, 'sku_id': sku, 'external_id': external,
+            'title': scalar(first(node, ('title', 'name', 'item_name', 'product_name')), 500) or '未提供商品名称',
+            'shop_name': scalar(first(node, ('shop_name', 'store_name', 'seller_name')) or first(shop, ('name', 'shop_name', 'store_name')), 200),
+            'cover': cover, 'price_text': scalar(price), 'sold_text': sold_text,
+            'sold': exact, 'tags': [t for t in tags if t],
+            'url': url or ('https://www.xiaohongshu.com/goods-detail/'+item if item else '')}
+
+
+def product_page(raw):
+    if isinstance(raw, list):
+        return raw, {}
+    if isinstance(raw, dict):
+        for k in ('items', 'goods', 'products', 'goods_list', 'product_list', 'item_list', 'results'):
+            if isinstance(raw.get(k), list):
+                return raw[k], raw
+    raise TrackingError('商品接口未返回可识别的列表，未将异常响应当作零商品')
+
+
+class DiscoveryClient(TikHub):
+    def call(self, name, params):
+        self.check()
+        if self.requests >= MAX_REQUESTS:
+            raise TrackingError('本轮已达12次请求上限，已停止追加请求', True)
+        method, path = PATHS[name]
+        self.requests += 1
+        self.progress(self.requests)
+        url = 'https://api.tikhub.io/api/v1/xiaohongshu/'+path
+        body = json.dumps(params, ensure_ascii=False).encode('utf-8') if method == 'POST' else None
+        if method == 'GET':
+            url += '?'+urlencode(params)
+        req = Request(url, data=body, method=method, headers={'Authorization': 'Bearer '+self.key,
+            'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'XHS-Workspace/1.0'})
+        try:
+            with self.opener.open(req, timeout=30) as response:
+                raw = response.read(8*1024*1024+1)
+            if len(raw) > 8*1024*1024:
+                raise TrackingError('接口响应超过大小限制')
+            result = unwrap(json.loads(raw))
+            self.check()
+            return result
+        except HTTPError as e:
+            code = e.code
+            e.close()
+            if code in (401, 402, 403, 429):
+                raise TrackingError(f'TikHub 拒绝请求（HTTP {code}），请检查 Key、权限或额度；未自动重试', True) from None
+            raise TrackingError(f'TikHub 请求失败（HTTP {code}），未自动重试') from None
+        except (URLError, TimeoutError, OSError):
+            raise TrackingError('连接 TikHub 失败或超时，未自动重试') from None
+        except (json.JSONDecodeError, UnicodeError):
+            raise TrackingError('TikHub 返回数据无法解析') from None
+
+
+class Discovery:
+    def __init__(self, worker, client_factory=DiscoveryClient):
+        self.worker, self.db, self.client_factory = worker, worker.db, client_factory
+        self.lock = threading.RLock()
+        self.queue = queue.Queue(maxsize=1)
+        self.active = None
+        self.stop = threading.Event()
+        self.cancel = threading.Event()
+        self.thread = None
+
+    def start(self):
+        self.db.execute("UPDATE discovery_jobs SET status='interrupted',message='服务已重启，保留已获取结果；未自动重试',finished_at=? WHERE status IN ('queued','running')", (stamp(),))
+        self.thread = threading.Thread(target=self.loop, daemon=True, name='product-discovery')
+        self.thread.start()
+
+    def shutdown(self):
+        self.stop.set()
+        self.cancel.set()
+        if self.thread:
+            self.thread.join(timeout=2)
+
+    def check(self):
+        if self.stop.is_set() or self.cancel.is_set():
+            raise TrackingError('任务已停止，已获取的数据保留', True)
+
+    def state(self):
+        return {'key_saved': bool(self.worker.notes.key()), 'active': self.active,
+                'jobs': self.db.rows('SELECT id,kind,keyword,status,message,requests,created_at,finished_at FROM discovery_jobs ORDER BY created_at DESC,rowid DESC LIMIT 15'),
+                'saved_count': self.db.rows('SELECT COUNT(*) n FROM discovery_products WHERE saved_at IS NOT NULL')[0]['n']}
+
+    def get(self, jid):
+        records = self.db.rows('SELECT * FROM discovery_jobs WHERE id=?', (jid,))
+        if not records:
+            raise ValueError('任务不存在')
+        row = records[0]
+        row['result'] = json.loads(row['result'])
+        return row
+
+    def create(self, body):
+        kind = body.get('kind')
+        if kind not in ('keywords', 'trend', 'products', 'detail'):
+            raise ValueError('请选择有效的发现方式')
+        keyword = word(body.get('keyword')) if kind != 'detail' else ''
+        limit = body.get('count', 50)
+        if type(limit) is not int or limit not in (20, 50, 100):
+            raise ValueError('商品数量请选择20、50或100')
+        product = None
+        if kind == 'detail':
+            records = self.db.rows('SELECT * FROM discovery_products WHERE key=?', (str(body.get('key', '')),))
+            if not records:
+                raise ValueError('商品不存在')
+            product = json.loads(records[0]['data'])
+            if not product.get('sku_id'):
+                raise ValueError('未获取到 SKU 标识，暂时无法通过详情接口补全')
+            keyword = product['title'][:80]
+        with self.lock:
+            if self.active:
+                raise ValueError('已有选品任务在执行，请等待或停止')
+            if not self.worker.notes.key():
+                raise ValueError('请先在设置 → 笔记采集中保存 TikHub Key')
+            jid = secrets.token_hex(12)
+            self.db.execute('INSERT INTO discovery_jobs(id,kind,keyword,status,message,created_at,result) VALUES (?,?,?,?,?,?,?)',
+                (jid, kind, keyword, 'queued', '等待执行', stamp(), '{}'))
+            self.cancel.clear()
+            self.active = jid
+            self.queue.put_nowait((jid, kind, keyword, limit, product))
+            return self.get(jid)
+
+    def cache_word(self, w, **values):
+        records = self.db.rows('SELECT data FROM discovery_keywords WHERE word=? COLLATE NOCASE', (w,))
+        data = json.loads(records[0]['data']) if records else {'word': w}
+        data.update(values)
+        self.db.execute('INSERT INTO discovery_keywords(word,data,updated_at) VALUES (?,?,?) ON CONFLICT(word) DO UPDATE SET data=excluded.data,updated_at=excluded.updated_at',
+            (w, json.dumps(data, ensure_ascii=False), stamp()))
+        return data
+
+    def keyword(self, w):
+        records = self.db.rows('SELECT data FROM discovery_keywords WHERE word=? COLLATE NOCASE', (word(w),))
+        return json.loads(records[0]['data']) if records else {'word': w}
+
+    def put_product(self, data, keyword=''):
+        at = stamp()
+        with self.db.connect() as c:
+            old = c.execute('SELECT data FROM discovery_products WHERE key=?', (data['key'],)).fetchone()
+            merged = json.loads(old['data']) if old else {}
+            merged.update({k: v for k, v in data.items() if v is not None and v != '' and v != []})
+            merged.update({k: data.get(k) for k in ('sold', 'sold_text', 'price_text') if k in data})
+            c.execute('INSERT INTO discovery_products(key,data,first_seen,last_seen) VALUES (?,?,?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data,last_seen=excluded.last_seen',
+                (data['key'], json.dumps(merged, ensure_ascii=False), at, at))
+            if keyword:
+                c.execute('INSERT OR IGNORE INTO discovery_product_words(product_key,keyword) VALUES (?,?)', (data['key'], keyword))
+
+    def products(self, query):
+        scope = query.get('scope', 'saved')
+        w = query.get('keyword', '')
+        search = query.get('q', '').strip()[:100]
+        page = max(1, min(10000, int(query.get('page', 1))))
+        filters, args = [], []
+        if scope == 'saved':
+            filters.append('p.saved_at IS NOT NULL')
+        elif scope != 'all':
+            raise ValueError('商品范围无效')
+        if w:
+            filters.append('EXISTS (SELECT 1 FROM discovery_product_words x WHERE x.product_key=p.key AND x.keyword=? COLLATE NOCASE)')
+            args.append(word(w))
+        job_keys = []
+        if query.get('job'):
+            job = self.get(query['job'])
+            keys = job['result'].get('products', [])
+            job_keys = keys
+            filters.append('p.key IN ('+','.join('?' for _ in keys)+')' if keys else '0')
+            args.extend(keys)
+        if search:
+            filters.append('p.data LIKE ?')
+            args.append('%'+search+'%')
+        where = ' WHERE '+' AND '.join(filters) if filters else ''
+        total = self.db.rows('SELECT COUNT(*) n FROM discovery_products p'+where, args)[0]['n']
+        order = 'CASE p.key '+''.join('WHEN ? THEN '+str(i)+' ' for i in range(len(job_keys)))+'END' if job_keys else 'p.last_seen DESC,p.key'
+        rows = self.db.rows('SELECT p.* FROM discovery_products p'+where+' ORDER BY '+order+' LIMIT 30 OFFSET ?', (*args, *job_keys, (page-1)*30))
+        result = []
+        for r in rows:
+            data = json.loads(r.pop('data'))
+            data.update(r)
+            data['keywords'] = [x['keyword'] for x in self.db.rows('SELECT keyword FROM discovery_product_words WHERE product_key=? ORDER BY keyword', (r['key'],))]
+            existing = self.db.rows('SELECT active FROM products WHERE id=?', (data.get('item_id', ''),))
+            data['monitor_state'] = ('active' if existing[0]['active'] else 'archived') if existing else ''
+            result.append(data)
+        return {'products': result, 'total': total, 'page': page}
+
+    def save(self, body):
+        key, saved = body.get('key'), body.get('saved', True)
+        if not isinstance(key, str) or type(saved) is not bool:
+            raise ValueError('选品参数无效')
+        if not self.db.execute('UPDATE discovery_products SET saved_at=? WHERE key=?', (stamp() if saved else None, key)):
+            raise ValueError('商品不存在')
+        return {'message': '已加入选品库' if saved else '已移出选品库'}
+
+    def monitor(self, body):
+        records = self.db.rows('SELECT data FROM discovery_products WHERE key=?', (str(body.get('key', '')),))
+        if not records:
+            raise ValueError('商品不存在')
+        data = json.loads(records[0]['data'])
+        supplied = body.get('item_id', '')
+        if supplied:
+            item = platform_id(supplied) or (goods_link(supplied).rsplit('/', 1)[-1] if goods_link(supplied) else '')
+            if not item:
+                raise ValueError('请填写小红书完整商品链接（goods-detail）或24位商品ID')
+        else:
+            item = data.get('item_id', '')
+        if not ID.fullmatch(item):
+            raise ValueError('接口未提供可核对的商品链接，请先补充商品链接，不能用SKU标识代替')
+        with self.db.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            existing = c.execute('SELECT active FROM products WHERE id=?', (item,)).fetchone()
+            added = not existing
+            if added:
+                c.execute('INSERT INTO products(id,title,shop_name,cover,created_at) VALUES (?,?,?,?,?)',
+                    (item, data['title'], data.get('shop_name'), data.get('cover'), stamp()))
+                c.execute('DELETE FROM deleted_products WHERE id=?', (item,))
+            data['item_id'] = item
+            data['url'] = 'https://www.xiaohongshu.com/goods-detail/'+item
+            c.execute('UPDATE discovery_products SET data=?,saved_at=COALESCE(saved_at,?) WHERE key=?',
+                (json.dumps(data, ensure_ascii=False), stamp(), body['key']))
+        message = '已加入商品监控'
+        if added:
+            try:
+                self.worker.submit('collect', {'ids': [item]})
+                message += '，正在等待首次采集'
+            except ValueError:
+                message += '，采集队列繁忙，可稍后在商品监控中采集'
+        elif not existing['active']:
+            message = '商品已在历史档案中，请到商品监控核对状态'
+        else:
+            message = '商品已在监控中，保留原有数据'
+        return {'message': message, 'id': item, 'added': added}
+
+    def execute(self, jid, kind, keyword, limit, product):
+        result = {'keywords': [], 'products': [], 'warnings': [], 'pages': []}
+        self.db.execute("UPDATE discovery_jobs SET status='running',message='正在获取数据' WHERE id=?", (jid,))
+        def progress(n):
+            self.db.execute('UPDATE discovery_jobs SET requests=? WHERE id=?', (n, jid))
+        def persist():
+            self.db.execute('UPDATE discovery_jobs SET result=? WHERE id=?', (json.dumps(result, ensure_ascii=False, allow_nan=False), jid))
+        def attempt(name, params):
+            try:
+                return client.call(name, params)
+            except TrackingError as e:
+                if e.fatal:
+                    raise
+                result['warnings'].append(str(e))
+                return None
+        try:
+            client = self.client_factory(self.worker.notes.key(), self.check, progress)
+            if kind in ('keywords', 'trend'):
+                found = {keyword.casefold(): {'word': keyword, 'origin': '输入词'}}
+                if kind == 'keywords':
+                    for name, params, origin in [('suggest', {'keyword': keyword}, '搜索联想'), ('related', {'search_word': keyword}, '关联搜索')]:
+                        raw = attempt(name, params)
+                        if raw is not None:
+                            rows = keyword_rows(raw, origin)
+                            if not rows:
+                                result['warnings'].append(('联想词' if name == 'suggest' else '关联词')+'接口未返回可识别词条')
+                            for r in rows:
+                                previous = found.get(r['word'].casefold(), {})
+                                found[r['word'].casefold()] = {**previous, **r}
+                    result['keywords'] = list(found.values())[:31]
+                    persist()
+                raw = attempt('stat', {'search_word': keyword})
+                if raw is not None:
+                    stat = raw.get('searchWordData') if isinstance(raw, dict) else None
+                    if isinstance(stat, dict) and any(metrics(stat).get(k) is not None for k in ('score', 'notes', 'users', 'reads')):
+                        self.cache_word(keyword, stat=metrics(stat), stat_at=stamp())
+                    else:
+                        result['warnings'].append('热度概览未返回指标，未用关联词数据代填')
+                raw = attempt('daily', {'search_word': keyword})
+                if raw is not None:
+                    try:
+                        self.cache_word(keyword, daily=trend_rows(raw), daily_at=stamp())
+                    except TrackingError as e:
+                        result['warnings'].append(str(e))
+                data = self.keyword(keyword)
+                result['keyword'] = data
+                if kind == 'keywords':
+                    for r in result['keywords']:
+                        if r['word'].casefold() == keyword.casefold() and data.get('stat'):
+                            r.update(data['stat'])
+                            r['metrics_at'] = data.get('stat_at')
+                        r['captured_at'] = stamp()
+                else:
+                    result['keywords'] = [{'word': keyword, 'origin': '输入词', **data.get('stat', {})}]
+            elif kind == 'products':
+                found, session = {}, ''
+                for page in range(1, 6):
+                    self.check()
+                    params = {'keyword': keyword, 'page': page}
+                    if session:
+                        params['search_id'] = session
+                    raw = client.call('products', params)
+                    items, metadata = product_page(raw)
+                    token = metadata.get('search_id')
+                    if isinstance(token, str) and len(token) <= 1024:
+                        session = token
+                    before = len(found)
+                    valid = [p for p in (product_row(v) for v in items) if p]
+                    if items and not valid:
+                        raise TrackingError('商品标识结构暂未适配，已停止；未把无效结果记为商品')
+                    for p in valid:
+                        if p['key'] in found:
+                            continue
+                        self.put_product(p, keyword)
+                        found[p['key']] = p
+                        if len(found) >= limit:
+                            break
+                    result['products'] = list(found)
+                    result['pages'].append({'page': page, 'returned': len(items), 'new': len(found)-before})
+                    persist()
+                    if len(found) >= limit:
+                        result['stop_reason'] = '已达到目标数量'
+                        break
+                    if not items or len(found) == before:
+                        result['stop_reason'] = '返回空页或没有新增商品，已停止翻页'
+                        break
+                    if metadata.get('has_more', metadata.get('hasMore')) in (False, 0, 'false', '0'):
+                        result['stop_reason'] = '接口明确返回没有下一页'
+                        break
+                else:
+                    result['stop_reason'] = '已达5页上限'
+                result['target'] = limit
+            else:
+                raw = client.call('detail', {'sku_id': product['sku_id']})
+                item = product_row(raw)
+                if not item:
+                    raise TrackingError('商品详情结构暂未适配，保留原列表数据')
+                if item.get('sku_id') != product['sku_id'] and not (product.get('item_id') and item.get('item_id') == product['item_id']):
+                    raise TrackingError('详情返回的SKU不匹配，未覆盖原商品')
+                item['key'] = product['key']
+                self.put_product({**product, **item})
+                result['products'] = [product['key']]
+            persist()
+            partial = bool(result['warnings'])
+            message = ('已发现 '+str(max(0, len(result['keywords'])-1))+' 个相关词') if kind == 'keywords' else '关键词趋势已更新' if kind == 'trend' else '已获取 '+str(len(result['products']))+' 个商品' if kind == 'products' else '商品信息已更新'
+            if partial:
+                message += '，部分接口未返回数据'
+            self.db.execute('UPDATE discovery_jobs SET status=?,message=?,finished_at=? WHERE id=?', ('partial' if partial else 'done', message, stamp(), jid))
+        except Exception as e:
+            persist()
+            message = str(e) if isinstance(e, (TrackingError, ValueError)) else '选品任务异常，请查看运行日志'
+            status = 'cancelled' if self.cancel.is_set() or self.stop.is_set() else 'partial' if result['products'] or result['keywords'] else 'error'
+            self.db.execute('UPDATE discovery_jobs SET status=?,message=?,finished_at=? WHERE id=?', (status, message, stamp(), jid))
+            if not isinstance(e, (TrackingError, ValueError)):
+                self.db.log('error', 'discovery', '选品任务异常：'+type(e).__name__)
+
+    def loop(self):
+        while not self.stop.is_set():
+            try:
+                task = self.queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                self.execute(*task)
+            finally:
+                with self.lock:
+                    self.active = None
+                self.queue.task_done()
+
+
+def route(app, user, method, path, query, body):
+    d = app.worker.discovery
+    if method == 'GET':
+        if path == '/api/discovery/state':
+            return d.state()
+        if path == '/api/discovery/job':
+            return d.get(query.get('id'))
+        if path == '/api/discovery/keyword':
+            return d.keyword(query.get('word'))
+        if path == '/api/discovery/products':
+            return d.products(query)
+    elif method == 'POST':
+        if path == '/api/discovery/start':
+            return d.create(body)
+        if path == '/api/discovery/save':
+            return d.save(body)
+        if path == '/api/discovery/monitor':
+            return d.monitor(body)
+        if path == '/api/discovery/cancel':
+            d.cancel.set()
+            return {'message': '已请求停止，当前请求返回后结束'}
+    raise ValueError('未找到选品接口')

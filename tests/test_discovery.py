@@ -1,0 +1,295 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+from radar import discovery as d, security
+from radar.database import Database
+from radar.timeutil import stamp
+from radar.web import Application
+from radar.worker import Worker
+
+
+def product(i=1, **extra):
+    return {'item_id': f'{i:024x}', 'sku_id': f'{i+1000:024x}', 'title': '英语演讲资料',
+            'price_text': '¥19.9', 'sold_text': '已售1.2万+', 'shop_name': '资料店', **extra}
+
+
+class Client:
+    calls = []
+    handler = None
+
+    def __init__(self, key, check, progress):
+        self.check, self.progress, self.requests = check, progress, 0
+
+    def call(self, name, params):
+        self.check()
+        self.requests += 1
+        self.progress(self.requests)
+        self.calls.append((name, dict(params)))
+        return type(self).handler(name, params)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.env = patch.dict(os.environ, {'TIKHUB_API_KEY': 'fixture-only-key'})
+        self.env.start()
+        self.db = Database(self.root/'monitor.db')
+        self.worker = Worker(self.db, self.root)
+        self.d = self.worker.discovery = d.Discovery(self.worker, Client)
+        Client.calls = []
+        Client.handler = lambda name, params: {}
+
+    def tearDown(self):
+        self.worker.shutdown()
+        self.env.stop()
+        self.temp.cleanup()
+
+    def run_job(self, kind='products', **extra):
+        j = self.d.create({'kind': kind, 'keyword': '英语', **extra})
+        task = self.d.queue.get_nowait()
+        try:
+            self.d.execute(*task)
+        finally:
+            self.d.active = None
+            self.d.queue.task_done()
+        return self.d.get(j['id'])
+
+    def test_product_pagination_reuses_session_and_returns_50(self):
+        def handler(name, params):
+            self.assertEqual(name, 'products')
+            page = params['page']
+            if page>1:
+                self.assertEqual(params['search_id'], 'session-first')
+            return {'items': [product(i) for i in range((page-1)*20+1,page*20+1)],
+                    'search_id': 'session-first', 'has_more': True}
+        Client.handler = handler
+        j = self.run_job()
+        self.assertEqual(j['status'], 'done')
+        self.assertEqual(j['requests'], 3)
+        self.assertEqual(len(j['result']['products']), 50)
+        self.assertEqual([p['new'] for p in j['result']['pages']], [20,20,10])
+        listed=self.d.products({'scope':'all','job':j['id']})
+        self.assertEqual(listed['total'],50)
+        self.assertEqual([p['item_id'] for p in listed['products']],[f'{i:024x}' for i in range(1,31)])
+        self.assertEqual(self.d.products({'scope':'saved'})['total'],0)
+        self.assertEqual(self.db.rows('SELECT COUNT(*) n FROM products')[0]['n'],0)
+
+    def test_current_job_excludes_old_search_results(self):
+        Client.handler = lambda *_: {'items':[product(1)], 'has_more':False}
+        old = self.run_job()
+        Client.handler = lambda *_: {'items':[product(2)], 'has_more':False}
+        new = self.run_job()
+        self.assertEqual(self.d.products({'scope':'all','keyword':'英语'})['total'],2)
+        self.assertEqual(self.d.products({'scope':'all','job':old['id']})['products'][0]['item_id'],f'{1:024x}')
+        self.assertEqual(self.d.products({'scope':'all','job':new['id']})['total'],1)
+
+    def test_repeat_and_explicit_end_stop_without_fabricating_count(self):
+        Client.handler = lambda *_: {'items':[product(1)],'has_more':True}
+        j = self.run_job()
+        self.assertEqual(j['requests'],2)
+        self.assertEqual(len(j['result']['products']),1)
+        self.assertIn('没有新增',j['result']['stop_reason'])
+        Client.handler = lambda *_: {'items':[product(2)],'has_more':False}
+        self.assertEqual(self.run_job()['requests'],1)
+
+    def test_100_target_capped_at_5_pages(self):
+        Client.handler = lambda name,p: {'items':[product(p['page'])], 'has_more':True}
+        j = self.run_job(count=100)
+        self.assertEqual(j['requests'],5)
+        self.assertEqual(j['result']['stop_reason'],'已达5页上限')
+        self.assertEqual(len(j['result']['products']),5)
+
+    def test_second_page_failure_preserves_partial_data(self):
+        def handler(name,p):
+            if p['page']==2: raise d.TrackingError('模拟额度不足',True)
+            return {'items':[product(1)]}
+        Client.handler = handler
+        j=self.run_job()
+        self.assertEqual(j['status'],'partial')
+        self.assertEqual(len(j['result']['products']),1)
+        self.assertIn('额度不足',j['message'])
+
+    def test_invalid_shape_is_error_not_zero(self):
+        Client.handler = lambda *_: {'unexpected':[]}
+        j = self.run_job()
+        self.assertEqual(j['status'],'error')
+        self.assertIn('未返回可识别',j['message'])
+        Client.handler = lambda *_: {'items':[{'title':'no id'}]}
+        self.assertEqual(self.run_job()['status'],'error')
+
+    def test_keyword_workflow_metrics_trend_and_no_product_request(self):
+        def handler(name,p):
+            return {'suggest':{'sug_items':[{'text':'英语演讲'},{'text':'英语演讲'}]},
+                    'related':{'upSearchWords':[{'searchWord':'英语口语','searchScore':8,'noteNum':3}]},
+                    'stat':{'searchWordData':{'searchScore':1234,'searchScore30bm':'12.5%','noteNum':44}},
+                    'daily':{'dailyData':[{'dateKey':20261105,'searchScore':10},{'dateKey':'20261106','searchScore':20}]}}[name]
+        Client.handler=handler
+        j=self.run_job('keywords')
+        self.assertEqual(j['status'],'done')
+        self.assertEqual(j['requests'],4)
+        self.assertEqual(len(j['result']['keywords']),3)
+        self.assertEqual(j['result']['keyword']['stat']['score'],1234)
+        self.assertEqual(j['result']['keyword']['stat']['change'],12.5)
+        self.assertEqual(j['result']['keyword']['daily'][0]['date'],'2026-11-05')
+        self.assertEqual(self.d.keyword('英语')['stat']['notes'],44)
+        self.assertTrue(j['result']['keywords'][0]['metrics_at'])
+        self.assertFalse(any(name=='products' for name,_ in Client.calls))
+
+    def test_partial_keyword_failure_retains_cache_age_and_warns(self):
+        self.d.cache_word('英语',stat={'score':88},stat_at='2020-01-01',daily=[],daily_at='2020-01-01')
+        def handler(name,p):
+            if name in ('stat','daily'):raise d.TrackingError('无数据')
+            return {'items':['英语资料']}
+        Client.handler=handler
+        j=self.run_job('keywords')
+        self.assertEqual(j['status'],'partial')
+        self.assertEqual(j['result']['keyword']['stat_at'],'2020-01-01')
+        self.assertEqual(j['result']['keywords'][0]['metrics_at'],'2020-01-01')
+        self.assertEqual(len(j['result']['warnings']),2)
+
+    def test_empty_stat_does_not_become_zero(self):
+        Client.handler=lambda name,p: {'searchWordData':{}} if name=='stat' else {'dailyData':[]}
+        j=self.run_job('trend')
+        self.assertEqual(j['status'],'partial')
+        self.assertNotIn('stat',self.d.keyword('英语'))
+
+    def test_save_persistence_remove_and_dedupe(self):
+        p=d.product_row(product())
+        self.d.put_product(p,'英语');self.d.put_product(p,'复习')
+        self.d.save({'key':p['key']})
+        rebuilt=d.Discovery(self.worker,Client)
+        saved=rebuilt.products({'scope':'saved'})
+        self.assertEqual(saved['total'],1)
+        self.assertEqual(set(saved['products'][0]['keywords']),{'英语','复习'})
+        self.d.save({'key':p['key'],'saved':False})
+        self.assertEqual(self.d.products({})['total'],0)
+        self.assertEqual(self.d.products({'scope':'all'})['total'],1)
+        with self.assertRaises(ValueError):self.d.save({'key':'absent'})
+
+    def test_monitor_does_not_seed_sold_snapshot_or_change_existing(self):
+        p=d.product_row(product());self.d.put_product(p)
+        r=self.d.monitor({'key':p['key']})
+        self.assertTrue(r['added'])
+        self.assertEqual(len(self.worker.jobs),1)
+        self.assertEqual(self.db.rows('SELECT COUNT(*) n FROM snapshots')[0]['n'],0)
+        self.db.execute('UPDATE products SET title=?,active=0 WHERE id=?',('原商品',p['item_id']))
+        again=self.d.monitor({'key':p['key']})
+        self.assertFalse(again['added'])
+        self.assertEqual(len(self.worker.jobs),1)
+        existing=self.db.rows('SELECT * FROM products')[0]
+        self.assertEqual((existing['title'],existing['active']),('原商品',0))
+        self.assertEqual(self.d.products({})['products'][0]['monitor_state'],'archived')
+
+    def test_sku_cannot_be_silently_used_as_goods_id(self):
+        p=d.product_row({'sku_id':'a'*24,'id':'b'*24,'title':'资料'})
+        self.assertEqual(p['item_id'],'')
+        self.assertEqual(p['key'],'sku:'+'a'*24)
+        self.d.put_product(p)
+        with self.assertRaises(ValueError):self.d.monitor({'key':p['key']})
+        for link in ['http://www.xiaohongshu.com/goods-detail/'+'c'*24,'https://xiaohongshu.com.evil.test/goods-detail/'+'c'*24,'https://evil.test/goods-detail/'+'c'*24]:
+            with self.assertRaises(ValueError):self.d.monitor({'key':p['key'],'item_id':link})
+        self.d.monitor({'key':p['key'],'item_id':'https://www.xiaohongshu.com/goods-detail/'+'c'*24+'?x=token'})
+        self.assertEqual(self.db.rows('SELECT id FROM products')[0]['id'],'c'*24)
+
+    def test_detail_requires_matching_identity(self):
+        p=d.product_row(product());self.d.put_product(p)
+        Client.handler=lambda *_:product(8)
+        self.assertEqual(self.run_job('detail',key=p['key'])['status'],'error')
+        self.assertEqual(self.d.products({'scope':'all'})['products'][0]['item_id'],p['item_id'])
+
+    def test_busy_invalid_count_and_missing_key_do_not_enqueue(self):
+        with self.assertRaises(ValueError):self.d.create({'kind':'products','keyword':'英语','count':999})
+        self.d.create({'kind':'products','keyword':'英语'})
+        with self.assertRaises(ValueError):self.d.create({'kind':'products','keyword':'英语'})
+        self.assertEqual(self.d.queue.qsize(),1)
+        self.d.active=None
+        with patch.dict(os.environ,{'TIKHUB_API_KEY':''}):
+            with self.assertRaises(ValueError):self.d.create({'kind':'products','keyword':'英语'})
+
+    def test_restart_interrupts_without_automatic_paid_replay(self):
+        j=self.d.create({'kind':'products','keyword':'英语'})
+        rebuilt=d.Discovery(self.worker,Client)
+        rebuilt.start();rebuilt.shutdown()
+        self.assertEqual(rebuilt.get(j['id'])['status'],'interrupted')
+        self.assertEqual(Client.calls,[])
+
+    def test_parser_keeps_unknown_counts_and_does_not_guess_price_units(self):
+        p=d.product_row(product(price=1990,price_text=None))
+        self.assertEqual(p['price_text'],'1990')
+        self.assertEqual(p['sold_text'],'已售1.2万+')
+        self.assertIsNone(p['sold'])
+        self.assertIsNone(d.number('1.2万'))
+        self.assertIsNone(d.number(True))
+        self.assertIsNone(d.number(float('nan')))
+        self.assertEqual(d.trend_rows({'dailyData':[{'dateKey':'20260230'},{'dateKey':'20260101','searchScore':0}]}),[{'date':'2026-01-01',**d.metrics({'searchScore':0})}])
+
+    def test_additive_migration_preserves_monitor_data(self):
+        self.db.execute('INSERT INTO products(id,title) VALUES (?,?)',('e'*24,'已有商品'))
+        self.db.migrate();self.db.migrate()
+        self.assertEqual(self.db.rows('SELECT title FROM products')[0]['title'],'已有商品')
+        self.assertEqual(self.db.rows('PRAGMA user_version')[0]['user_version'],8)
+
+    def test_auth_csrf_and_no_paid_calls_on_reads(self):
+        for name,role in [('admin','admin'),('reader','viewer')]:
+            self.db.execute('INSERT INTO users(username,password_hash,role,created_at) VALUES (?,?,?,?)',(name,'unused',role,stamp()))
+        token,csrf=security.create_session(self.db,1)
+        reader,reader_csrf=security.create_session(self.db,2)
+        app=Application(self.db,self.worker,self.root,self.root)
+        def request(path,body=None,t=token,c=csrf):
+            raw=json.dumps(body or {}).encode()
+            env={'REQUEST_METHOD':'GET' if body is None else 'POST','PATH_INFO':'/api/discovery/'+path,'QUERY_STRING':'','CONTENT_TYPE':'application/json','CONTENT_LENGTH':str(len(raw)),'wsgi.input':io.BytesIO(raw),'HTTP_HOST':'localhost:8765','wsgi.url_scheme':'http','HTTP_COOKIE':'radar_session='+t,'HTTP_X_CSRF_TOKEN':c}
+            result={}
+            def begin(status,headers):result['status']=int(status.split()[0])
+            result['data']=json.loads(b''.join(app(env,begin)))
+            return result
+        self.assertEqual(request('state',t='')['status'],401)
+        self.assertEqual(request('state',t=reader)['status'],200)
+        for path in ('start','save','monitor','cancel'):
+            self.assertEqual(request(path,{},t=reader,c=reader_csrf)['status'],403)
+            self.assertEqual(request(path,{},c='wrong')['status'],403)
+        for path in ('state','products'):
+            response=request(path)
+            self.assertEqual(response['status'],200)
+            self.assertNotIn('fixture-only-key',json.dumps(response))
+        self.assertEqual(Client.calls,[])
+
+
+class TransportTests(unittest.TestCase):
+    def test_post_utf8_static_endpoint_and_nested_envelope(self):
+        client=d.DiscoveryClient('fixture-key',lambda:None,lambda _:None)
+        class Response(io.BytesIO):pass
+        class Opener:
+            def open(self,request,timeout):
+                self.request=request
+                return Response(json.dumps({'code':200,'data':{'code':0,'data':{'searchWordData':{'searchScore':1}}}}).encode())
+        client.opener=opener=Opener()
+        result=client.call('stat',{'search_word':'英语'})
+        self.assertEqual(result['searchWordData']['searchScore'],1)
+        self.assertEqual(json.loads(opener.request.data)['search_word'],'英语')
+        self.assertEqual(opener.request.method,'POST')
+        self.assertEqual(opener.request.full_url,'https://api.tikhub.io/api/v1/xiaohongshu/pgy/get_keyword_stat')
+        self.assertEqual(client.requests,1)
+
+    def test_no_retry_and_sanitized_errors(self):
+        client=d.DiscoveryClient('fixture-key',lambda:None,lambda _:None)
+        class Opener:
+            def open(self,*args,**kwargs):
+                raise HTTPError('https://api.tikhub.io',429,'fixture-key',{},None)
+        client.opener=Opener()
+        with self.assertRaises(d.TrackingError) as error:client.call('products',{'keyword':'英语','page':1})
+        self.assertTrue(error.exception.fatal)
+        self.assertNotIn('fixture-key',str(error.exception))
+        self.assertEqual(client.requests,1)
+        client.requests=d.MAX_REQUESTS
+        with self.assertRaises(d.TrackingError):client.call('stat',{})
+        self.assertEqual(client.requests,d.MAX_REQUESTS)
+
+
+if __name__=='__main__':unittest.main()

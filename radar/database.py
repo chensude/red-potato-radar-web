@@ -44,6 +44,19 @@ class Database:
         with self.connect() as c:
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript("""
+            CREATE TABLE IF NOT EXISTS discovery_jobs (
+              id TEXT PRIMARY KEY,kind TEXT NOT NULL,keyword TEXT NOT NULL,
+              status TEXT NOT NULL,message TEXT NOT NULL,requests INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,finished_at TEXT,result TEXT NOT NULL DEFAULT '{}');
+            CREATE TABLE IF NOT EXISTS discovery_keywords (
+              word TEXT PRIMARY KEY COLLATE NOCASE,data TEXT NOT NULL,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS discovery_products (
+              key TEXT PRIMARY KEY,data TEXT NOT NULL,first_seen TEXT NOT NULL,last_seen TEXT NOT NULL,saved_at TEXT);
+            CREATE TABLE IF NOT EXISTS discovery_product_words (
+              product_key TEXT NOT NULL REFERENCES discovery_products(key) ON DELETE CASCADE,
+              keyword TEXT NOT NULL COLLATE NOCASE,PRIMARY KEY(product_key,keyword));
+            CREATE INDEX IF NOT EXISTS discovery_last_seen ON discovery_products(last_seen);
+            CREATE INDEX IF NOT EXISTS discovery_word ON discovery_product_words(keyword);
             CREATE TABLE IF NOT EXISTS products (
               id TEXT PRIMARY KEY, title TEXT NOT NULL, shop_name TEXT, shop_id TEXT,
               cover TEXT, active INTEGER DEFAULT 1, created_at TEXT, last_error TEXT,
@@ -190,7 +203,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=7")
+            c.execute("PRAGMA user_version=8")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

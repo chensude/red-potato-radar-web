@@ -1,0 +1,157 @@
+import { useEffect, useRef, useState } from 'react';
+import { Search, Bookmark, ChevronRight } from 'lucide-react';
+import { api, dateTime, num } from './api';
+import { Modal } from './components';
+import './discovery.css';
+
+type Metrics={score?:number|null;notes?:number|null;users?:number|null;reads?:number|null;change?:number|null;score_text?:string;notes_text?:string;change_text?:string};
+type Keyword=Metrics&{word:string;origin?:string;metrics_at?:string};
+type Trend={word:string;stat?:Metrics;stat_at?:string;daily_at?:string;daily?:({date:string}&Metrics)[]};
+type Job={id:string;kind:string;keyword:string;status:string;message:string;requests:number;created_at:string;finished_at?:string;result?:{keywords?:Keyword[];keyword?:Trend;products?:string[];warnings?:string[];pages?:{page:number;returned:number;new:number}[];stop_reason?:string;target?:number}};
+type State={key_saved:boolean;active:string|null;jobs:Job[];saved_count:number};
+type Product={key:string;title:string;shop_name:string;cover:string;price_text:string;sold_text:string;item_id:string;sku_id:string;url:string;tags:string[];keywords:string[];saved_at:string|null;last_seen:string;first_seen:string;monitor_state:string};
+type Products={products:Product[];total:number;page:number};
+type Props={admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:()=>void};
+const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
+const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
+const labels:Record<string,string>={keywords:'发现关键词',trend:'查看热度',products:'找商品',detail:'补全商品'};
+
+function TrendChart({points=[]}:{points:NonNullable<Trend['daily']>}){
+  const known=points.filter(p=>p.score!=null);
+  if(!known.length)return <p className="discovery-empty">暂无逐日热度数据</p>;
+  const dates=points.map(p=>Date.parse(p.date+'T00:00:00Z')),lo=Math.min(...dates),hi=Math.max(...dates);
+  const max=Math.max(1,...known.map(p=>p.score!));
+  const x=(i:number)=>42+(dates[i]-lo)/Math.max(86400000,hi-lo)*850,y=(n:number)=>156-n/max*130;
+  const paths:string[]=[];let line='',previous=0;
+  points.forEach((p,i)=>{if(p.score==null||i>0&&dates[i]-previous>86400000){if(line)paths.push(line);line='';}if(p.score!=null)line+=(line?' L':'M')+x(i)+','+y(p.score);previous=dates[i];});
+  if(line)paths.push(line);
+  return <svg className="discovery-chart" viewBox="0 0 920 188" role="img" aria-label="关键词逐日搜索热度，缺失日期留空">
+    {[0,.5,1].map(t=><g key={t}><line x1="42" x2="892" y1={y(max*t)} y2={y(max*t)} stroke="#eceef2"/><text x="35" y={y(max*t)+4} textAnchor="end">{num(Math.round(max*t))}</text></g>)}
+    {paths.map((p,i)=><path key={i} d={p} fill="none" stroke="#f22452" strokeWidth="2.5"/>)}
+    {points.map((p,i)=>p.score!=null&&<circle key={p.date} cx={x(i)} cy={y(p.score)} r="2.5" fill="#f22452"><title>{p.date} · {num(p.score)}</title></circle>)}
+    <text x="42" y="180">{points[0]?.date}</text><text x="892" y="180" textAnchor="end">{points.at(-1)?.date}</text>
+  </svg>;
+}
+
+export default function ProductDiscovery({admin,notify,report,settings,monitor}:Props){
+  const [mode,setMode]=useState<'discover'|'saved'>('discover'),[seed,setSeed]=useState(''),[state,setState]=useState<State|null>(null);
+  const [job,setJob]=useState<Job|null>(null),[words,setWords]=useState<Keyword[]>([]),[trend,setTrend]=useState<Trend|null>(null);
+  const [selected,setSelected]=useState(''),[searchTerm,setSearchTerm]=useState(''),[searchJob,setSearchJob]=useState(''),[count,setCount]=useState(50);
+  const [products,setProducts]=useState<Products>({products:[],total:0,page:1}),[page,setPage]=useState(1),[query,setQuery]=useState(''),[filter,setFilter]=useState('');
+  const [revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false);
+  const [detail,setDetail]=useState<Product|null>(null),[link,setLink]=useState('');
+  const mounted=useRef(true),selectedRef=useRef(''),readSeq=useRef(0),startLock=useRef(false),lastEnd=useRef(''),lastPolled=useRef('');
+  const [historyOpen,setHistoryOpen]=useState(false);
+  const resultsRef=useRef<HTMLElement>(null);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;readSeq.current++;};},[]);
+  useEffect(()=>{selectedRef.current=selected;},[selected]);
+  function accept(j:Job){
+    setJob(j);
+    if(j.kind==='keywords'){
+      if(j.result?.keywords?.length)setWords(j.result.keywords);
+      if(j.result?.keyword&&(!selectedRef.current||selectedRef.current===j.keyword))setTrend(j.result.keyword);
+    }
+    if(j.kind==='trend'&&j.keyword===selectedRef.current&&j.result?.keyword)setTrend(j.result.keyword);
+    if(!running(j)&&lastEnd.current!==j.id){lastEnd.current=j.id;setRevision(v=>v+1);}
+  }
+  useEffect(()=>{
+    let alive=true;
+    async function init(){try{
+      const s=await api<State>('/discovery/state');if(!alive)return;setState(s);
+      const kw=s.jobs.find(j=>j.kind==='keywords'),p=s.jobs.find(j=>j.kind==='products');
+      if(kw){const j=await api<Job>('/discovery/job?id='+kw.id);if(!alive)return;setWords(j.result?.keywords||[]);setSeed(j.keyword);}
+      if(p){setSearchTerm(p.keyword);setSearchJob(p.id);}
+      const recent=s.active||s.jobs[0]?.id;lastPolled.current=recent||'';if(recent){const j=await api<Job>('/discovery/job?id='+recent);if(alive)accept(j);}
+    }catch(e){if(alive)report(e);}}
+    void init();
+    const timer=window.setInterval(async()=>{try{
+      const s=await api<State>('/discovery/state');if(!alive)return;setState(s);
+      const latest=s.active||s.jobs[0]?.id;if(latest&&(s.active||latest!==lastPolled.current)){lastPolled.current=s.active?'':latest;const j=await api<Job>('/discovery/job?id='+latest);if(alive)accept(j);}
+    }catch(e){if(alive)report(e);}},2500);
+    return()=>{alive=false;window.clearInterval(timer);};
+  },[]);
+  useEffect(()=>{
+    let alive=true;
+    if(mode==='discover'&&!searchTerm){setProducts({products:[],total:0,page:1});return;}
+    setLoading(true);
+    const params=new URLSearchParams({scope:mode==='saved'?'saved':'all',page:String(page),q:filter});
+    if(mode==='discover'){params.set('keyword',searchTerm);if(searchJob)params.set('job',searchJob);}
+    api<Products>('/discovery/products?'+params).then(r=>{if(alive){setProducts(r);setDetail(old=>old?r.products.find(p=>p.key===old.key)||old:null);}}).catch(e=>{if(alive)report(e);}).finally(()=>{if(alive)setLoading(false);});
+    return()=>{alive=false;};
+  },[mode,searchTerm,searchJob,page,filter,revision,job?.result?.products?.length]);
+  async function choose(w:string){
+    setSelected(w);selectedRef.current=w;setTrend(null);const seq=++readSeq.current;
+    try{const t=await api<Trend>('/discovery/keyword?word='+encodeURIComponent(w));if(mounted.current&&seq===readSeq.current)setTrend(t);}catch(e){if(mounted.current&&seq===readSeq.current)report(e);}
+  }
+  async function start(kind:string,keyword:string,key?:string){
+    if(startLock.current||state?.active||running(job))return;
+    startLock.current=true;setBusy(true);
+    try{
+      const j=await api<Job>('/discovery/start',{kind,keyword,count,key});if(!mounted.current)return;
+      if(kind==='keywords'){setWords([]);void choose(keyword);}
+      if(kind==='trend')void choose(keyword);
+      if(kind==='products'){setSearchTerm(keyword);setSearchJob(j.id);setPage(1);setFilter('');setQuery('');setMode('discover');requestAnimationFrame(()=>resultsRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));}
+      setState(s=>s?{...s,active:j.id,jobs:[j,...s.jobs.filter(x=>x.id!==j.id)]}:s);accept(j);
+    }catch(e){if(mounted.current)report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
+  }
+  async function save(p:Product,saved:boolean){
+    if(startLock.current)return;startLock.current=true;setBusy(true);
+    try{const r=await api<{message:string}>('/discovery/save',{key:p.key,saved});notify(r.message);if(mounted.current){setRevision(v=>v+1);setState(s=>s?{...s,saved_count:Math.max(0,s.saved_count+(saved?1:-1))}:s);if(detail?.key===p.key)setDetail({...p,saved_at:saved?new Date().toISOString():null});}}
+    catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
+  }
+  async function addMonitor(p:Product,item_id=''){
+    if(!p.item_id&&!item_id){setDetail(p);setLink('');return;}
+    if(startLock.current)return;startLock.current=true;setBusy(true);
+    try{const r=await api<{message:string}>('/discovery/monitor',{key:p.key,item_id});notify(r.message);if(mounted.current){setDetail(null);setRevision(v=>v+1);}}
+    catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
+  }
+  const blocked=busy||!!state?.active||!!running(job),canRun=admin&&state?.key_saved&&!blocked;
+  function switchMode(m:'discover'|'saved'){setMode(m);setPage(1);setFilter('');setQuery('');}
+  return <div className="discovery">
+    <div className="discovery-tabs" role="tablist" aria-label="选品方式">
+      <button role="tab" aria-selected={mode==='discover'} onClick={()=>switchMode('discover')}>发现商品</button>
+      <button role="tab" aria-selected={mode==='saved'} onClick={()=>switchMode('saved')}>我的选品 <span>{state?.saved_count||0}</span></button>
+    </div>
+    {mode==='discover'&&<>
+      <section className="discovery-panel">
+        <form className="discovery-search" onSubmit={e=>{e.preventDefault();void start('keywords',seed.trim());}}>
+          <label><Search size={18}/><input aria-label="起步关键词" value={seed} maxLength={80} onChange={e=>setSeed(e.target.value)} placeholder="输入资料方向，例如：英语演讲、小学期末复习" required/></label>
+          <button className="primary" disabled={!canRun||!seed.trim()}>发现关键词</button>
+        </form>
+        {state&&!state.key_saved&&<p className="discovery-hint">尚未配置 TikHub。{admin&&<button className="discovery-link" onClick={settings}>前往设置</button>}</p>}
+        <p className="discovery-hint">先找搜索需求，再看商品。热度为平台指数，商品按接口返回顺序展示。</p>
+        {!!words.length&&<div className="discovery-table-scroll discovery-keyword-scroll"><table className="discovery-words"><thead><tr><th>关键词</th><th>搜索热度</th><th>30日变化</th><th>相关笔记数</th><th>来源</th><th/></tr></thead><tbody>{words.map(w=><tr key={w.word} className={selected===w.word?'is-selected':''}>
+          <td><button className="discovery-word" onClick={()=>void choose(w.word)}>{w.word}</button></td><td>{value(w,'score')}</td><td>{value(w,'change')}{w.change!=null?'%':''}</td><td>{value(w,'notes')}</td><td>{w.origin||'—'}</td><td><button className="small" disabled={!canRun} onClick={()=>{void choose(w.word);void start('products',w.word);}}>找商品</button></td>
+        </tr>)}</tbody></table></div>}
+        {selected&&<div className="discovery-trend"><div className="discovery-section-head"><div><h2>{selected} <span>搜索趋势</span></h2><small>{trend?.stat_at?'热度更新 '+dateTime(trend.stat_at):'尚未获取该词的热度'}</small></div><button className="small" disabled={!canRun} onClick={()=>void start('trend',selected)}>{trend?.daily_at?'更新热度':'获取热度趋势'}</button></div>
+          <div className="discovery-metrics"><span>搜索热度 <strong>{value(trend?.stat,'score')}</strong></span><span>30日变化 <strong>{value(trend?.stat,'change')}{trend?.stat?.change!=null?'%':''}</strong></span><span>相关笔记 <strong>{value(trend?.stat,'notes')}</strong></span></div>
+          <TrendChart points={trend?.daily||[]}/>{trend?.daily_at&&<small>趋势更新 {dateTime(trend.daily_at)}</small>}
+        </div>}
+      </section>
+    </>}
+    {job&&mode==='discover'&&<section className={'discovery-task '+(['error','partial','interrupted'].includes(job.status)?'has-warning':'')} aria-live="polite">
+      <div className="discovery-section-head"><span><strong>{labels[job.kind]} · {job.keyword}</strong><small>{job.message}{running(job)?'…':''}</small></span>{admin&&running(job)&&<button className="small" onClick={()=>api('/discovery/cancel',{}).then(()=>notify('当前请求返回后停止')).catch(report)}>停止</button>}</div>
+      {(!!job.result?.warnings?.length||!running(job))&&<details><summary>采集详情</summary><p>{dateTime(job.created_at)} · 请求 {job.requests} 次{job.result?.target?` · 目标 ${job.result.target} 件，实际 ${job.result.products?.length||0} 件`:''}</p>{job.result?.stop_reason&&<p>{job.result.stop_reason}</p>}{job.result?.pages?.map(p=><p key={p.page}>第 {p.page} 页：返回 {p.returned} 件，新增 {p.new} 件</p>)}{job.result?.warnings?.map((w,i)=><p key={i}>{w}</p>)}</details>}
+    </section>}
+    <section ref={resultsRef} className="discovery-panel discovery-results">
+      <div className="discovery-section-head"><h2>{mode==='saved'?'我的选品':searchTerm?`「${searchTerm}」的商品`:'商品结果'} <span>{products.total||''}</span></h2>{mode==='discover'&&<label className="discovery-count">获取数量 <select aria-label="商品获取数量" value={count} disabled={blocked} onChange={e=>setCount(Number(e.target.value))}><option value={20}>20件</option><option value={50}>50件</option><option value={100}>100件</option></select></label>}{mode==='saved'&&<button className="small" onClick={monitor}>商品监控 <ChevronRight size={14}/></button>}</div>
+      {mode==='discover'&&!searchTerm&&<p className="discovery-empty">在关键词列表点击“找商品”，结果会显示在这里。</p>}
+      {(mode==='saved'||!!searchTerm)&&<>
+        <form className="discovery-filter" onSubmit={e=>{e.preventDefault();setFilter(query);setPage(1);}}><input aria-label="筛选已获取商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="筛选名称或店铺"/><button className="small">筛选</button>{mode==='discover'&&<button type="button" className="small" disabled={!canRun} onClick={()=>void start('products',searchTerm)}>重新搜索</button>}</form>
+        {loading&&<p role="status">正在读取商品…</p>}
+        <div className="discovery-table-scroll discovery-product-scroll"><table className="discovery-products"><thead><tr><th>商品 / 店铺</th><th>价格信息</th><th>销量信息</th><th>获取时间</th><th>操作</th></tr></thead><tbody>{products.products.map(p=><tr key={p.key}>
+          <td><button className="discovery-product" onClick={()=>{setDetail(p);setLink('');}}>{p.cover&&<img src={p.cover} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span><strong>{p.title}</strong><small>{p.shop_name||'店铺未提供'}</small>{p.tags.length>0&&<small>{p.tags.slice(0,3).join(' · ')}</small>}</span></button></td>
+          <td>{p.price_text||'—'}</td><td>{p.sold_text||'—'}</td><td>{dateTime(p.last_seen)}</td><td>{admin&&(mode==='saved'?<button className="small" disabled={busy||!!p.monitor_state} onClick={()=>void addMonitor(p)}>{p.monitor_state==='active'?'监控中':p.monitor_state==='archived'?'已归档':'加入监控'}</button>:<button className="small" disabled={busy||!!p.saved_at} onClick={()=>void save(p,true)}><Bookmark size={13}/>{p.saved_at?'已入库':'加入选品库'}</button>)}</td>
+        </tr>)}</tbody></table></div>
+        {!products.total&&!loading&&<p className="discovery-empty">{mode==='saved'?'还没有选品，先从发现商品中挑选。':running(job)?'正在获取商品…':'本轮暂无可展示的商品，请查看采集详情。'}</p>}
+        {products.total>30&&<div className="discovery-pagination"><button className="small" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {Math.ceil(products.total/30)}</span><button className="small" disabled={page*30>=products.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
+        {mode==='discover'&&searchTerm&&<p className="discovery-hint">价格、销量保留接口原始口径；“—”表示未提供。加入监控后再观察实际增量。</p>}
+      </>}
+    </section>
+    <button className="discovery-history-toggle" onClick={()=>setHistoryOpen(v=>!v)} aria-expanded={historyOpen}>历史任务 {historyOpen?'收起':'展开'}</button>
+    {historyOpen&&<section className="discovery-panel"><div className="discovery-history">{state?.jobs.map(j=><button key={j.id} onClick={async()=>{try{const full=await api<Job>('/discovery/job?id='+j.id);if(!mounted.current)return;setMode('discover');setJob(full);if(j.kind==='keywords'){setWords(full.result?.keywords||[]);setSeed(j.keyword);void choose(j.keyword);}if(j.kind==='products'){setSearchTerm(j.keyword);setSearchJob(j.id);setPage(1);setFilter('');}if(j.kind==='trend')void choose(j.keyword);}catch(e){report(e);}}}><strong>{j.keyword}</strong><span>{labels[j.kind]} · {j.message}</span><small>{dateTime(j.created_at)}</small></button>)}</div></section>}
+    {detail&&<Modal title="商品信息" close={()=>setDetail(null)}><div className="discovery-detail"><h3>{detail.title}</h3><p>{detail.shop_name||'店铺未提供'}</p><dl><dt>价格信息</dt><dd>{detail.price_text||'—'}</dd><dt>销量信息</dt><dd>{detail.sold_text||'—'}</dd><dt>发现关键词</dt><dd>{detail.keywords.join('、')||'—'}</dd><dt>首次获取</dt><dd>{dateTime(detail.first_seen)}</dd><dt>最近获取</dt><dd>{dateTime(detail.last_seen)}</dd></dl>{detail.url&&<a href={detail.url} target="_blank" rel="noreferrer">查看商品</a>}
+      {admin&&<><div className="discovery-detail-actions"><button disabled={busy} onClick={()=>void save(detail,!detail.saved_at)}>{detail.saved_at?'移出选品库':'加入选品库'}</button>{detail.sku_id&&<button disabled={!canRun} onClick={()=>void start('detail','',detail.key)}>补全商品信息</button>}</div>{!detail.item_id&&<label>补充完整商品链接<input aria-label="完整商品链接" value={link} maxLength={1000} onChange={e=>setLink(e.target.value)} placeholder="https://www.xiaohongshu.com/goods-detail/…"/><small>接口只有 SKU 时，需核对商品链接后再监控。</small></label>}<button className="primary" disabled={busy||!!detail.monitor_state||(!detail.item_id&&!link.trim())} onClick={()=>void addMonitor(detail,link.trim())}>{detail.monitor_state?'已在商品监控中':'加入商品监控'}</button></>}
+    </div></Modal>}
+  </div>;
+}
