@@ -220,7 +220,13 @@ class Database:
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
-                "publish_notes": {"copy_text": "TEXT NOT NULL DEFAULT ''"},
+                "publish_notes": {"copy_text": "TEXT NOT NULL DEFAULT ''",
+                    "opportunity_id": "TEXT REFERENCES opportunities(id) ON DELETE SET NULL",
+                    "published_url": "TEXT NOT NULL DEFAULT ''", "feedback": "TEXT NOT NULL DEFAULT '{}'",
+                    "feedback_at": "TEXT"},
+                "opportunities": {"plan": "TEXT NOT NULL DEFAULT '{}'",
+                    "plan_version": "INTEGER NOT NULL DEFAULT 1"},
+                "opportunity_jobs": {"target_opportunity_id": "TEXT"},
                 "products": {"shop_name": "TEXT", "shop_id": "TEXT", "cover": "TEXT",
                     "active": "INTEGER DEFAULT 1", "created_at": "TEXT", "last_error": "TEXT",
                     "delisted_at": "TEXT", "delisted_reason": "TEXT", "last_failed_at": "TEXT",
@@ -243,10 +249,11 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_snapshots_product_time ON snapshots(product_id,captured_at);
             CREATE INDEX IF NOT EXISTS idx_logs_time ON logs(time);
             CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_publish_notes_opportunity ON publish_notes(opportunity_id,status);
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=10")
+            c.execute("PRAGMA user_version=11")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

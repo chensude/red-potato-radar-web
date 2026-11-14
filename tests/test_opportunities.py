@@ -8,6 +8,7 @@ from unittest.mock import patch
 from radar.database import Database
 from radar.worker import Worker
 from radar import opportunities as op
+from radar.publishing import PublishError
 
 
 NOTE_ID = '6a07a54b0000000007022849'
@@ -139,6 +140,122 @@ class OpportunityTests(unittest.TestCase):
         self.assertEqual(InspectingClient.calls[1][1]['share_text'], share)
         self.assertNotIn(share, json.dumps(self.pipeline.job(job['id']), ensure_ascii=False))
         self.assertNotIn(share, json.dumps(self.db.rows('SELECT * FROM opportunity_jobs'), ensure_ascii=False))
+
+    def execute_one(self, **extra):
+        job = self.pipeline.create({'share_text': 'https://www.xiaohongshu.com/explore/' + NOTE_ID, **extra})
+        queued = self.pipeline.queue.get_nowait()
+        try:
+            self.pipeline.execute(queued)
+        finally:
+            self.pipeline.queue.task_done()
+        return self.pipeline.detail(self.pipeline.job(job['id'])['opportunity_id'])['opportunity']
+
+    def test_manual_direction_has_no_invented_evidence_or_scores(self):
+        item = self.pipeline.create_direction({'title': ' 家长会 PPT '})['opportunity']
+        self.assertEqual(item['title'], '家长会 PPT')
+        self.assertIsNone(item['score'])
+        self.assertIsNone(item['analysis']['score']['total'])
+        self.assertEqual((item['source_count'], item['evidence_count'], item['pending_count'], item['published_count']), (0, 0, 0, 0))
+        self.assertEqual((item['notes'], item['test_notes'], item['evidence'], item['products']), ([], [], [], []))
+        self.assertEqual(item['plan']['decision'], 'untested')
+        self.assertEqual(item['plan']['checklist'], {'sample': False, 'rights': False, 'delivery': False})
+        for title in (None, True, '', ' ', 'x'*161, 'bad\x00title'):
+            with self.subTest(title=title), self.assertRaises(ValueError):
+                self.pipeline.create_direction({'title': title})
+
+    def test_comment_evidence_count_is_unique_and_matches_detail(self):
+        item = self.execute_one()
+        oid = item['id']
+        self.db.execute('''INSERT INTO opportunity_evidence(opportunity_id,note_id,comment_id,kind,label,quote,created_at)
+            VALUES (?,?,'c1','comment','第二个标签','怎么获取课件',?)''', (oid, NOTE_ID, item['updated_at']))
+        self.db.execute('''INSERT INTO opportunity_evidence(opportunity_id,note_id,kind,label,quote,created_at)
+            VALUES (?,?,'comment','已删除评论','未知',?)''', (oid, NOTE_ID, item['updated_at']))
+        detail = self.pipeline.detail(oid)['opportunity']
+        listed = self.pipeline.listing({})['opportunities'][0]
+        self.assertEqual((detail['source_count'], detail['evidence_count']), (1, 8))
+        self.assertEqual((listed['source_count'], listed['evidence_count']), (1, 8))
+
+    def test_plan_version_validation_and_migration_preserve_data(self):
+        item = self.pipeline.create_direction({'title': '家长会 PPT'})['opportunity']
+        plan = {**item['plan'], 'audience': '小学班主任', 'deliverables': '原创 PPT\n逐字稿', 'price': '测试价待定',
+                'checklist': {'sample': True, 'rights': True, 'delivery': False}, 'decision': 'adjust', 'decision_note': '先测试低年级版'}
+        body = {'id': item['id'], 'expected_version': 1, 'plan': plan}
+        result = self.pipeline.save_plan(body)['opportunity']
+        self.assertEqual((result['plan'], result['plan_version']), (plan, 2))
+        with self.assertRaises(PublishError) as conflict:
+            self.pipeline.save_plan(body)
+        self.assertEqual(conflict.exception.status, 409)
+        for changes in ({'checklist': {'sample': 1}}, {'decision': 'auto-publish'}, {'price': 'x'*201}, {'bad': 'field'}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.pipeline.save_plan({**body, 'expected_version': 2, 'plan': {**plan, **changes}})
+        with self.assertRaises(ValueError):
+            self.pipeline.save_plan({**body, 'expected_version': True})
+        before = self.db.rows('SELECT * FROM opportunities')
+        Database(self.db.path)
+        self.assertEqual(self.db.rows('SELECT * FROM opportunities'), before)
+
+    def test_targeted_intake_attaches_to_chosen_direction_without_overwriting_plan(self):
+        other = self.execute_one()
+        manual = self.pipeline.create_direction({'title': '我自己的家长会资料方向'})['opportunity']
+        plan = {**manual['plan'], 'audience': '三年级班主任', 'price': '19.9 元，待测试'}
+        self.pipeline.save_plan({'id': manual['id'], 'expected_version': 1, 'plan': plan})
+        result = self.execute_one(opportunity_id=manual['id'])
+        self.assertEqual(result['id'], manual['id'])
+        self.assertEqual((result['title'], result['plan'], result['plan_version']), (manual['title'], plan, 2))
+        self.assertEqual((result['source_count'], result['evidence_count'], result['score']), (1, 8, 7.5))
+        self.assertEqual(self.pipeline.detail(other['id'])['opportunity']['source_count'], 1)
+        self.assertEqual(len(self.pipeline.listing({})['opportunities']), 2)
+
+    def test_target_is_validated_before_resolving_or_collecting(self):
+        with patch.object(op, 'resolve_note_link') as resolver, self.assertRaises(ValueError):
+            self.pipeline.create({'share_text': 'https://xhslink.cn/o/test', 'opportunity_id': 'a'*24})
+        resolver.assert_not_called()
+        manual = self.pipeline.create_direction({'title': '待删除方向'})['opportunity']
+        job = self.pipeline.create({'share_text': 'https://www.xiaohongshu.com/explore/'+NOTE_ID, 'opportunity_id': manual['id']})
+        self.db.execute('DELETE FROM opportunities WHERE id=?', (manual['id'],))
+        self.assertEqual(self.pipeline.job(job['id'])['target_opportunity_id'], manual['id'])
+        with patch.object(self.pipeline, 'client_factory') as factory, self.assertRaises(ValueError):
+            self.pipeline.execute(job['id'])
+        factory.assert_not_called()
+
+    def test_older_direction_database_adds_empty_plan_without_rewriting_analysis(self):
+        item = self.execute_one()
+        before = self.db.rows('SELECT id,title,analysis FROM opportunities')
+        self.db.execute('ALTER TABLE opportunities DROP COLUMN plan')
+        self.db.execute('ALTER TABLE opportunities DROP COLUMN plan_version')
+        self.db.execute('ALTER TABLE opportunity_jobs DROP COLUMN target_opportunity_id')
+        Database(self.db.path)
+        self.assertEqual(self.db.rows('SELECT id,title,analysis FROM opportunities'), before)
+        detail = self.pipeline.detail(item['id'])['opportunity']
+        self.assertEqual(detail['plan_version'], 1)
+        self.assertEqual(detail['plan']['decision'], 'untested')
+
+    def test_recent_jobs_are_scoped_ordered_and_validate_target(self):
+        first = self.pipeline.create_direction({'title': '家长会 PPT'})['opportunity']
+        second = self.pipeline.create_direction({'title': '英语练习册'})['opportunity']
+        share = 'https://www.xiaohongshu.com/explore/' + NOTE_ID
+        old = self.pipeline.create({'share_text': share, 'opportunity_id': first['id']})
+        unrelated = self.pipeline.create({'share_text': share, 'opportunity_id': second['id']})
+        latest = self.pipeline.create({'share_text': share, 'opportunity_id': first['id']})
+        untargeted = self.pipeline.create({'share_text': share})
+        scoped = self.pipeline.jobs({'opportunity_id': first['id']})['jobs']
+        self.assertEqual([job['id'] for job in scoped], [latest['id'], old['id']])
+        self.assertEqual([job['id'] for job in self.pipeline.jobs({'opportunity_id': second['id']})['jobs']], [unrelated['id']])
+        self.assertEqual([job['id'] for job in self.pipeline.jobs({'scope': 'untargeted'})['jobs']], [untargeted['id']])
+        self.assertEqual(len(self.pipeline.jobs({})['jobs']), 4)
+        for params in ({'opportunity_id': ''}, {'opportunity_id': True}, {'opportunity_id': 'invalid'},
+                       {'opportunity_id': 'a'*24}, {'scope': 'all'},
+                       {'opportunity_id': first['id'], 'scope': 'untargeted'}):
+            with self.subTest(params=params), self.assertRaises(ValueError):
+                self.pipeline.jobs(params)
+
+    def test_recent_jobs_recovery_is_bounded_to_twenty(self):
+        for index in range(25):
+            self.db.execute('''INSERT INTO opportunity_jobs(id,status,stage,message,created_at)
+                VALUES (?,'done','done','完成',?)''', (f'{index:024x}', '2026-11-14 12:00:00'))
+        result = self.pipeline.jobs({})['jobs']
+        self.assertEqual(len(result), 20)
+        self.assertEqual((result[0]['id'], result[-1]['id']), (f'{24:024x}', f'{5:024x}'))
 
 
 if __name__ == '__main__':

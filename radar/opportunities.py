@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlsplit
 from . import note_tracking as nt
 from . import profile_links
 from .research import APIMart, settings as ai_settings
+from .publishing import PublishError, decode_feedback
 from .timeutil import now, stamp
 
 
@@ -18,6 +19,43 @@ NOTE_PATH = re.compile(r'/(?:explore|discovery/item)/([a-fA-F0-9]{24})(?:$|[/?#]
 FULL_HOSTS = {'xiaohongshu.com', 'www.xiaohongshu.com'}
 MAX_COMMENT_PAGES = 3
 MAX_COMMENTS = 100
+
+OPPORTUNITY_SELECT = '''SELECT o.*,
+    (SELECT COUNT(*) FROM opportunity_notes n WHERE n.opportunity_id=o.id) source_count,
+    (SELECT COUNT(DISTINCT e.comment_id) FROM opportunity_evidence e
+      WHERE e.opportunity_id=o.id AND e.kind='comment') evidence_count,
+    (SELECT COUNT(*) FROM publish_notes p WHERE p.opportunity_id=o.id AND p.status='pending') pending_count,
+    (SELECT COUNT(*) FROM publish_notes p WHERE p.opportunity_id=o.id AND p.status='published') published_count
+    FROM opportunities o'''
+
+
+def normalize_plan(value):
+    if not isinstance(value, dict):
+        raise ValueError('产品准备信息格式不正确')
+    limits = {'audience': 1000, 'deliverables': 4000, 'price': 200, 'difference': 2000, 'decision_note': 2000}
+    if set(value) - {*limits, 'checklist', 'decision'}:
+        raise ValueError('产品准备信息包含未知字段')
+    plan = {}
+    for key, maximum in limits.items():
+        content = value.get(key, '')
+        if not isinstance(content, str) or len(content) > maximum or '\x00' in content:
+            raise ValueError(f'产品准备信息 {key} 格式不正确，最多 {maximum} 字')
+        plan[key] = content.strip()
+    checklist = value.get('checklist', {})
+    if (not isinstance(checklist, dict) or set(checklist) - {'sample', 'rights', 'delivery'} or
+            any(type(v) is not bool for v in checklist.values())):
+        raise ValueError('请使用勾选项记录准备进度')
+    plan['checklist'] = {key: checklist.get(key, False) for key in ('sample', 'rights', 'delivery')}
+    plan['decision'] = value.get('decision', 'untested')
+    if plan['decision'] not in ('untested', 'continue', 'adjust', 'pause'):
+        raise ValueError('请选择未测试、继续、调整或暂停')
+    return plan
+
+
+def decode_opportunity(row):
+    row['analysis'] = json.loads(row['analysis'])
+    row['plan'] = normalize_plan(json.loads(row['plan']))
+    return row
 
 ANALYSIS_SCHEMA = '''你是小红书虚拟产品需求分析员。只根据输入的笔记、公开互动数据和评论判断，不得编造销量、价格、粉丝数或长期趋势。
 返回纯JSON对象：
@@ -215,6 +253,9 @@ class OpportunityPipeline:
             raise nt.TrackingError('服务正在关闭，任务已停止', True)
 
     def create(self, body):
+        target = body.get('opportunity_id')
+        if target is not None:
+            self.require_opportunity(target)
         share_text = body.get('share_text', '')
         request_url = extract_share_url(share_text)
         resolved = resolve_note_link(share_text)
@@ -228,8 +269,8 @@ class OpportunityPipeline:
             jid = secrets.token_hex(12)
             at = stamp()
             with self.db.connect() as connection:
-                connection.execute('''INSERT INTO opportunity_jobs(id,status,stage,message,source_url,note_id,created_at)
-                    VALUES (?,'queued','queued','等待采集笔记',?,?,?)''', (jid, resolved['source_url'], resolved['note_id'], at))
+                connection.execute('''INSERT INTO opportunity_jobs(id,status,stage,message,source_url,note_id,created_at,target_opportunity_id)
+                    VALUES (?,'queued','queued','等待采集笔记',?,?,?,?)''', (jid, resolved['source_url'], resolved['note_id'], at, target))
                 connection.execute("INSERT INTO xhs_runs(id,mode,status,created_at,message) VALUES (?,'opportunity','queued',?,'等待需求分析')", (jid, at))
             self.request_urls[jid] = request_url
             self.queue.put_nowait(jid)
@@ -242,6 +283,19 @@ class OpportunityPipeline:
         if not rows:
             raise ValueError('未找到需求分析任务')
         return rows[0]
+
+    def jobs(self, params):
+        target, scope = params.get('opportunity_id'), params.get('scope', '')
+        if scope not in ('', 'untargeted') or (scope and target is not None):
+            raise ValueError('需求分析任务范围不正确')
+        where, args = '', ()
+        if target is not None:
+            self.require_opportunity(target)
+            where, args = ' WHERE target_opportunity_id=?', (target,)
+        elif scope == 'untargeted':
+            where = ' WHERE target_opportunity_id IS NULL'
+        return {'jobs': self.db.rows('SELECT * FROM opportunity_jobs' + where +
+            ' ORDER BY created_at DESC,rowid DESC LIMIT 20', args)}
 
     def loop(self):
         while not self.stop_event.is_set():
@@ -286,6 +340,8 @@ class OpportunityPipeline:
         job = self.job(jid)
         with self.lock:
             request_url = self.request_urls.pop(jid, '')
+        if job['target_opportunity_id'] is not None:
+            self.require_opportunity(job['target_opportunity_id'])
         self.db.execute("UPDATE opportunity_jobs SET status='running',stage='note',message='正在获取笔记详情' WHERE id=?", (jid,))
         self.db.execute("UPDATE xhs_runs SET status='running',message='正在整理产品方向' WHERE id=?", (jid,))
         client = self.client_factory(self.worker.notes.key(), self.check, lambda n: self._progress(jid, n))
@@ -330,11 +386,17 @@ class OpportunityPipeline:
         analysis = validate_analysis(ai.analyze(ANALYSIS_SCHEMA, json.dumps(payload, ensure_ascii=False)),
                                      {e['id'] for e in input_evidence})
         at = stamp()
-        existing = self.db.rows("SELECT id,score FROM opportunities WHERE title=? COLLATE NOCASE AND status<>'archived' ORDER BY updated_at DESC LIMIT 1", (analysis['title'],))
-        oid = existing[0]['id'] if existing else secrets.token_hex(12)
         with self.db.connect() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            if job['target_opportunity_id'] is not None:
+                existing = connection.execute('SELECT id,score FROM opportunities WHERE id=?', (job['target_opportunity_id'],)).fetchone()
+                if not existing:
+                    raise ValueError('产品方向已删除，请重新选择')
+            else:
+                existing = connection.execute("SELECT id,score FROM opportunities WHERE title=? COLLATE NOCASE AND status<>'archived' ORDER BY updated_at DESC LIMIT 1", (analysis['title'],)).fetchone()
+            oid = existing['id'] if existing else secrets.token_hex(12)
             if existing:
-                if analysis['score']['total'] > (existing[0]['score'] or 0):
+                if existing['score'] is None or analysis['score']['total'] > existing['score']:
                     connection.execute('''UPDATE opportunities SET target_audience=?,problem=?,product_form=?,score=?,confidence=?,analysis=?,updated_at=? WHERE id=?''',
                         (analysis['target_audience'], analysis['problem'], analysis['product_form'], analysis['score']['total'],
                          analysis['confidence'], json.dumps(analysis, ensure_ascii=False), at, oid))
@@ -373,22 +435,48 @@ class OpportunityPipeline:
             raise ValueError('产品方向状态不正确')
         where = ' WHERE o.status=?' if status else ''
         args = (status,) if status else ()
-        rows = self.db.rows('''SELECT o.*,
-            (SELECT COUNT(*) FROM opportunity_notes n WHERE n.opportunity_id=o.id) source_count,
-            (SELECT COUNT(*) FROM opportunity_evidence e WHERE e.opportunity_id=o.id AND e.kind='comment') evidence_count
-            FROM opportunities o''' + where + ' ORDER BY o.updated_at DESC LIMIT 200', args)
-        for row in rows:
-            row['analysis'] = json.loads(row['analysis'])
-        return {'opportunities': rows}
+        rows = self.db.rows(OPPORTUNITY_SELECT + where + ' ORDER BY o.updated_at DESC LIMIT 200', args)
+        return {'opportunities': [decode_opportunity(row) for row in rows]}
+
+    def require_opportunity(self, oid):
+        if not isinstance(oid, str) or not re.fullmatch(r'[a-f0-9]{24}', oid):
+            raise ValueError('产品方向 ID 不正确')
+        if not self.db.rows('SELECT id FROM opportunities WHERE id=?', (oid,)):
+            raise PublishError(404, '未找到产品方向')
+        return oid
+
+    def create_direction(self, body):
+        title = body.get('title')
+        if not isinstance(title, str) or not title.strip() or len(title) > 160 or '\x00' in title:
+            raise ValueError('请填写产品方向，最多 160 字')
+        title, oid, at = title.strip(), secrets.token_hex(12), stamp()
+        analysis = {'title': title, 'target_audience': '', 'problem': '', 'product_form': '',
+                    'package': [], 'hook': '', 'demand_signals': [],
+                    'score': {key: None for key in ('total', 'demand', 'purchase_intent', 'content_signal', 'validation')},
+                    'confidence': 'low', 'search_keywords': [title], 'risks': [], 'next_actions': [], 'summary': ''}
+        self.db.execute('''INSERT INTO opportunities(id,title,confidence,analysis,created_at,updated_at)
+            VALUES (?,?,'low',?,?,?)''', (oid, title, json.dumps(analysis, ensure_ascii=False), at, at))
+        return self.detail(oid)
+
+    def save_plan(self, body):
+        oid = self.require_opportunity(body.get('id'))
+        version = body.get('expected_version')
+        if type(version) is not int or version < 1:
+            raise ValueError('产品准备版本不正确，请刷新后重试')
+        plan = normalize_plan(body.get('plan'))
+        changed = self.db.execute('''UPDATE opportunities SET plan=?,plan_version=plan_version+1,updated_at=?
+            WHERE id=? AND plan_version=?''', (json.dumps(plan, ensure_ascii=False), stamp(), oid, version))
+        if not changed:
+            raise PublishError(409, '产品准备已在其他页面更新，请重新打开后再保存')
+        return self.detail(oid)
 
     def detail(self, oid):
         if not isinstance(oid, str) or not re.fullmatch(r'[a-f0-9]{24}', oid):
             raise ValueError('产品方向 ID 不正确')
-        rows = self.db.rows('SELECT * FROM opportunities WHERE id=?', (oid,))
+        rows = self.db.rows(OPPORTUNITY_SELECT + ' WHERE o.id=?', (oid,))
         if not rows:
             raise ValueError('未找到产品方向')
-        item = rows[0]
-        item['analysis'] = json.loads(item['analysis'])
+        item = decode_opportunity(rows[0])
         item['notes'] = self.db.rows('''SELECT n.id,n.title,n.author_name,n.body,m.likes,m.collects,m.comments
             FROM opportunity_notes x JOIN xhs_notes n ON n.id=x.note_id
             LEFT JOIN xhs_note_metrics m ON m.id=(SELECT MAX(id) FROM xhs_note_metrics WHERE note_id=n.id)
@@ -401,6 +489,12 @@ class OpportunityPipeline:
             json_extract(d.data,'$.url') url
             FROM opportunity_products x LEFT JOIN discovery_products d ON d.key=x.product_key
             WHERE x.opportunity_id=? ORDER BY x.created_at DESC''', (oid,))
+        item['test_notes'] = self.db.rows('''SELECT n.id,n.title,n.status,n.published_at,n.published_url,
+            n.feedback,n.feedback_at,n.version,n.account_id,p.name account_name
+            FROM publish_notes n LEFT JOIN creator_profiles p ON p.id=n.account_id
+            WHERE n.opportunity_id=? ORDER BY n.created_at DESC,n.id DESC''', (oid,))
+        for note in item['test_notes']:
+            note['feedback'] = decode_feedback(note['feedback'])
         return {'opportunity': item}
 
     def set_status(self, body):
@@ -440,7 +534,13 @@ def route(app, user, method, path, params, body):
             return pipeline.detail(params.get('id'))
         if path == '/api/opportunities/job':
             return pipeline.job(params.get('id'))
+        if path == '/api/opportunities/jobs':
+            return pipeline.jobs(params)
     if method == 'POST':
+        if path == '/api/opportunities/create':
+            return pipeline.create_direction(body)
+        if path == '/api/opportunities/plan':
+            return pipeline.save_plan(body)
         if path == '/api/opportunities/intake':
             return pipeline.create(body)
         if path == '/api/opportunities/status':

@@ -56,9 +56,15 @@ export interface CreatorProfile {
   publish_enabled: number; pending_notes: number;
 }
 export interface PublishImage { id: string; url: string }
+export interface PublishFeedback {
+  views: number | null; likes: number | null; collects: number | null; comments: number | null;
+  inquiries: number | null; orders: number | null; note: string;
+}
 export interface PublishNote {
   id: number; account_id: number | null; account_name: string | null; account_status: string | null;
   publish_enabled: number; title: string; body: string; copy_text: string; comment: string;
   status: 'pending' | 'published'; source: string; version: number;
   created_at: string; updated_at: string; published_at: string | null; images: PublishImage[];
+  opportunity_id?: string | null; opportunity_title?: string | null;
+  published_url?: string; feedback?: PublishFeedback | null; feedback_at?: string | null;
 }

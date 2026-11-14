@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Bookmark, ChevronRight } from 'lucide-react';
+import { Search, Bookmark, ChevronRight, ArrowLeft } from 'lucide-react';
 import { api, dateTime, num } from './api';
 import { Modal } from './components';
 import './discovery.css';
+import './directionSources.css';
 import { presentProduct } from './productPresentation';
 import { useViewState, useListScroll } from './workspaceMemory';
 
@@ -18,7 +19,7 @@ const normalizeProduct=(p:Product):Product=>{
   const tags=Array.isArray(p.tags)?p.tags.filter(t=>typeof t==='string'):[];
   return {...p,tags,keywords:Array.isArray(p.keywords)?p.keywords.filter(w=>typeof w==='string'):[],presentation:presentProduct({...p,tags})};
 };
-type Props={initialKeyword?:string;initialAction?:'trend'|'products';opportunityId?:string;admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:(id?:string)=>void;study:(word:string)=>void};
+type Props={initialKeyword?:string;initialAction?:'trend'|'products';opportunityId?:string;returnToOpportunity?:(id:string)=>void;admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:(id?:string)=>void;study:(word:string)=>void};
 const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
 const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
 const cachedTrend=(t:Trend):Trend=>!t.stat_at&&t.summary_at?{...t,stat:t.summary,stat_at:t.summary_at}:t;
@@ -41,7 +42,7 @@ function TrendChart({points=[]}:{points:NonNullable<Trend['daily']>}){
   </svg>;
 }
 
-export default function ProductDiscovery({admin,notify,report,settings,monitor,study,initialKeyword,initialAction,opportunityId}:Props){
+export default function ProductDiscovery({admin,notify,report,settings,monitor,study,initialKeyword,initialAction,opportunityId,returnToOpportunity}:Props){
   const memory='discovery:'+(initialKeyword||'workspace')+':';
   const [mode,setMode]=useViewState<'discover'|'saved'>(memory+'mode',initialKeyword?'discover':'saved'),[seed,setSeed]=useViewState(memory+'seed',initialKeyword||''),[state,setState]=useState<State|null>(null);
   const [job,setJob]=useState<Job|null>(null),[words,setWords]=useState<Keyword[]>([]),[trend,setTrend]=useState<Trend|null>(null);
@@ -140,7 +141,7 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,s
   const blocked=busy||!!state?.active||!!running(job),canRun=admin&&state?.key_saved&&!blocked;
   function switchMode(m:'discover'|'saved'){setMode(m);setPage(1);setFilter('');setQuery('');}
   return <div className="discovery">
-    {opportunityId&&<div className="discovery-opportunity-context">正在验证这个产品方向。保存参考商品或开始跟踪销量后，结果会自动带回准备清单。</div>}
+    {opportunityId&&<div className="discovery-opportunity-context"><span>保存的参考商品会关联到当前产品方向。</span>{returnToOpportunity&&<button type="button" onClick={()=>returnToOpportunity(opportunityId)}><ArrowLeft size={13}/>返回产品方向</button>}</div>}
     <div className="discovery-tabs" role="tablist" aria-label="选品方式">
       <button role="tab" aria-selected={mode==='saved'} onClick={()=>switchMode('saved')}>已保存参考 <span>{state?.saved_count||0}</span></button>
       <button role="tab" aria-selected={mode==='discover'} onClick={()=>switchMode('discover')}>搜索商品</button>

@@ -4,6 +4,7 @@ import json
 import unittest
 
 from radar import security
+from radar import publishing
 from radar.database import Database
 from tests import test_creator_library as creator_tests
 
@@ -198,6 +199,114 @@ class PublishingTest(unittest.TestCase):
         Database(self.db.path)
         saved = self.db.rows('SELECT * FROM publish_notes')[0]
         self.assertEqual((saved['id'],saved['body'],saved['comment'],saved['copy_text']), (note['id'],'升级前正文','升级前评论',''))
+
+    def direction(self, title='家长会 PPT'):
+        response = self.request('opportunities/create', {'title': title})
+        self.assertEqual(response['status'], 200, response)
+        return response['body']['opportunity']
+
+    def published(self, note):
+        result = self.request('note-state', {'id': note['id'], 'expected_version': note['version'], 'status': 'published', 'confirm': True})
+        self.assertEqual(result['status'], 200, result)
+        self.assertEqual((result['body']['note']['version'], result['body']['note']['status']), (note['version'] + 1, 'published'))
+        return next(n for n in self.request('notes')['body']['notes'] if n['id'] == note['id'])
+
+    def test_direction_link_survives_old_clients_and_appears_in_direction_dossier(self):
+        account = self.create()
+        direction = self.direction()
+        note = self.note(account, opportunity_id=direction['id'])
+        self.assertEqual(note['opportunity_title'], direction['title'])
+        legacy = {key: value for key, value in note.items() if key != 'opportunity_id'}
+        result = self.request('note-save', {**legacy, 'images': [], 'expected_version': note['version']})
+        self.assertEqual(result['status'], 200)
+        note = result['body']['note']
+        self.assertEqual(note['opportunity_id'], direction['id'])
+        detail = self.app.worker.opportunities.detail(direction['id'])['opportunity']
+        self.assertEqual((detail['pending_count'], detail['published_count']), (1, 0))
+        self.assertEqual(detail['test_notes'][0]['id'], note['id'])
+        note = self.published(note)
+        detail = self.app.worker.opportunities.detail(direction['id'])['opportunity']
+        self.assertEqual((detail['pending_count'], detail['published_count']), (0, 1))
+        self.assertIsNone(detail['test_notes'][0]['feedback']['orders'])
+        for value in (True, '', 'bad', 'a'*24):
+            with self.subTest(value=value):
+                response = self.request('note-save', {'account_id': account['id'], 'title': '无效关联', 'opportunity_id': value})
+                self.assertEqual(response['status'], 400, response)
+
+    def test_manual_feedback_preserves_unknown_versus_zero_and_versions_updates(self):
+        direction = self.direction()
+        note = self.published(self.note(self.create(), opportunity_id=direction['id']))
+        url = 'https://www.xiaohongshu.com/explore/'+'a'*24
+        body = {'id': note['id'], 'expected_version': note['version'], 'published_url': url+'?xsec_token=private',
+                'feedback': {'views': 120, 'likes': 0, 'orders': None, 'inquiries': 3, 'note': '后台手动记录'}}
+        result = self.request('note-feedback', body)
+        self.assertEqual(result['status'], 200, result)
+        saved = result['body']['note']
+        self.assertEqual((saved['published_url'], saved['feedback']['likes'], saved['feedback']['orders']), (url, 0, None))
+        self.assertIsNone(saved['feedback']['collects'])
+        self.assertEqual(saved['version'], note['version'] + 1)
+        self.assertTrue(saved['feedback_at'])
+        self.assertEqual(self.request('note-feedback', body)['status'], 409)
+        detail = self.app.worker.opportunities.detail(direction['id'])['opportunity']
+        self.assertEqual(detail['test_notes'][0]['feedback'], saved['feedback'])
+        before = self.db.rows('SELECT * FROM publish_notes')
+        Database(self.db.path)
+        self.assertEqual(self.db.rows('SELECT * FROM publish_notes'), before)
+
+    def test_feedback_rejects_pending_foreign_invalid_links_metrics_and_readers(self):
+        account = self.create()
+        note = self.note(account)
+        body = {'id': note['id'], 'expected_version': note['version'], 'published_url': '', 'feedback': {}}
+        self.assertEqual(self.request('note-feedback', body)['status'], 409)
+        note = self.published(note)
+        body['expected_version'] = note['version']
+        self.assertEqual(self.request('note-feedback', body, token=self.reader, csrf=self.reader_csrf)['status'], 403)
+        self.assertEqual(self.request('note-feedback', body, csrf='bad')['status'], 403)
+        with self.assertRaises(publishing.PublishError) as foreign:
+            publishing.save_feedback(self.db, body, account_id=account['id'] + 1)
+        self.assertEqual(foreign.exception.status, 404)
+        invalid_urls = ['javascript:alert(1)', 'https://www.xiaohongshu.com.evil.test/explore/'+'a'*24,
+                        'https://evil@www.xiaohongshu.com/explore/'+'a'*24,
+                        'https://www.xiaohongshu.com/user/profile/'+'a'*24,
+                        'https://www.xiaohongshu.com:8080/explore/'+'a'*24]
+        for url in invalid_urls:
+            with self.subTest(url=url):
+                self.assertEqual(self.request('note-feedback', {**body, 'published_url': url})['status'], 400)
+        for metrics in ({'orders': True}, {'orders': -1}, {'views': 1.5}, {'views': '2'},
+                        {'views': 1_000_000_001}, {'note': 'x'*2001}, {'revenue': 200}):
+            with self.subTest(metrics=metrics):
+                self.assertEqual(self.request('note-feedback', {**body, 'feedback': metrics})['status'], 400)
+        self.assertEqual(self.request('note-feedback', {**body, 'published_url': 'https://xhslink.cn/o/test'})['status'], 200)
+
+    def test_deleted_owned_account_cannot_receive_new_feedback(self):
+        account = self.create()
+        note = self.published(self.note(account))
+        self.db.execute('DELETE FROM creator_profiles WHERE id=?', (account['id'],))
+        self.assertEqual(self.request('note-feedback', {'id': note['id'], 'expected_version': note['version'],
+                                                     'published_url': '', 'feedback': {}})['status'], 400)
+
+    def test_workflow_write_routes_require_admin_and_csrf(self):
+        direction = self.direction()
+        for path, body in [('opportunities/create', {'title': '家长会'}),
+                           ('opportunities/plan', {'id': direction['id'], 'expected_version': 1, 'plan': direction['plan']})]:
+            with self.subTest(path=path):
+                self.assertEqual(self.request(path, body, token='')['status'], 401)
+                self.assertEqual(self.request(path, body, token=self.reader, csrf=self.reader_csrf)['status'], 403)
+                self.assertEqual(self.request(path, body, csrf='wrong')['status'], 403)
+        body = {'id': direction['id'], 'expected_version': 1, 'plan': direction['plan']}
+        self.assertEqual(self.request('opportunities/plan', body)['status'], 200)
+        self.assertEqual(self.request('opportunities/plan', body)['status'], 409)
+
+    def test_previous_publish_schema_migrates_with_unknown_feedback(self):
+        note = self.note(self.create(), body='原有正文')
+        self.db.execute('DROP INDEX idx_publish_notes_opportunity')
+        for field in ('opportunity_id', 'published_url', 'feedback', 'feedback_at'):
+            self.db.execute('ALTER TABLE publish_notes DROP COLUMN '+field)
+        Database(self.db.path)
+        saved = self.request('notes')['body']['notes'][0]
+        self.assertEqual((saved['id'], saved['body'], saved['published_url']), (note['id'], '原有正文', ''))
+        self.assertIsNone(saved['opportunity_id'])
+        self.assertTrue(all(saved['feedback'][key] is None for key in publishing.FEEDBACK_METRICS))
 
 
 if __name__ == '__main__':

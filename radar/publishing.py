@@ -2,6 +2,7 @@
 import base64
 import binascii
 import hmac
+import json
 import re
 import secrets
 from datetime import timedelta
@@ -12,6 +13,26 @@ from .timeutil import now, stamp
 
 MAX_IMAGE = 8 * 1024 * 1024
 COOKIE = 'radar_publish_session'
+FEEDBACK_METRICS = ('views', 'likes', 'collects', 'comments', 'inquiries', 'orders')
+
+
+def decode_feedback(value):
+    data = json.loads(value) if isinstance(value, str) else value
+    data = data if isinstance(data, dict) else {}
+    return {**{key: data.get(key) for key in FEEDBACK_METRICS}, 'note': data.get('note', '')}
+
+
+def validate_feedback(value):
+    if not isinstance(value, dict) or set(value) - {*FEEDBACK_METRICS, 'note'}:
+        raise ValueError('反馈格式不正确')
+    feedback = {}
+    for key in FEEDBACK_METRICS:
+        number = value.get(key)
+        if number is not None and (type(number) is not int or not 0 <= number <= 1_000_000_000):
+            raise ValueError('反馈数据请填写 0～10 亿的整数，未知请留空')
+        feedback[key] = number
+    feedback['note'] = text(value, 'note', 2000)
+    return feedback
 
 
 class PublishError(ValueError):
@@ -38,9 +59,10 @@ def text(body, field, maximum, required=False):
 
 def rows(db, account_id=None, mobile=False):
     condition = 'WHERE n.account_id=?' if account_id is not None else ''
-    notes = db.rows('''SELECT n.*,p.name account_name,p.status account_status,
+    notes = db.rows('''SELECT n.*,p.name account_name,p.status account_status,o.title opportunity_title,
         EXISTS(SELECT 1 FROM publish_credentials pc WHERE pc.account_id=n.account_id) publish_enabled
-        FROM publish_notes n LEFT JOIN creator_profiles p ON p.id=n.account_id ''' + condition +
+        FROM publish_notes n LEFT JOIN creator_profiles p ON p.id=n.account_id
+        LEFT JOIN opportunities o ON o.id=n.opportunity_id ''' + condition +
         ' ORDER BY n.created_at DESC,n.id DESC', (account_id,) if account_id is not None else ())
     # Never load image blobs when listing or viewing note metadata.
     images = db.rows('''SELECT i.id,i.note_id FROM publish_images i JOIN publish_notes n ON n.id=i.note_id ''' +
@@ -52,6 +74,7 @@ def rows(db, account_id=None, mobile=False):
         grouped.setdefault(image['note_id'], []).append({'id': image['id'], 'url': prefix + image['id']})
     for note in notes:
         note['images'] = grouped.get(note['id'], [])
+        note['feedback'] = decode_feedback(note['feedback'])
     return notes
 
 
@@ -60,6 +83,9 @@ def save(db, body, user_id):
     content = text(body, 'body', 20000)
     comment = text(body, 'comment', 5000)
     copy_text = text(body, 'copy_text', 20000) if 'copy_text' in body else None
+    opportunity_id = body.get('opportunity_id')
+    if opportunity_id is not None and (not isinstance(opportunity_id, str) or not re.fullmatch(r'[a-f0-9]{24}', opportunity_id)):
+        raise ValueError('请选择有效的产品方向')
     account = positive(body.get('account_id'))
     note_id = body.get('id')
     if note_id is not None:
@@ -75,6 +101,8 @@ def save(db, body, user_id):
         target = c.execute("SELECT id FROM creator_profiles WHERE id=? AND kind='owned' AND status='active'", (account,)).fetchone()
         if not target:
             raise ValueError('发布账号已删除或暂停，请选择运营中的账号')
+        if opportunity_id is not None and not c.execute('SELECT id FROM opportunities WHERE id=?', (opportunity_id,)).fetchone():
+            raise ValueError('产品方向已删除，请重新选择')
         if note_id is not None:
             old = c.execute('SELECT * FROM publish_notes WHERE id=?', (note_id,)).fetchone()
             if not old:
@@ -83,16 +111,18 @@ def save(db, body, user_id):
                 raise PublishError(409, '笔记已在其他页面更新，请刷新后再编辑')
             if old['status'] == 'published':
                 raise PublishError(409, '已发布的笔记请先恢复待发布，再编辑')
+            if 'opportunity_id' not in body:
+                opportunity_id = old['opportunity_id']
         for image in images:
             row = c.execute('SELECT note_id,uploaded_by FROM publish_images WHERE id=?', (image,)).fetchone()
             if not row or (row['note_id'] is not None and row['note_id'] != note_id) or (row['note_id'] is None and row['uploaded_by'] != user_id):
                 raise ValueError('部分图片已失效或属于其他笔记，请重新上传')
         if note_id is None:
-            note_id = c.execute('''INSERT INTO publish_notes(account_id,title,body,comment,copy_text,created_at,updated_at)
-                VALUES (?,?,?,?,?,?,?)''', (account, title, content, comment, copy_text or '', at, at)).lastrowid
+            note_id = c.execute('''INSERT INTO publish_notes(account_id,title,body,comment,copy_text,opportunity_id,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?)''', (account, title, content, comment, copy_text or '', opportunity_id, at, at)).lastrowid
         else:
-            c.execute('''UPDATE publish_notes SET account_id=?,title=?,body=?,comment=?,copy_text=?,updated_at=?,version=version+1
-                WHERE id=?''', (account, title, content, comment, old['copy_text'] if copy_text is None else copy_text, at, note_id))
+            c.execute('''UPDATE publish_notes SET account_id=?,title=?,body=?,comment=?,copy_text=?,opportunity_id=?,updated_at=?,version=version+1
+                WHERE id=?''', (account, title, content, comment, old['copy_text'] if copy_text is None else copy_text, opportunity_id, at, note_id))
         if images:
             c.execute('DELETE FROM publish_images WHERE note_id=? AND id NOT IN (' + ','.join('?' for _ in images) + ')', [note_id, *images])
         else:
@@ -119,6 +149,33 @@ def transition(db, body, account_id=None):
             raise PublishError(409, '笔记已更新，请刷新后重试')
         c.execute('UPDATE publish_notes SET status=?,published_at=?,updated_at=?,version=version+1 WHERE id=?',
                   (state, stamp() if state == 'published' else None, stamp(), note_id))
+    return next(note for note in rows(db, account_id) if note['id'] == note_id)
+
+
+def save_feedback(db, body, account_id=None):
+    note_id, version = positive(body.get('id')), positive(body.get('expected_version'))
+    published_url = text(body, 'published_url', 4096)
+    if published_url:
+        # Validate only: saving manually reported feedback must not fetch arbitrary URLs.
+        from .opportunities import checked_note_url
+        _, published_url, _ = checked_note_url(published_url)
+    feedback = validate_feedback(body.get('feedback'))
+    at = stamp()
+    with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        row = c.execute('''SELECT n.*,p.kind account_kind FROM publish_notes n
+            LEFT JOIN creator_profiles p ON p.id=n.account_id WHERE n.id=?''', (note_id,)).fetchone()
+        if not row or (account_id is not None and row['account_id'] != account_id):
+            raise PublishError(404, '笔记不存在')
+        if row['version'] != version:
+            raise PublishError(409, '笔记已更新，请刷新后再记录反馈')
+        if row['status'] != 'published':
+            raise PublishError(409, '请先确认这篇笔记已发布，再记录反馈')
+        if row['account_kind'] != 'owned':
+            raise ValueError('发布账号已删除，请先恢复待发布并选择自己的账号')
+        c.execute('''UPDATE publish_notes SET published_url=?,feedback=?,feedback_at=?,updated_at=?,version=version+1
+            WHERE id=? AND version=?''', (published_url, json.dumps(feedback, ensure_ascii=False), at, at, note_id, version))
+    return next(note for note in rows(db, account_id) if note['id'] == note_id)
 
 
 def upload(db, body, user_id):
@@ -233,8 +290,9 @@ def desktop(app, user, method, path, query, body):
     if method == 'POST' and path == '/api/note-save':
         return 200, {'note': save(db, body, user['id'])}, []
     if method == 'POST' and path == '/api/note-state':
-        transition(db, body)
-        return 200, {'message': '发布状态已更新'}, []
+        return 200, {'note': transition(db, body), 'message': '发布状态已更新'}, []
+    if method == 'POST' and path == '/api/note-feedback':
+        return 200, {'note': save_feedback(db, body), 'message': '手动反馈已保存'}, []
     if method == 'POST' and path == '/api/note-delete':
         note_id = positive(body.get('id'))
         positive(body.get('expected_version'))

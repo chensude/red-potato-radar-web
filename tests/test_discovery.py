@@ -419,7 +419,7 @@ class DiscoveryTests(unittest.TestCase):
         self.db.execute('INSERT INTO products(id,title) VALUES (?,?)',('e'*24,'已有商品'))
         self.db.migrate();self.db.migrate()
         self.assertEqual(self.db.rows('SELECT title FROM products')[0]['title'],'已有商品')
-        self.assertEqual(self.db.rows('PRAGMA user_version')[0]['user_version'],10)
+        self.assertEqual(self.db.rows('PRAGMA user_version')[0]['user_version'],11)
 
     def test_auth_csrf_and_no_paid_calls_on_reads(self):
         for name,role in [('admin','admin'),('reader','viewer')]:
