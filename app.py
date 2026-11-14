@@ -75,8 +75,9 @@ def main():
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     worker.start()
     try:
-        # Image uploads have a larger envelope; Application keeps other JSON requests at 256KB.
-        serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=12 * 1024 * 1024,
+        # Only image-package export accepts 40 MiB; Application applies per-route
+        # limits (12 MiB uploads, 256 KB ordinary JSON) before parsing.
+        serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=40 * 1024 * 1024,
               channel_timeout=30, clear_untrusted_proxy_headers=True)
     finally:
         worker.shutdown()

@@ -1,0 +1,47 @@
+/* Final shared layer for the four focused workspaces. Legacy views stay usable. */
+.workbench-v2 {
+  --accent:#f1264d; --accent-dark:#d9173e; --accent-soft:#fff0f3;
+  --text:#242834; --muted:#858b98; --line:#e7eaf0; --bg:#f6f7f9;
+  --green:var(--accent); --green-dark:var(--accent-dark); --mint:var(--accent-soft);
+  color:var(--text); background:var(--bg);
+}
+.workbench-v2 .workspace-sidebar {width:216px;border-color:#e9ecf1}
+.workbench-v2 .workspace-page {margin-left:216px;min-width:0}
+.workbench-v2 .workspace-topbar {height:66px;padding:0 30px;background:#fff;border-bottom:1px solid #e9ecf1}
+.workbench-v2 .workspace-sidebar-brand {padding:22px 19px 28px}
+.workbench-v2 .workspace-brand img {width:34px;height:34px;border-radius:10px}
+.workbench-v2 .workspace-brand>span {font-size:17px;letter-spacing:-.5px}
+.workbench-v2 .workspace-navigation {padding:0 12px 20px}
+.workspace-nav-caption {font-size:11px;color:#a0a5b0;padding:0 14px;margin:9px 0 15px;letter-spacing:1px}
+.workbench-v2 .workspace-nav-group>button {height:48px;margin-bottom:8px;gap:12px;padding:12px 16px;font-size:15px;border-radius:10px;color:#6c7280}
+.workbench-v2 .workspace-nav-group>button.is-current {background:#ffeef1;color:#ed254c}
+.workbench-v2 .workspace-nav-group>button.is-current svg {color:#ed254c}
+.workbench-v2 .workspace-nav-group>button.is-current i {display:none}
+.workbench-v2 .workspace-sidebar-bottom {padding:14px 17px 16px;border-top:0}
+.workbench-v2 .workspace-settings-entry {font-size:12px;white-space:nowrap}
+.workbench-v2 .workspace-member {border-top:1px solid #eceef3;padding-top:17px}
+.workbench-v2 .workspace-member-avatar {background:#ffe9ee;color:#d63759}
+.workbench-v2 .workspace-breadcrumb {font-size:13px;gap:13px}
+.workbench-v2 .workspace-breadcrumb-root {color:#9297a2}
+.workbench-v2 .workspace-date {font-size:11px;color:#9ba0ab}
+.workbench-v2 .workspace-runtime {font-size:11px}
+.workbench-v2 .workspace-runtime.off {color:#969ca7}
+.workbench-v2 .workspace-runtime.off i {background:#bbc0c9;box-shadow:none}
+.workbench-v2 .workspace-page>main {max-width:1900px;min-width:0;padding:30px 30px 40px;margin:auto}
+.workbench-v2 .workspace-page h1 {font-size:28px;font-weight:700;letter-spacing:-.7px;color:#202430}
+.workbench-v2 button {font-size:13px}
+.workbench-v2 button:disabled {cursor:not-allowed}
+.workbench-v2 button.primary {background:#f1264d;border-color:#f1264d;color:white;box-shadow:0 3px 6px #e8234310}
+.workbench-v2 button.primary:hover {background:#de1f43;border-color:#de1f43}
+.workbench-v2 :where(button,a,input,textarea,select):focus-visible {outline:2px solid #f65d7c;outline-offset:3px}
+.workbench-v2 .workspace-footer {color:#979eaa;padding:0 30px 22px;background:transparent;border:0;font-size:11px}
+.workspace-legacy {margin-top:24px;max-width:860px;border-top:1px solid #e5e8ef;padding-top:16px;color:#858c99;font-size:12px}
+.workspace-legacy summary {cursor:pointer}
+.workspace-legacy>div {display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.workspace-legacy button {font-size:12px}
+@media(min-width:1800px){.workbench-v2 .workspace-page>main{padding:36px 42px 48px}.workbench-v2 .workspace-topbar{padding:0 42px}}
+@media(max-width:1200px){.workbench-v2 .workspace-sidebar{width:198px}.workbench-v2 .workspace-page{margin-left:198px}.workbench-v2 .workspace-brand>span{font-size:15px}.workbench-v2 .workspace-page>main{padding:24px}.workbench-v2 .workspace-topbar{padding:0 24px}.workbench-v2 .workspace-page h1{font-size:25px}}
+@media(max-width:900px){.workbench-v2 .workspace-sidebar{width:240px}.workbench-v2 .workspace-page{margin-left:0}.workbench-v2 .workspace-topbar{height:60px}.workspace-nav-caption{margin-top:0}.workbench-v2 .workspace-brand>span{font-size:18px}}
+@media(max-width:650px){.workbench-v2 .workspace-page>main{padding:20px 15px 30px}.workbench-v2 .workspace-topbar{padding:0 16px}.workbench-v2 .workspace-page h1{font-size:23px}.workbench-v2 .workspace-date{display:none}.workbench-v2 .workspace-runtime{font-size:10px}.workbench-v2 .workspace-footer{padding:0 15px 18px}.workbench-v2 .workspace-breadcrumb-root,.workbench-v2 .workspace-breadcrumb-separator{display:none}}
+@media(prefers-reduced-motion:reduce){.workbench-v2 *{scroll-behavior:auto!important;animation-duration:.01ms!important;transition:none!important}}
+@media(max-width:500px){.workbench-v2 .dw-heading>.dw-primary{display:none}.workbench-v2 .dw-heading h1{font-size:23px;line-height:1.45}.workbench-v2 .dw-heading{margin-bottom:16px}}
