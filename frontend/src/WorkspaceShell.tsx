@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Tags, Bookmark, BookOpen, Archive, ChevronRight, CircleAlert, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, ScrollText, Send, Settings, Store, UsersRound, X } from 'lucide-react';
+import { Tags, Bookmark, BookOpen, CalendarDays, ChevronRight, CircleUserRound, LayoutDashboard, LogOut, Menu, Plus, Radar, Send, Settings, Store, UsersRound, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { Status, User } from './types';
-import { num } from './api';
 
 type NavItem = {id:string;label:string;icon:LucideIcon;admin?:boolean};
 const groups:{label:string;items:NavItem[]}[]=[
-  {label:'',items:[{id:'home',label:'工作台',icon:LayoutDashboard}]},
-  {label:'选品',items:[{id:'keywords',label:'关键词库',icon:Tags},{id:'discovery',label:'选品库',icon:Bookmark},{id:'board',label:'商品监控',icon:Radar}]},
-  {label:'内容',items:[{id:'collection',label:'笔记研究',icon:BookOpen},{id:'pending',label:'待发布笔记',icon:Send}]},
+  {label:'',items:[{id:'home',label:'今日工作台',icon:LayoutDashboard}]},
+  {label:'发现机会',items:[{id:'discovery',label:'商品机会',icon:Bookmark},{id:'collection',label:'笔记机会',icon:BookOpen},{id:'keywords',label:'关键词与赛道',icon:Tags}]},
+  {label:'监控与验证',items:[{id:'board',label:'商品监控',icon:Radar},{id:'bloggers',label:'对标博主',icon:UsersRound},{id:'shops',label:'店铺分析',icon:Store}]},
+  {label:'执行与资产',items:[{id:'pending',label:'待发布内容',icon:Send}]},
 ];
 
 export default function WorkspaceShell({user,status,tab,navigate,account,logout,children}:{
@@ -55,7 +55,7 @@ export default function WorkspaceShell({user,status,tab,navigate,account,logout,
       <div className="workspace-sidebar-bottom"><button className={'workspace-settings-entry '+(tab==='accounts'?'is-current':'')} onClick={()=>go('accounts')}><CircleUserRound size={18}/><span>我的账号</span></button><button className={'workspace-settings-entry '+(tab==='settings'||tab==='logs'?'is-current':'')} onClick={()=>go('settings')}><Settings size={18}/><span>设置</span></button><button className="workspace-member" onClick={()=>{setOpen(false);account();}}><span className="workspace-member-avatar">{Array.from(user.username)[0]}</span><span><strong>{user.username}</strong><small>{user.role==='admin'?'管理员':'只读成员'}</small></span><ChevronRight size={16}/></button><div className="workspace-sidebar-links"><button onClick={logout}><LogOut size={14}/>退出</button></div></div>
     </aside>
     <div className="workspace-page">
-      <header className="workspace-topbar"><div className="workspace-breadcrumb">{mobile&&<button ref={menuRef} className="workspace-menu-toggle" aria-label="打开导航" aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={21}/></button>}<span className="workspace-breadcrumb-root">小红书工作台</span><ChevronRight className="workspace-breadcrumb-separator" size={14}/><strong>{label}</strong></div><div className="workspace-topbar-meta">{(cooling||status?.active)&&<span className={'workspace-runtime '+(cooling?'cooling':'on')}><i/>{state}</span>}</div></header>
+      <header className="workspace-topbar"><div className="workspace-breadcrumb">{mobile&&<button ref={menuRef} className="workspace-menu-toggle" aria-label="打开导航" aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={21}/></button>}<span className="workspace-breadcrumb-root">小红书工作台</span><ChevronRight className="workspace-breadcrumb-separator" size={14}/><strong>{label}</strong></div><div className="workspace-topbar-meta"><time className="workspace-date"><CalendarDays size={14}/>{new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'short'}).format(new Date())}</time>{(cooling||status?.active||status?.monitoring)&&<span className={'workspace-runtime '+(cooling?'cooling':'on')}><i/>{state}</span>}{user.role==='admin'&&<button className="workspace-create" onClick={()=>go('discovery')}><Plus size={15}/>新建观察</button>}</div></header>
       {children}
     </div>
   </div>;
