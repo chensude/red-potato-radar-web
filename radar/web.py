@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery, opportunities, studio
+from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery, opportunities, studio, studio_images
 from .timeutil import now, stamp
 
 
@@ -25,6 +25,7 @@ class Application:
         self.db, self.worker, self.root = db, worker, Path(root)
         self.data_dir = Path(data_dir)
         self.studio = studio.Studio(db, self.data_dir)
+        self.studio_images = studio_images.StudioImages(self.studio)
         self.secure_cookie = secure_cookie
         self.public_origin = public_url.rstrip('/') if public_url else None
         self.setup_lock = threading.Lock()
@@ -72,7 +73,7 @@ class Application:
         try: length = int(env.get("CONTENT_LENGTH") or 0)
         except ValueError: raise HTTPError(400, "无效请求长度")
         path = env.get('PATH_INFO')
-        limit = (40 * 1024 * 1024 if path == '/api/studio/export' else
+        limit = (40 * 1024 * 1024 if path in ('/api/studio/export', '/api/studio/product-import') else
                  12 * 1024 * 1024 if path in ('/api/note-image-upload', '/api/studio/material-upload') else 256000)
         if length < 0 or length > limit: raise HTTPError(413, "单次提交过大")
         if env.get("CONTENT_TYPE", "").split(";")[0] != "application/json": raise HTTPError(400, "请使用 JSON 请求")
@@ -167,6 +168,8 @@ class Application:
         if path.startswith('/api/publish/'):
             return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
+        if path.startswith(('/api/studio/image-', '/api/studio/images/')):
+            return studio_images.route(self.studio_images, user, method, path, q, body)
         if path == '/api/studio' or path.startswith('/api/studio/'):
             return studio.route(self, user, method, path, q, body)
         if path.startswith('/api/discovery/'):

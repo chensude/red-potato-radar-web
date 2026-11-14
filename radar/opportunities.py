@@ -446,7 +446,11 @@ class OpportunityPipeline:
         status = params.get('status', '')
         if status and status not in ('candidate', 'approved', 'archived'):
             raise ValueError('产品方向状态不正确')
-        where = ' WHERE o.status=?' if status else ''
+        # Imported deliverables use the legacy opportunity key for compatibility,
+        # but are not new research directions or AI-validated opportunities.
+        where = " WHERE COALESCE(json_extract(o.analysis,'$.origin'),'') <> 'manual_product'"
+        if status:
+            where += ' AND o.status=?'
         args = (status,) if status else ()
         rows = self.db.rows(OPPORTUNITY_SELECT + where + ' ORDER BY o.updated_at DESC LIMIT 200', args)
         return {'opportunities': [decode_opportunity(row) for row in rows]}

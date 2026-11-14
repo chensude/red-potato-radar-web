@@ -8,8 +8,8 @@ type NavItem = {id:string;label:string;icon:LucideIcon;admin?:boolean};
 const primaryItems:NavItem[]=[
   {id:'home',label:'选品发现',icon:Compass},
   {id:'board',label:'市场监控',icon:Radar},
-  {id:'assets',label:'我的产品',icon:Package},
-  {id:'content',label:'AI做内容',icon:Sparkles},
+  {id:'content',label:'AI做笔记',icon:Sparkles},
+  {id:'assets',label:'产品库',icon:Package},
 ];
 const sectionFor=(page:string)=>({opportunities:'home',discovery:'home',keywords:'home',collection:'board',bloggers:'board',shops:'board',add:'board',failed:'board',delisted:'board',pending:'content'} as Record<string,string>)[page]||page;
 

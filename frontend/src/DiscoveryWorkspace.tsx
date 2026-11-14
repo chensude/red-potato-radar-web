@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bookmark, Check, CheckCircle2, ChevronRight, Compass, FileImage, Heart, Layers3, Lightbulb, LoaderCircle, MessageCircle, Package, Plus, RefreshCw, Search, Sparkles, Target, Users } from 'lucide-react';
 import { api, dateTime, money, num } from './api';
 import { Modal } from './components';
+import { usePublishingGuard } from './usePublishingGuard';
 import type { Opportunity, OpportunityDetail, OpportunityStage } from './opportunityTypes';
 import { discoveryCategories, discoverySeeds, inferDiscoveryCategory, isActiveResearch, researchCoverageText, safeImageUrl, safeNoteUrl, sourceAuthorCount, summarizeDemand } from './discoveryWorkspaceHelpers';
 import type { DiscoveryCategory, ResearchCoverage } from './discoveryWorkspaceHelpers';
@@ -10,7 +11,7 @@ import './discovery-workspace.css';
 type Props = {
   initialOpportunityId?:string;initialKeyword?:string;admin:boolean;
   notify:(message:string)=>void;report:(message:string)=>void;
-  onOpenResearch:(id:string)=>void;onOpenProducts:(id:string)=>void;
+  onOpenResearch:(id:string)=>void;onCreateNote:(id:string)=>void;
   onFindProducts:(word:string,id?:string)=>void;onMonitor:()=>void;
 };
 type Direction=Opportunity&{cover?:string;origin?:string};
@@ -21,7 +22,7 @@ type ResearchJob={id:string;status:string;stage?:string;message:string;opportuni
 type TrackedJob=ResearchJob&{kind:'research'|'intake'};
 type Confirmation={value:string;mode:'keyword'|'link';id?:string};
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
-const statusText:Record<OpportunityStage,string>={candidate:'研究中',approved:'已选为产品',archived:'暂不考虑'};
+const statusText:Record<OpportunityStage,string>={candidate:'研究中',approved:'持续关注',archived:'暂不考虑'};
 
 function Cover({src,title,small=false}:{src?:string|null;title:string;small?:boolean}){
   const [failed,setFailed]=useState(false);
@@ -53,10 +54,17 @@ export default function DiscoveryWorkspace(props:Props){
   const [directions,setDirections]=useState<Direction[]>([]),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
   const [detail,setDetail]=useState<Detail|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState('');
   const [confirmation,setConfirmation]=useState<Confirmation|null>(null),[busy,setBusy]=useState(false),[job,setJob]=useState<TrackedJob|null>(null);
+  const [pendingNavigation,setPendingNavigation]=useState<string|null>(null);
   const [actionError,setActionError]=useState(''),[revision,setRevision]=useState(0),[showAllNotes,setShowAllNotes]=useState(false),[showAllComments,setShowAllComments]=useState(false);
   const inputRef=useRef<HTMLInputElement>(null),mounted=useRef(true),lock=useRef(false),viewChosen=useRef(false),handledJobs=useRef(new Set<string>()),propsRef=useRef(props);
   propsRef.current=props;
+  // Only the submission must stay on this page. Persisted background jobs are safe to leave.
+  usePublishingGuard(false,busy,'研究请求正在提交，请等待完成');
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{
+    // Navigate after the guard sees busy=false, not from inside the submitting handler.
+    if(!busy&&pendingNavigation){setPendingNavigation(null);propsRef.current.onOpenResearch(pendingNavigation);}
+  },[busy,pendingNavigation]);
   useEffect(()=>{if(initialKeyword)setInput(initialKeyword);},[initialKeyword]);
 
   useEffect(()=>{
@@ -139,8 +147,9 @@ export default function DiscoveryWorkspace(props:Props){
         if(!opportunityId){
           const result=await api<{opportunity:Detail}>('/opportunities/create',{title:confirmation.value});opportunityId=result.opportunity.id;
         }
+        if(!mounted.current)return;
         const result=await api<ResearchJob>('/opportunities/research',{opportunity_id:opportunityId,keyword:confirmation.value,max_notes:4,search_count:20});
-        if(mounted.current){setJob({...result,kind:'research'});setConfirmation(null);setRevision(value=>value+1);propsRef.current.onOpenResearch(opportunityId);}
+        if(mounted.current){setJob({...result,kind:'research'});setConfirmation(null);setRevision(value=>value+1);setPendingNavigation(opportunityId);}
       }
     }catch(error){if(mounted.current){setActionError(errorMessage(error));propsRef.current.report(errorMessage(error));if(opportunityId&&!confirmation.id){setConfirmation(current=>current?{...current,id:opportunityId}:null);setRevision(value=>value+1);}}}
     finally{lock.current=false;if(mounted.current)setBusy(false);}
@@ -151,8 +160,7 @@ export default function DiscoveryWorkspace(props:Props){
     try{
       await api('/opportunities/status',{id:detail.id,status});
       if(!mounted.current)return;
-      propsRef.current.notify(status==='approved'?'已加入我的产品':status==='archived'?'已标记为暂不考虑':'已恢复研究');setRevision(value=>value+1);
-      if(status==='approved')propsRef.current.onOpenProducts(detail.id);
+      propsRef.current.notify(status==='approved'?'已加入持续关注':status==='archived'?'已标记为暂不考虑':'已恢复研究');setRevision(value=>value+1);
     }catch(error){if(mounted.current){setActionError(errorMessage(error));propsRef.current.report(errorMessage(error));}}
     finally{lock.current=false;if(mounted.current)setBusy(false);}
   }
@@ -181,7 +189,7 @@ export default function DiscoveryWorkspace(props:Props){
       {job&&<JobProgress job={job}/>} {actionError&&!confirmation&&<p className="dw-error" role="alert">{actionError}</p>}
       <section className="dw-conclusion dw-panel"><div className="dw-insight-icon"><Lightbulb size={28}/></div><div className="dw-conclusion-copy"><h2>{detail.source_count?'先看证据，再决定是否试做':'这个方向，还需要市场依据'}</h2><p>{detail.analysis?.summary||'开始一轮研究，系统会一起完成找样本、分析评论和整理结论。'}</p>
         {coverage?<span className={'dw-coverage '+(coverage.truncated?'is-partial':'')}><BookOpen size={12}/>{researchCoverageText(coverage)}</span>:detail.source_count>1?<span className="dw-coverage is-partial">历史分析未记录汇总范围，建议补充研究。</span>:null}
-        {detail.source_count>0&&<span className="dw-tiny">AI 建议，不是成交结论</span>}</div><div className="dw-conclusion-actions">{detail.status==='approved'?<button className="dw-primary" onClick={()=>props.onOpenProducts(detail.id)}><Package size={16}/>查看我的产品</button>:<button className="dw-primary" disabled={!admin||blocked} onClick={()=>detail.source_count?void changeStatus('approved'):askResearch(detail.title,detail.id)}>{detail.source_count?<Check size={16}/>:<Sparkles size={16}/>}{detail.source_count?'确定试做':'开始研究'}</button>}<button className="dw-outline" onClick={()=>props.onFindProducts(detail.analysis?.search_keywords?.[0]||detail.title,detail.id)}>查找对标商品</button></div></section>
+        {detail.source_count>0&&<span className="dw-tiny">AI 建议，不是成交结论</span>}</div><div className="dw-conclusion-actions"><button className="dw-primary" disabled={!admin||blocked} onClick={()=>props.onCreateNote(detail.id)}><Sparkles size={16}/>围绕这个方向做笔记</button>{detail.status!=='approved'&&<button className="dw-outline" disabled={!admin||blocked} onClick={()=>void changeStatus('approved')}><Bookmark size={16}/>持续关注</button>}<button className="dw-outline" onClick={()=>props.onFindProducts(detail.analysis?.search_keywords?.[0]||detail.title,detail.id)}>查找对标商品</button></div></section>
       <div className="dw-research-grid">
         <section className="dw-panel dw-evidence-panel"><div className="dw-section-heading"><h2>市场上已经在卖什么</h2>{detail.products.length>0&&<button className="dw-text-button" onClick={()=>props.onFindProducts(detail.title,detail.id)}>查找更多<ChevronRight size={14}/></button>}</div>
           {detail.products.length?<div className="dw-market-grid">{detail.products.slice(0,3).map(product=><article className="dw-market-card" key={product.product_key||product.product_id}><Cover src={product.cover} title={product.title||'对标商品'}/><h3>{product.title||'商品信息待补充'}</h3><div className="dw-market-numbers"><strong>{product.price_text||money(product.price)}</strong><span>{product.sold_text?`公开销量 ${product.sold_text}`:product.sold!=null?`公开已售 ${num(product.sold)}`:'销量待补充'}</span></div>{safeImageUrl(product.url)&&<a className="dw-text-button" href={safeImageUrl(product.url)} target="_blank" rel="noreferrer">查看商品<ArrowUpRight size={13}/></a>}</article>)}</div>:<div className="dw-empty-market"><div className="dw-empty-samples"><Package/><Layers3/><Search/></div><h3>还没有关联对标商品</h3><p>补上价格、交付形式和公开销量这一侧的证据。</p><button className="dw-outline" onClick={()=>props.onFindProducts(detail.title,detail.id)}>找同类商品<ArrowRight size={15}/></button></div>}

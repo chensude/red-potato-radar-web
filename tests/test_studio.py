@@ -58,10 +58,12 @@ class StudioTests(unittest.TestCase):
     def upload(self, pid, **kw):
         return self.studio.upload({'product_id': pid, 'name': '样张.png', 'data': base64.b64encode(PNG).decode(), **kw})['product']
 
-    def test_additive_initialization_and_approved_only(self):
+    def test_additive_initialization_and_actual_files_only(self):
         p = self.create()
         self.db.execute("INSERT INTO opportunities(id,title,status,created_at,updated_at) VALUES ('candidate','待研究','candidate','a','a')")
         Studio(self.db, self.root)
+        self.assertEqual(self.studio.products()['products'], [])
+        self.upload(p['id'])
         products = self.studio.products()['products']
         self.assertEqual([x['id'] for x in products], [p['id']])
         self.assertEqual(AI.calls, 0)
@@ -76,8 +78,7 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(PublishError) as error:
             self.studio.save_product({**p, 'expected_version': p['version']})
         self.assertEqual(error.exception.status, 409)
-        with self.assertRaises(ValueError):
-            self.create(audience='')
+        self.assertEqual(self.create(audience='')['audience'], '')
 
     def test_material_upload_binary_read_and_remove(self):
         p = self.upload(self.create()['id'])
@@ -125,10 +126,9 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.db.rows('SELECT COUNT(*) c FROM publish_notes')[0]['c'], 0)
         self.assertEqual(AI.last_input['files'], [])
 
-    def test_missing_key_or_facts_never_calls_ai(self):
-        p = self.create(status='preparing', deliverables='')
+    def test_missing_key_or_context_never_calls_ai(self):
         with self.assertRaises(ValueError):
-            self.studio.generate({'product_id': p['id']})
+            self.studio.generate({})
         p = self.create()
         with patch.dict(os.environ, {'APIMART_API_KEY': ''}):
             with self.assertRaises(ValueError):
@@ -167,7 +167,7 @@ class StudioTests(unittest.TestCase):
             self.studio.save_draft({'id': draft['id'], 'expected_version': 1, 'content': content})
 
     def test_content_cannot_reference_other_product_or_invalid_shape(self):
-        p = self.create()
+        p = self.upload(self.create()['id'])
         draft = self.studio.generate({'product_id': p['id']})['draft']
         another = self.upload(self.create()['id'])
         draft['content']['pages'][0]['material_id'] = another['materials'][0]['id']
@@ -178,10 +178,11 @@ class StudioTests(unittest.TestCase):
                 clean_content(content, set())
 
     def test_zip_contains_ordered_pngs_and_actual_selected_text(self):
-        p = self.create()
+        p = self.upload(self.create()['id'])
         draft = self.studio.generate({'product_id': p['id']})['draft']
         images = [{'data': base64.b64encode(PNG).decode()}] * 3
-        status, binary, headers = self.studio.export({'draft_id': draft['id'], 'expected_version': 1, 'images': images})
+        confirmations = {'facts': True, 'consistency': True}
+        status, binary, headers = self.studio.export({'draft_id': draft['id'], 'expected_version': 1, 'images': images, 'confirmations': confirmations})
         self.assertEqual(status, 200)
         with zipfile.ZipFile(io.BytesIO(binary)) as z:
             self.assertIn('01.png', z.namelist())
@@ -190,17 +191,17 @@ class StudioTests(unittest.TestCase):
             self.assertIn('不会自动连接账号', z.read('使用说明.txt').decode())
         for extra in ({'expected_version': 99}, {'images': images[:1]}):
             with self.assertRaises(ValueError):
-                self.studio.export({'draft_id': draft['id'], 'expected_version': 1, 'images': images, **extra})
+                self.studio.export({'draft_id': draft['id'], 'expected_version': 2, 'images': images, 'confirmations': confirmations, **extra})
 
     def test_route_exports_json_and_unknown_routes_fail(self):
         class App:
             pass
         app = App()
         app.studio = self.studio
-        p = self.create()
+        p = self.upload(self.create()['id'])
         draft = self.studio.generate({'product_id': p['id']})['draft']
         result = route(app, {}, 'POST', '/api/studio/export', {}, {'draft_id': draft['id'], 'expected_version': 1,
-          'images': [{'data': base64.b64encode(PNG).decode()}] * 3})
+          'images': [{'data': base64.b64encode(PNG).decode()}] * 3, 'confirmations': {'facts': True, 'consistency': True}})
         self.assertTrue(base64.b64decode(result[1]['data']).startswith(b'PK'))
         with self.assertRaises(PublishError):
             route(app, {}, 'GET', '/api/studio/nonesuch', {}, {})
@@ -223,6 +224,9 @@ class StudioHTTPTests(unittest.TestCase):
         self.assertEqual(self.request('studio/product-save', body, origin='https://evil.example')['status'], 403)
         result = self.request('studio/product-save', body)
         self.assertEqual(result['status'], 200, result)
+        self.assertEqual(self.request('studio/products')['body']['products'], [])
+        self.assertEqual(self.request('studio/material-upload', {'product_id': result['body']['product']['id'],
+            'name': '样张.png', 'data': base64.b64encode(PNG).decode()})['status'], 200)
         products = self.request('studio/products', token=self.reader)
         self.assertEqual(products['status'], 200)
         self.assertEqual(products['body']['products'][0]['title'], '自己的产品')

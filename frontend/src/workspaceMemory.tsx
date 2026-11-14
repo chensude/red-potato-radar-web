@@ -28,15 +28,15 @@ export function useListScroll(name:string,ready:boolean){
 }
 
 const pages=new Set(['home','opportunities','assets','discovery','keywords','board','collection','content','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers']);
-export type WorkspaceRoute={page:string;word?:string;view?:string;opportunity?:string;note?:number};
+export type WorkspaceRoute={page:string;word?:string;view?:string;opportunity?:string;product?:string;note?:number};
 export function readRoute():WorkspaceRoute{
   const [path,query='']=location.hash.replace(/^#\/?/,'').split('?');
   const params=new URLSearchParams(query);
   const note=Number(params.get('note'));
-  return {page:pages.has(path)?path:'home',word:params.get('word')?.slice(0,80)||undefined,view:params.get('view')||undefined,opportunity:/^[a-f0-9]{24}$/.test(params.get('opportunity')||'')?params.get('opportunity')||undefined:undefined,note:Number.isSafeInteger(note)&&note>0?note:undefined};
+  return {page:pages.has(path)?path:'home',word:params.get('word')?.slice(0,80)||undefined,view:params.get('view')||undefined,opportunity:/^[a-f0-9]{24}$/.test(params.get('opportunity')||'')?params.get('opportunity')||undefined:undefined,product:/^[a-f0-9]{24}$/.test(params.get('product')||'')?params.get('product')||undefined:undefined,note:Number.isSafeInteger(note)&&note>0?note:undefined};
 }
 export function routeHash(route:WorkspaceRoute){
-  const params=new URLSearchParams();if(route.word)params.set('word',route.word);if(route.view)params.set('view',route.view);if(route.opportunity)params.set('opportunity',route.opportunity);if(route.note)params.set('note',String(route.note));
+  const params=new URLSearchParams();if(route.word)params.set('word',route.word);if(route.view)params.set('view',route.view);if(route.opportunity)params.set('opportunity',route.opportunity);if(route.product)params.set('product',route.product);if(route.note)params.set('note',String(route.note));
   return '#/'+route.page+(params.size?'?'+params:'');
 }
 export function usePageScroll(page:string,ready:boolean){
