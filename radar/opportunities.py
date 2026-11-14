@@ -86,7 +86,8 @@ def _nodes(value, depth=0):
             yield from _nodes(item, depth + 1)
     elif isinstance(value, dict):
         yield value
-        for key in ('comments', 'comment_list', 'items', 'list', 'data', 'sub_comments', 'sub_comment_list'):
+        for key in ('comments', 'comment_list', 'items', 'list', 'data', 'sub_comments', 'sub_comment_list',
+                    'notes', 'note_list', 'note', 'note_info', 'note_card', 'item', 'result'):
             if key in value:
                 yield from _nodes(value[key], depth + 1)
 
@@ -194,6 +195,9 @@ class OpportunityPipeline:
         self.thread = None
         self.active = None
         self.lock = threading.RLock()
+        # Share URLs may carry short-lived access parameters. Keep them only in memory for
+        # the queued request; the database stores the canonical, token-free note URL.
+        self.request_urls = {}
 
     def start(self):
         self.db.execute("UPDATE opportunity_jobs SET status='interrupted',stage='done',message='服务关闭时任务中断，请重新分析',finished_at=? WHERE status IN ('queued','running')", (stamp(),))
@@ -211,7 +215,9 @@ class OpportunityPipeline:
             raise nt.TrackingError('服务正在关闭，任务已停止', True)
 
     def create(self, body):
-        resolved = resolve_note_link(body.get('share_text', ''))
+        share_text = body.get('share_text', '')
+        request_url = extract_share_url(share_text)
+        resolved = resolve_note_link(share_text)
         if not self.worker.notes.key():
             raise ValueError('请先在设置 → 数据接口中保存 TikHub API Key')
         if not self.worker.notes.research.key():
@@ -225,6 +231,7 @@ class OpportunityPipeline:
                 connection.execute('''INSERT INTO opportunity_jobs(id,status,stage,message,source_url,note_id,created_at)
                     VALUES (?,'queued','queued','等待采集笔记',?,?,?)''', (jid, resolved['source_url'], resolved['note_id'], at))
                 connection.execute("INSERT INTO xhs_runs(id,mode,status,created_at,message) VALUES (?,'opportunity','queued',?,'等待需求分析')", (jid, at))
+            self.request_urls[jid] = request_url
             self.queue.put_nowait(jid)
             return self.job(jid)
 
@@ -277,10 +284,15 @@ class OpportunityPipeline:
 
     def execute(self, jid):
         job = self.job(jid)
+        with self.lock:
+            request_url = self.request_urls.pop(jid, '')
         self.db.execute("UPDATE opportunity_jobs SET status='running',stage='note',message='正在获取笔记详情' WHERE id=?", (jid,))
         self.db.execute("UPDATE xhs_runs SET status='running',message='正在生成需求机会' WHERE id=?", (jid,))
         client = self.client_factory(self.worker.notes.key(), self.check, lambda n: self._progress(jid, n))
-        raw_note = client.get('get_image_note_detail', {'note_id': job['note_id']})
+        # TikHub supports share_text directly. It is more reliable for notes whose public
+        # detail requires parameters from the share link, while remaining transient here.
+        detail_params = {'share_text': request_url} if request_url else {'note_id': job['note_id']}
+        raw_note = client.get('get_image_note_detail', detail_params)
         note = None
         for node in _nodes(raw_note):
             candidate = nt.normalize(node)
@@ -294,7 +306,8 @@ class OpportunityPipeline:
         self.db.execute("UPDATE opportunity_jobs SET stage='comments',message='正在获取公开评论' WHERE id=?", (jid,))
         comments, cursor, index, page_area = [], '', 0, 'UNFOLDED'
         for _ in range(MAX_COMMENT_PAGES):
-            raw = client.get('get_note_comments', {'note_id': note['id'], 'cursor': cursor, 'index': index,
+            comment_params = {'share_text': request_url} if request_url else {'note_id': note['id']}
+            raw = client.get('get_note_comments', {**comment_params, 'cursor': cursor, 'index': index,
                 'pageArea': page_area, 'sort_strategy': 'latest_v2'})
             page = normalize_comments(raw, note['id'])
             known = {c['id'] for c in comments}

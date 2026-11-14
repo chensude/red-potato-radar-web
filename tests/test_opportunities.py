@@ -20,11 +20,11 @@ class Client:
     def get(self, endpoint, params):
         self.check(); self.requests += 1; self.progress(self.requests)
         if endpoint == 'get_image_note_detail':
-            return {'note': {'note_id': NOTE_ID, 'title': '上完这场家长会，很多家长都沉默了',
+            return {'result': {'item': {'note': {'note_id': NOTE_ID, 'title': '上完这场家长会，很多家长都沉默了',
                 'desc': '20页PPT，有发言稿、通知文案、会后总结和教案。',
                 'user': {'id': 'a'*24, 'nickname': '星星老师做课件'},
                 'interact_info': {'liked_count': 1118, 'collected_count': 1361, 'comment_count': 50},
-                'tags': ['家长会PPT', '班主任必备']}}
+                'tags': ['家长会PPT', '班主任必备']}}}}
         if endpoint == 'get_note_comments':
             return {'comments': [
                 {'id': 'c1', 'content': '怎么获取课件', 'user': {'nickname': '用户甲'}, 'like_count': 3},
@@ -116,6 +116,29 @@ class OpportunityTests(unittest.TestCase):
         linked = self.pipeline.detail(result['id'])['opportunity']['products'][0]
         self.assertEqual((linked['product_id'], linked['title']), ('b'*24, '家长会PPT对标商品'))
         self.assertEqual(self.db.rows('SELECT COUNT(*) n FROM products')[0]['n'], 0)
+
+    def test_share_url_is_used_transiently_and_never_persisted(self):
+        class InspectingClient(Client):
+            calls = []
+            def get(self, endpoint, params):
+                self.calls.append((endpoint, dict(params)))
+                return super().get(endpoint, params)
+
+        self.pipeline.client_factory = InspectingClient
+        share = 'https://xhslink.cn/o/4OT8KJTqrxU'
+        with patch.object(op, 'resolve_note_link', return_value={
+                'source_url': 'https://www.xiaohongshu.com/explore/' + NOTE_ID,
+                'note_id': NOTE_ID}):
+            job = self.pipeline.create({'share_text': share})
+        queued = self.pipeline.queue.get_nowait()
+        try:
+            self.pipeline.execute(queued)
+        finally:
+            self.pipeline.queue.task_done()
+        self.assertEqual(InspectingClient.calls[0][1], {'share_text': share})
+        self.assertEqual(InspectingClient.calls[1][1]['share_text'], share)
+        self.assertNotIn(share, json.dumps(self.pipeline.job(job['id']), ensure_ascii=False))
+        self.assertNotIn(share, json.dumps(self.db.rows('SELECT * FROM opportunity_jobs'), ensure_ascii=False))
 
 
 if __name__ == '__main__':
