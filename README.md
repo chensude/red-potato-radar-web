@@ -43,6 +43,21 @@ Key 通过管理员表单保存至服务端 `data/secrets/tikhub.key`，也支�
 
 接口依据：[搜索联想词](https://docs.tikhub.io/438852174e0)、[关联关键词](https://docs.tikhub.io/505354740e0)、[热度概览](https://docs.tikhub.io/505354738e0)、[逐日趋势](https://docs.tikhub.io/505354739e0)、[商品搜索](https://docs.tikhub.io/420136401e0)、[商品详情](https://docs.tikhub.io/420136403e0)。商品解析已用实际返回的DSL样本离线复现，测试夹具保留结构并移除追踪链接与缓存地址；未知模板不会冒充商品，部分未知卡片会说明遗漏。不同关键词、账号权限和后续字段变化仍以实际任务结果为准。
 
+## 需求机会：笔记链接到商品资产
+
+“需求机会”把单篇笔记变成一张有证据的产品机会卡：管理员粘贴小红书分享文字或链接，后台先把短链接解析为不含分享令牌的标准笔记地址，再调用 TikHub App V2 的 `get_image_note_detail` 获取笔记详情、`get_note_comments` 获取公开评论，最后使用已配置的 APIMart 文字模型识别目标用户、真实任务、购买意图、建议交付物、验证缺口和下一步动作。
+
+- 单次最多读取评论接口3页、保存100条评论，使用 `latest_v2` 排序；不会自动无限翻页。TikHub 请求可能计费，任务页会显示实际外部请求次数。
+- AI只能引用本次输入中的真实评论证据ID；单篇来源的置信度最高为“中等可信”，不会用点赞收藏替代成交证明，也不会编造价格、销量或粉丝数。
+- 分析先进入“待验证”。点击“确认进入商品资产”只确认产品方向，不会伪造平台商品ID，也不会直接开始销量监控。
+- 点击“查找对标商品”会带着AI建议关键词进入现有商品搜索；将商品加入选品库或监控时，会自动关联回原机会卡。只有具有可核对 `goods-detail` 商品ID的对标商品才能进入原销量监控。
+- 多条笔记若被AI归纳为完全相同的产品机会名称，会合并到同一机会卡并累计来源；评论、笔记、互动快照和对标商品仍分别保留，便于追溯。
+- 服务器重启后，机会卡、评论证据、确认状态和对标关联都保存在原 SQLite 数据库中。短链接查询参数和 API Key 不写入业务表。
+
+新增内部接口：`POST /api/opportunities/intake`、`GET /api/opportunities/job`、`GET /api/opportunities`、`GET /api/opportunities/detail`、`POST /api/opportunities/status`、`POST /api/opportunities/product-link`。所有写操作沿用后台管理员权限与 CSRF 校验，不对公网匿名开放。
+
+接口依据：[TikHub 获取图文笔记详情](https://docs.tikhub.io/420136391e0)、[TikHub 获取笔记评论](https://docs.tikhub.io/420136394e0)。
+
 ## 关键词研究与 APIMart 热点报告
 
 1. 打开“设置 → AI 分析”，填入 APIMart Key。默认使用与图书项目相同的 `https://api.apib.ai/v1/responses` 和 `gpt-5.6-sol` 文字模型，也可选择官方地址和 Chat Completions 接口。Key 仅存于当前服务端 `data/secrets/apimart.key`（或环境变量 `APIMART_API_KEY`），不回传浏览器、不提交 GitHub。服务器需要单独配置自己的 Key。

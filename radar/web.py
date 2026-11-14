@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery
+from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery, opportunities
 from .timeutil import now, stamp
 
 
@@ -166,6 +166,8 @@ class Application:
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
         if path.startswith('/api/discovery/'):
             return 200, discovery.route(self, user, method, path, q, body), []
+        if path == '/api/opportunities' or path.startswith('/api/opportunities/'):
+            return 200, opportunities.route(self, user, method, path, q, body), []
         if path.startswith('/api/xhs/'):
             if method=='GET' and path=='/api/xhs/ai-settings' and user['role']!='admin':
                 raise HTTPError(403,'模型设置仅管理员可查看')

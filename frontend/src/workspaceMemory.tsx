@@ -27,15 +27,15 @@ export function useListScroll(name:string,ready:boolean){
   return ref;
 }
 
-const pages=new Set(['home','discovery','keywords','board','collection','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers']);
-export type WorkspaceRoute={page:string;word?:string;view?:string};
+const pages=new Set(['home','opportunities','discovery','keywords','board','collection','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers']);
+export type WorkspaceRoute={page:string;word?:string;view?:string;opportunity?:string};
 export function readRoute():WorkspaceRoute{
   const [path,query='']=location.hash.replace(/^#\/?/,'').split('?');
   const params=new URLSearchParams(query);
-  return {page:pages.has(path)?path:'home',word:params.get('word')?.slice(0,80)||undefined,view:params.get('view')||undefined};
+  return {page:pages.has(path)?path:'home',word:params.get('word')?.slice(0,80)||undefined,view:params.get('view')||undefined,opportunity:/^[a-f0-9]{24}$/.test(params.get('opportunity')||'')?params.get('opportunity')||undefined:undefined};
 }
 export function routeHash(route:WorkspaceRoute){
-  const params=new URLSearchParams();if(route.word)params.set('word',route.word);if(route.view)params.set('view',route.view);
+  const params=new URLSearchParams();if(route.word)params.set('word',route.word);if(route.view)params.set('view',route.view);if(route.opportunity)params.set('opportunity',route.opportunity);
   return '#/'+route.page+(params.size?'?'+params:'');
 }
 export function usePageScroll(page:string,ready:boolean){

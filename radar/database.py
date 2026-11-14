@@ -177,6 +177,46 @@ class Database:
             CREATE TABLE IF NOT EXISTS xhs_analysis_history (
               keyword TEXT NOT NULL COLLATE NOCASE,note_id TEXT NOT NULL,report_id TEXT NOT NULL,
               created_at TEXT NOT NULL,PRIMARY KEY(keyword,note_id));
+            CREATE TABLE IF NOT EXISTS opportunity_jobs (
+              id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT NOT NULL,message TEXT NOT NULL,
+              source_url TEXT NOT NULL DEFAULT '',note_id TEXT NOT NULL DEFAULT '',
+              opportunity_id TEXT,requests INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,finished_at TEXT,error TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS opportunities (
+              id TEXT PRIMARY KEY,title TEXT NOT NULL,target_audience TEXT NOT NULL DEFAULT '',
+              problem TEXT NOT NULL DEFAULT '',product_form TEXT NOT NULL DEFAULT '',
+              score REAL,confidence TEXT NOT NULL DEFAULT 'medium',
+              status TEXT NOT NULL DEFAULT 'candidate'
+                CHECK(status IN ('candidate','approved','archived')),
+              analysis TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+              approved_at TEXT);
+            CREATE TABLE IF NOT EXISTS opportunity_notes (
+              opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+              note_id TEXT NOT NULL REFERENCES xhs_notes(id) ON DELETE CASCADE,
+              job_id TEXT NOT NULL REFERENCES opportunity_jobs(id) ON DELETE CASCADE,
+              created_at TEXT NOT NULL,PRIMARY KEY(opportunity_id,note_id));
+            CREATE TABLE IF NOT EXISTS xhs_comments (
+              id TEXT PRIMARY KEY,note_id TEXT NOT NULL REFERENCES xhs_notes(id) ON DELETE CASCADE,
+              parent_id TEXT NOT NULL DEFAULT '',author_name TEXT NOT NULL DEFAULT '',
+              content TEXT NOT NULL,likes INTEGER,published_at TEXT,
+              first_seen TEXT NOT NULL,last_seen TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_xhs_comments_note ON xhs_comments(note_id,last_seen DESC);
+            CREATE TABLE IF NOT EXISTS opportunity_evidence (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+              note_id TEXT NOT NULL REFERENCES xhs_notes(id) ON DELETE CASCADE,
+              comment_id TEXT REFERENCES xhs_comments(id) ON DELETE SET NULL,
+              kind TEXT NOT NULL CHECK(kind IN ('note','comment','metric')),
+              label TEXT NOT NULL DEFAULT '',quote TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              UNIQUE(opportunity_id,note_id,comment_id,kind,label));
+            CREATE TABLE IF NOT EXISTS opportunity_products (
+              opportunity_id TEXT NOT NULL REFERENCES opportunities(id) ON DELETE CASCADE,
+              product_key TEXT NOT NULL DEFAULT '',product_id TEXT NOT NULL DEFAULT '',
+              relation TEXT NOT NULL DEFAULT 'benchmark',created_at TEXT NOT NULL,
+              PRIMARY KEY(opportunity_id,product_key));
+            CREATE INDEX IF NOT EXISTS idx_opportunity_status ON opportunities(status,updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_opportunity_job_created ON opportunity_jobs(created_at DESC);
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
@@ -206,7 +246,7 @@ class Database:
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=9")
+            c.execute("PRAGMA user_version=10")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

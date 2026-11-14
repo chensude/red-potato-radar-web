@@ -11,7 +11,8 @@ import { useViewState } from './workspaceMemory';
 
 type ProductSort='opportunity'|'today'|'yesterday'|'sold';
 type NoteSort='growth'|'engagement'|'likes'|'collects'|'comments'|'published';
-type Navigate=(page:string,context?:{word?:string;view?:string})=>void;
+type Navigate=(page:string,context?:{word?:string;view?:string;opportunity?:string})=>void;
+type DemandOpportunity={id:string;title:string;score:number|null;source_count:number;evidence_count:number;analysis:{summary:string;package:string[]}};
 
 const noteSortNames:Record<NoteSort,string>={growth:'互动增长',engagement:'累计互动',likes:'点赞',collects:'收藏',comments:'评论',published:'发布时间'};
 const sumKnown=(values:(number|null)[])=>values.some(v=>v!==null)?values.reduce<number>((sum,v)=>sum+(v??0),0):null;
@@ -111,6 +112,7 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
   const [scope,setScope]=useViewState('home:scope','');
   const [notes,setNotes]=useState<Note[]>([]),[notesTotal,setNotesTotal]=useState(0),[noteLoading,setNoteLoading]=useState(true);
   const [pending,setPending]=useState(0),[failed,setFailed]=useState(0),[delisted,setDelisted]=useState(0),[sourceCount,setSourceCount]=useState(0);
+  const [demandOpportunities,setDemandOpportunities]=useState<DemandOpportunity[]>([]);
   const [supportError,setSupportError]=useState(''),[lastUpdated,setLastUpdated]=useState(''),[reload,setReload]=useState(0),[selectedNote,setSelectedNote]=useState('');
   const requestId=useRef(0);
 
@@ -123,15 +125,17 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
         api<{products:Product[]}>('/products?state=failed'),
         api<{products:Product[]}>('/products?state=delisted'),
         api<NoteState>('/xhs/status'),
+        api<{opportunities:DemandOpportunity[]}>('/opportunities?status=candidate'),
       ]);
       if(!alive||id!==requestId.current)return;
-      const [noteResult,publishResult,failedResult,delistedResult,stateResult]=results;
+      const [noteResult,publishResult,failedResult,delistedResult,stateResult,opportunityResult]=results;
       if(noteResult.status==='fulfilled'){setNotes(noteResult.value.notes.slice(0,12));setNotesTotal(noteResult.value.total);setSupportError('');}
       else setSupportError(noteResult.reason instanceof Error?noteResult.reason.message:String(noteResult.reason));
       if(publishResult.status==='fulfilled')setPending(publishResult.value.notes.filter(note=>note.status==='pending').length);
       if(failedResult.status==='fulfilled')setFailed(failedResult.value.products.length);
       if(delistedResult.status==='fulfilled')setDelisted(delistedResult.value.products.length);
       if(stateResult.status==='fulfilled')setSourceCount(stateResult.value.sources.length);
+      if(opportunityResult.status==='fulfilled')setDemandOpportunities(opportunityResult.value.opportunities);
       setLastUpdated(new Date().toISOString());setNoteLoading(false);
       timer=window.setTimeout(()=>void load(),30000);
     }
@@ -149,24 +153,25 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
   }).slice(0,8),[notes,noteSort]);
   const commentLeads=useMemo(()=>[...notes].filter(note=>note.comments!=null).sort((a,b)=>(b.comments??0)-(a.comments??0)).slice(0,3),[notes]);
   const opportunities=products.filter(product=>(product.growth_days??0)>=2||(product.growth_rate??0)>10||product.trend==='rising');
-  const validation=products.filter(product=>product.is_focus||product.research_status==='testing').length;
+  const validation=demandOpportunities.length;
   const suspect=products.filter(product=>product.today_suspect&&!product.today_manual&&!product.today_recovered).length;
   const dataIssues=suspect+failed;
   const leadProduct=[...products].filter(product=>!product.today_suspect||product.today_manual||product.today_recovered).sort((a,b)=>productPriority(b,maxToday)-productPriority(a,maxToday))[0];
   const leadNote=[...notes].sort((a,b)=>(noteGrowth(b)??-1)-(noteGrowth(a)??-1))[0];
   const cooling=!!status?.cooldown_until&&new Date(status.cooldown_until)>new Date();
   const monitorState=status?.active?'采集任务执行中':cooling?'采集冷却中':status?.monitoring?'自动监控运行中':'自动监控未启动';
-  const headline=dataIssues>0?`今天有 ${dataIssues} 个数据问题需要处理`:opportunities.length>0?`今天发现 ${opportunities.length} 个值得关注的商品信号`:'工作台已就绪，先建立一个新的观察方向';
+  const leadDemand=demandOpportunities[0];
+  const headline=dataIssues>0?`今天有 ${dataIssues} 个数据问题需要处理`:validation>0?`有 ${validation} 个需求机会等待你验证`:opportunities.length>0?`今天发现 ${opportunities.length} 个值得关注的商品信号`:'工作台已就绪，先粘贴一条笔记建立需求机会';
 
   return <section className="home-command" aria-label="今日工作台">
     <header className="command-hero">
-      <div><span className="command-eyebrow"><Sparkles size={14}/>TODAY'S OPPORTUNITY DESK</span><h1>{headline}</h1><p>当前覆盖 {products.length} 件监控商品、{num(notesTotal)} 篇笔记和 {sourceCount} 个观察来源。先处理机会与异常，再进入详情验证证据。</p></div>
-      <div className="command-actions"><button onClick={()=>navigate('collection')}><Search size={15}/>研究笔记</button>{admin&&<button className="primary" onClick={()=>navigate('discovery')}><Plus size={15}/>新建观察</button>}</div>
+      <div><span className="command-eyebrow"><Sparkles size={14}/>TODAY'S OPPORTUNITY DESK</span><h1>{headline}</h1><p>当前覆盖 {validation} 个需求候选、{products.length} 件监控商品、{num(notesTotal)} 篇笔记和 {sourceCount} 个观察来源。先处理机会与异常，再进入详情验证证据。</p></div>
+      <div className="command-actions"><button onClick={()=>navigate('collection')}><Search size={15}/>研究笔记</button>{admin&&<button className="primary" onClick={()=>navigate('opportunities')}><Plus size={15}/>粘贴笔记分析</button>}</div>
     </header>
 
     <div className="command-kpis">
       <button onClick={()=>navigate('board')}><span className="kpi-icon opportunity"><TrendingUp size={18}/></span><span><small>新增机会</small><strong>{opportunities.length}</strong><em>商品增长信号</em></span><ArrowRight size={15}/></button>
-      <button onClick={()=>navigate('board')}><span className="kpi-icon validation"><Lightbulb size={18}/></span><span><small>待验证</small><strong>{validation}</strong><em>重点关注与测试中</em></span><ArrowRight size={15}/></button>
+      <button onClick={()=>navigate('opportunities')}><span className="kpi-icon validation"><Lightbulb size={18}/></span><span><small>待验证</small><strong>{validation}</strong><em>评论需求候选</em></span><ArrowRight size={15}/></button>
       <button onClick={()=>navigate(failed?'failed':'board')}><span className={'kpi-icon '+(dataIssues?'alert':'healthy')}><CircleAlert size={18}/></span><span><small>数据异常</small><strong>{dataIssues}</strong><em>{dataIssues?'建议优先处理':'当前无阻塞'}</em></span><ArrowRight size={15}/></button>
       <button onClick={()=>navigate('pending')}><span className="kpi-icon pending"><Send size={18}/></span><span><small>待发布</small><strong>{pending}</strong><em>等待手机执行</em></span><ArrowRight size={15}/></button>
     </div>
@@ -175,11 +180,12 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
       <section className="command-card priority-card">
         <header><div><span className="section-kicker">ACTION QUEUE</span><h2>今日优先处理</h2></div><button className="section-link" onClick={()=>navigate('board')}>进入监控中心 <ArrowRight size={14}/></button></header>
         <div className="priority-list">
+          {leadDemand&&<article><span className="opportunity-type product">需求机会</span><div><h3>{leadDemand.title}</h3><p>{leadDemand.analysis.summary}</p><small>AI评分 {leadDemand.score??'—'} · {leadDemand.source_count} 篇来源 · {leadDemand.evidence_count} 条评论证据</small></div><button onClick={()=>navigate('opportunities')}>继续验证</button></article>}
           {leadProduct&&<article><span className={'opportunity-type '+(productLabel(leadProduct)==='待核对'?'warning':'product')}>{productLabel(leadProduct)}</span><div><h3>{leadProduct.title}</h3><p>{productSignal(leadProduct)}</p><small>{leadProduct.shop_name||'店铺未知'} · 数据可信度 {confidence(leadProduct)} · {formatAgo(leadProduct.last_captured)}</small></div><button onClick={()=>openProduct(leadProduct)}>查看证据</button></article>}
           {leadNote&&<article><span className="opportunity-type note">{noteLabel(leadNote)}</span><div><h3>{leadNote.title||'未提供标题'}</h3><p>{noteSignal(leadNote)}</p><small>{leadNote.author_name||'作者未知'} · 发布 {dateTime(leadNote.published_at)} · {formatAgo(leadNote.captured_at)}</small></div><button onClick={()=>setSelectedNote(leadNote.id)}>查看笔记</button></article>}
           {dataIssues>0&&<article><span className="opportunity-type warning">需处理</span><div><h3>{failed?`${failed} 件商品采集失败`: `${suspect} 件商品读数待核对`}</h3><p>异常数据不会进入可靠机会判断，建议先检查失败原因或校准读数。</p><small>另有 {delisted} 件下架商品保留在历史档案</small></div><button onClick={()=>navigate(failed?'failed':'board')}>处理异常</button></article>}
           {pending>0&&<article><span className="opportunity-type task">待执行</span><div><h3>{pending} 篇内容等待发布</h3><p>电脑端内容已经准备好，可进入手机发布流程继续处理。</p><small>发布后记得回到工作台标记完成</small></div><button onClick={()=>navigate('pending')}>查看待办</button></article>}
-          {!leadProduct&&!leadNote&&!dataIssues&&!pending&&<div className="priority-empty"><Sparkles size={27}/><strong>先创建第一个观察主题</strong><p>输入品类或关键词，系统会把商品、笔记和监控信号组织成可处理的机会。</p>{admin&&<button className="primary" onClick={()=>navigate('discovery')}>开始发现机会</button>}</div>}
+          {!leadDemand&&!leadProduct&&!leadNote&&!dataIssues&&!pending&&<div className="priority-empty"><Sparkles size={27}/><strong>先粘贴第一条笔记</strong><p>系统会读取笔记与公开评论，生成一张带证据的产品机会卡。</p>{admin&&<button className="primary" onClick={()=>navigate('opportunities')}>开始发现机会</button>}</div>}
         </div>
       </section>
 
@@ -197,7 +203,7 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
 
     <div className="command-secondary-grid">
       <section className="command-card map-card"><header><div><span className="section-kicker">OPPORTUNITY MAP</span><h2>商品机会地图</h2><p>用近期增长和今日公开销量变化判断下一步研究顺序。</p></div><button className="section-link" onClick={()=>navigate('board')}>查看全部 <ArrowRight size={14}/></button></header><OpportunityMap products={products} open={openProduct}/></section>
-      <section className="command-card demand-card"><header><div><span className="section-kicker">DEMAND SIGNALS</span><h2>评论需求线索</h2></div><span className="coming-badge">能力建设中</span></header><div className="demand-notice"><CircleAlert size={18}/><div><strong>当前只采集评论数量</strong><p>评论正文与需求聚类尚未接入。这里不会用模拟数据生成“AI 洞察”。</p></div></div><h3>可先人工研究的高评论笔记</h3><div className="comment-leads">{commentLeads.length?commentLeads.map(note=><button key={note.id} onClick={()=>setSelectedNote(note.id)}><span>{note.title||'未提供标题'}</span><small>{num(note.comments)} 条公开评论 <ArrowRight size={12}/></small></button>):<p>暂无带评论数据的笔记样本。</p>}</div><button className="demand-action" onClick={()=>navigate('collection')}>进入笔记研究 <ArrowRight size={14}/></button></section>
+      <section className="command-card demand-card"><header><div><span className="section-kicker">DEMAND SIGNALS</span><h2>评论需求线索</h2></div><span className="coming-badge">已接入</span></header><div className="demand-notice"><Lightbulb size={18}/><div><strong>{validation?`${validation} 个机会等待验证`:'等待第一条需求样本'}</strong><p>评论正文由AI归纳，但每条结论都保留来源笔记和评论原文。</p></div></div><h3>需求机会</h3><div className="comment-leads">{demandOpportunities.length?demandOpportunities.slice(0,3).map(item=><button key={item.id} onClick={()=>navigate('opportunities')}><span>{item.title}</span><small>{item.evidence_count} 条评论证据 · {item.score??'—'}分 <ArrowRight size={12}/></small></button>):commentLeads.length?commentLeads.map(note=><button key={note.id} onClick={()=>setSelectedNote(note.id)}><span>{note.title||'未提供标题'}</span><small>{num(note.comments)} 条公开评论待分析 <ArrowRight size={12}/></small></button>):<p>暂无需求样本，先粘贴一条笔记链接。</p>}</div><button className="demand-action" onClick={()=>navigate('opportunities')}>进入需求机会 <ArrowRight size={14}/></button></section>
     </div>
 
     <div className="command-ranking-grid">
@@ -207,7 +213,7 @@ export default function WorkspaceCommandCenter({products,loading,revision,status
 
     <section className="command-card workspace-health"><div><span className={'health-icon '+(dataIssues?'warning':'healthy')}>{dataIssues?<CircleAlert size={18}/>:<Radar size={18}/>}</span><span><strong>{monitorState}</strong><small>{dataIssues?`${dataIssues} 个问题可能影响机会判断`:'商品监控、笔记样本和发布任务已汇总到同一工作台'}</small></span></div><div className="health-actions"><button onClick={()=>navigate('settings')}><Settings size={14}/>数据与设置</button>{admin&&<button onClick={()=>navigate('add')}><Plus size={14}/>添加商品</button>}</div></section>
 
-    <details className="dash-method"><summary>数据口径与可信度说明</summary><p>“机会”基于当前已保存的公开销量快照、互动增长和研究状态进行排序，只用于确定研究优先级，不代表真实支付订单、利润或确定趋势。商品可信度 A/B/C 分别表示快照较完整、具备基本判断条件、数据仍需积累或核对。评论需求尚未接入正文，不生成需求结论。</p></details>
+    <details className="dash-method"><summary>数据口径与可信度说明</summary><p>“机会”基于当前已保存的公开销量快照、互动增长、评论原文和研究状态进行排序，只用于确定研究优先级，不代表真实支付订单、利润或确定趋势。商品可信度 A/B/C 分别表示快照较完整、具备基本判断条件、数据仍需积累或核对；单篇笔记生成的需求机会最高为中等可信，仍需多来源与销量验证。</p></details>
     {selectedNote&&<NoteDetail id={selectedNote} close={()=>setSelectedNote('')}/>}
   </section>;
 }

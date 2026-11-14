@@ -11,4 +11,5 @@ import './publishing.css';
 import './simplified-workbench.css';
 import './dashboard.css';
 import './workflow.css';
+import './opportunities.css';
 createRoot(document.getElementById('root')!).render(window.location.pathname.replace(/\/$/,'')==='/publish'?<MobilePublish/>:<App/>);

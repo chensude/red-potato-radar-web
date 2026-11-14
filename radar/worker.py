@@ -10,6 +10,7 @@ from .timeutil import now, stamp, parse, next_boundary
 from . import wecom
 from .note_tracking import NoteTracker
 from .discovery import Discovery
+from .opportunities import OpportunityPipeline
 
 
 class Worker:
@@ -28,10 +29,12 @@ class Worker:
         self.threads = []
         self.notes = NoteTracker(db, data_dir)
         self.discovery = Discovery(self)
+        self.opportunities = OpportunityPipeline(self)
 
     def start(self):
         self.notes.start()
         self.discovery.start()
+        self.opportunities.start()
         for target in (self.loop, self.schedule):
             t = threading.Thread(target=target, daemon=True)
             t.start()
@@ -70,6 +73,7 @@ class Worker:
         self.cancel_event.set()
         self.notes.shutdown()
         self.discovery.shutdown()
+        self.opportunities.shutdown()
         for t in self.threads: t.join(timeout=2)
 
     def schedule(self):

@@ -18,7 +18,7 @@ const normalizeProduct=(p:Product):Product=>{
   const tags=Array.isArray(p.tags)?p.tags.filter(t=>typeof t==='string'):[];
   return {...p,tags,keywords:Array.isArray(p.keywords)?p.keywords.filter(w=>typeof w==='string'):[],presentation:presentProduct({...p,tags})};
 };
-type Props={initialKeyword?:string;initialAction?:'trend'|'products';admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:(id?:string)=>void;study:(word:string)=>void};
+type Props={initialKeyword?:string;initialAction?:'trend'|'products';opportunityId?:string;admin:boolean;notify:(message:string,error?:boolean)=>void;report:(error:unknown)=>void;settings:()=>void;monitor:(id?:string)=>void;study:(word:string)=>void};
 const running=(j:Job|null)=>j?.status==='queued'||j?.status==='running';
 const value=(m:Metrics|undefined,k:'score'|'notes'|'change')=>m?.[k]!=null?num(m[k] as number):m?.[`${k}_text`]||'—';
 const cachedTrend=(t:Trend):Trend=>!t.stat_at&&t.summary_at?{...t,stat:t.summary,stat_at:t.summary_at}:t;
@@ -41,7 +41,7 @@ function TrendChart({points=[]}:{points:NonNullable<Trend['daily']>}){
   </svg>;
 }
 
-export default function ProductDiscovery({admin,notify,report,settings,monitor,study,initialKeyword,initialAction}:Props){
+export default function ProductDiscovery({admin,notify,report,settings,monitor,study,initialKeyword,initialAction,opportunityId}:Props){
   const memory='discovery:'+(initialKeyword||'workspace')+':';
   const [mode,setMode]=useViewState<'discover'|'saved'>(memory+'mode',initialKeyword?'discover':'saved'),[seed,setSeed]=useViewState(memory+'seed',initialKeyword||''),[state,setState]=useState<State|null>(null);
   const [job,setJob]=useState<Job|null>(null),[words,setWords]=useState<Keyword[]>([]),[trend,setTrend]=useState<Trend|null>(null);
@@ -128,18 +128,19 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,s
   }
   async function save(p:Product,saved:boolean){
     if(startLock.current)return;startLock.current=true;setBusy(true);
-    try{const r=await api<{message:string}>('/discovery/save',{key:p.key,saved});notify(r.message);if(mounted.current){refreshCandidates(saved?undefined:p.key);if(detail?.key===p.key)setDetail(!saved&&mode==='saved'?null:{...p,saved_at:saved?new Date().toISOString():null});}}
+    try{const r=await api<{message:string}>('/discovery/save',{key:p.key,saved});if(saved&&opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(saved&&opportunityId?'已加入选品库，并关联到需求机会卡':r.message);if(mounted.current){refreshCandidates(saved?undefined:p.key);if(detail?.key===p.key)setDetail(!saved&&mode==='saved'?null:{...p,saved_at:saved?new Date().toISOString():null});}}
     catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
   }
   async function addMonitor(p:Product,item_id=''){
     if(!p.item_id&&!item_id){setDetail(p);setLink('');return;}
     if(startLock.current)return;startLock.current=true;setBusy(true);
-    try{const r=await api<{message:string}>('/discovery/monitor',{key:p.key,item_id});notify(r.message);if(mounted.current){setDetail(null);refreshCandidates(p.key);}}
+    try{const r=await api<{message:string}>('/discovery/monitor',{key:p.key,item_id});if(opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(opportunityId?r.message+'，并已关联需求机会卡':r.message);if(mounted.current){setDetail(null);refreshCandidates(p.key);}}
     catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
   }
   const blocked=busy||!!state?.active||!!running(job),canRun=admin&&state?.key_saved&&!blocked;
   function switchMode(m:'discover'|'saved'){setMode(m);setPage(1);setFilter('');setQuery('');}
   return <div className="discovery">
+    {opportunityId&&<div className="discovery-opportunity-context">正在为需求机会查找对标商品；加入选品库或商品监控后会自动关联回机会卡。</div>}
     <div className="discovery-tabs" role="tablist" aria-label="选品方式">
       <button role="tab" aria-selected={mode==='saved'} onClick={()=>switchMode('saved')}>我的选品 <span>{state?.saved_count||0}</span></button>
       <button role="tab" aria-selected={mode==='discover'} onClick={()=>switchMode('discover')}>发现商品</button>
