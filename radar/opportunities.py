@@ -287,7 +287,7 @@ class OpportunityPipeline:
         with self.lock:
             request_url = self.request_urls.pop(jid, '')
         self.db.execute("UPDATE opportunity_jobs SET status='running',stage='note',message='正在获取笔记详情' WHERE id=?", (jid,))
-        self.db.execute("UPDATE xhs_runs SET status='running',message='正在生成需求机会' WHERE id=?", (jid,))
+        self.db.execute("UPDATE xhs_runs SET status='running',message='正在整理产品方向' WHERE id=?", (jid,))
         client = self.client_factory(self.worker.notes.key(), self.check, lambda n: self._progress(jid, n))
         # TikHub supports share_text directly. It is more reliable for notes whose public
         # detail requires parameters from the share link, while remaining transient here.
@@ -325,7 +325,7 @@ class OpportunityPipeline:
         input_evidence += [{'id': 'comment:' + c['id'], 'kind': 'comment', 'text': c['content'], 'likes': c['likes']} for c in comments]
         payload = {'note': {k: note.get(k) for k in ('id', 'title', 'body', 'author_name', 'tags', 'likes', 'collects', 'comments')},
                    'evidence': input_evidence, 'source_count': 1}
-        self.db.execute("UPDATE opportunity_jobs SET stage='ai',message='正在识别需求和产品机会' WHERE id=?", (jid,))
+        self.db.execute("UPDATE opportunity_jobs SET stage='ai',message='正在识别需求和产品方向' WHERE id=?", (jid,))
         ai = self.ai_factory(self.worker.notes.research.key(), ai_settings(self.db), self.check)
         analysis = validate_analysis(ai.analyze(ANALYSIS_SCHEMA, json.dumps(payload, ensure_ascii=False)),
                                      {e['id'] for e in input_evidence})
@@ -365,12 +365,12 @@ class OpportunityPipeline:
                                (f'分析完成 · 采集 {len(comments)} 条评论', oid, at, jid))
             connection.execute("UPDATE xhs_runs SET status='done',message=?,finished_at=? WHERE id=?",
                                (f'需求分析完成 · 采集 {len(comments)} 条评论', at, jid))
-        self.db.log('success', 'opportunity', f'已生成需求机会：{analysis["title"]}')
+        self.db.log('success', 'opportunity', f'已生成产品方向：{analysis["title"]}')
 
     def listing(self, params):
         status = params.get('status', '')
         if status and status not in ('candidate', 'approved', 'archived'):
-            raise ValueError('需求机会状态不正确')
+            raise ValueError('产品方向状态不正确')
         where = ' WHERE o.status=?' if status else ''
         args = (status,) if status else ()
         rows = self.db.rows('''SELECT o.*,
@@ -383,10 +383,10 @@ class OpportunityPipeline:
 
     def detail(self, oid):
         if not isinstance(oid, str) or not re.fullmatch(r'[a-f0-9]{24}', oid):
-            raise ValueError('需求机会 ID 不正确')
+            raise ValueError('产品方向 ID 不正确')
         rows = self.db.rows('SELECT * FROM opportunities WHERE id=?', (oid,))
         if not rows:
-            raise ValueError('未找到需求机会')
+            raise ValueError('未找到产品方向')
         item = rows[0]
         item['analysis'] = json.loads(item['analysis'])
         item['notes'] = self.db.rows('''SELECT n.id,n.title,n.author_name,n.body,m.likes,m.collects,m.comments
@@ -406,19 +406,19 @@ class OpportunityPipeline:
     def set_status(self, body):
         oid, status = body.get('id'), body.get('status')
         if status not in ('candidate', 'approved', 'archived'):
-            raise ValueError('请选择继续验证、确认入库或暂不考虑')
+            raise ValueError('请选择待判断、准备产品或暂不考虑')
         if not isinstance(oid, str) or not self.db.rows('SELECT id FROM opportunities WHERE id=?', (oid,)):
-            raise ValueError('需求机会不存在')
+            raise ValueError('产品方向不存在')
         at = stamp()
         self.db.execute('UPDATE opportunities SET status=?,approved_at=?,updated_at=? WHERE id=?',
                         (status, at if status == 'approved' else None, at, oid))
-        messages = {'approved': '已进入商品资产库', 'archived': '已移入暂不考虑', 'candidate': '已移回待验证'}
+        messages = {'approved': '已移到准备产品', 'archived': '已移入暂不考虑', 'candidate': '已移回待判断'}
         return {'message': messages[status]}
 
     def link_product(self, body):
         oid, key = body.get('id'), body.get('key')
         if not isinstance(oid, str) or not self.db.rows('SELECT id FROM opportunities WHERE id=?', (oid,)):
-            raise ValueError('需求机会不存在')
+            raise ValueError('产品方向不存在')
         if not isinstance(key, str):
             raise ValueError('对标商品参数不正确')
         products = self.db.rows('SELECT data FROM discovery_products WHERE key=?', (key,))
@@ -428,7 +428,7 @@ class OpportunityPipeline:
         self.db.execute('''INSERT OR REPLACE INTO opportunity_products
             (opportunity_id,product_key,product_id,relation,created_at) VALUES (?,?,?,'benchmark',?)''',
             (oid, key, data.get('item_id', ''), stamp()))
-        return {'message': '已关联到这张需求机会卡'}
+        return {'message': '已放回这个产品方向'}
 
 
 def route(app, user, method, path, params, body):
@@ -447,4 +447,4 @@ def route(app, user, method, path, params, body):
             return pipeline.set_status(body)
         if path == '/api/opportunities/product-link':
             return pipeline.link_product(body)
-    raise ValueError('未找到需求机会接口')
+    raise ValueError('未找到产品方向接口')

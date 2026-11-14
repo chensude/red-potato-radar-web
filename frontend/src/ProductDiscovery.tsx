@@ -128,22 +128,22 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,s
   }
   async function save(p:Product,saved:boolean){
     if(startLock.current)return;startLock.current=true;setBusy(true);
-    try{const r=await api<{message:string}>('/discovery/save',{key:p.key,saved});if(saved&&opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(saved&&opportunityId?'已加入选品库，并关联到需求机会卡':r.message);if(mounted.current){refreshCandidates(saved?undefined:p.key);if(detail?.key===p.key)setDetail(!saved&&mode==='saved'?null:{...p,saved_at:saved?new Date().toISOString():null});}}
+    try{const r=await api<{message:string}>('/discovery/save',{key:p.key,saved});if(saved&&opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(saved&&opportunityId?'已保存作参考，并放回产品方向':r.message);if(mounted.current){refreshCandidates(saved?undefined:p.key);if(detail?.key===p.key)setDetail(!saved&&mode==='saved'?null:{...p,saved_at:saved?new Date().toISOString():null});}}
     catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
   }
   async function addMonitor(p:Product,item_id=''){
     if(!p.item_id&&!item_id){setDetail(p);setLink('');return;}
     if(startLock.current)return;startLock.current=true;setBusy(true);
-    try{const r=await api<{message:string}>('/discovery/monitor',{key:p.key,item_id});if(opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(opportunityId?r.message+'，并已关联需求机会卡':r.message);if(mounted.current){setDetail(null);refreshCandidates(p.key);}}
+    try{const r=await api<{message:string}>('/discovery/monitor',{key:p.key,item_id});if(opportunityId)await api('/opportunities/product-link',{id:opportunityId,key:p.key});notify(opportunityId?r.message+'，并已放回产品方向':r.message);if(mounted.current){setDetail(null);refreshCandidates(p.key);}}
     catch(e){report(e);}finally{startLock.current=false;if(mounted.current)setBusy(false);}
   }
   const blocked=busy||!!state?.active||!!running(job),canRun=admin&&state?.key_saved&&!blocked;
   function switchMode(m:'discover'|'saved'){setMode(m);setPage(1);setFilter('');setQuery('');}
   return <div className="discovery">
-    {opportunityId&&<div className="discovery-opportunity-context">正在为需求机会查找对标商品；加入选品库或商品监控后会自动关联回机会卡。</div>}
+    {opportunityId&&<div className="discovery-opportunity-context">正在验证这个产品方向。保存参考商品或开始跟踪销量后，结果会自动带回准备清单。</div>}
     <div className="discovery-tabs" role="tablist" aria-label="选品方式">
-      <button role="tab" aria-selected={mode==='saved'} onClick={()=>switchMode('saved')}>我的选品 <span>{state?.saved_count||0}</span></button>
-      <button role="tab" aria-selected={mode==='discover'} onClick={()=>switchMode('discover')}>发现商品</button>
+      <button role="tab" aria-selected={mode==='saved'} onClick={()=>switchMode('saved')}>已保存参考 <span>{state?.saved_count||0}</span></button>
+      <button role="tab" aria-selected={mode==='discover'} onClick={()=>switchMode('discover')}>搜索商品</button>
     </div>
     {mode==='discover'&&<>
       <section className="discovery-panel">
@@ -168,16 +168,16 @@ export default function ProductDiscovery({admin,notify,report,settings,monitor,s
       {(!!job.result?.warnings?.length||!running(job))&&<details><summary>采集详情</summary><p>{dateTime(job.created_at)} · 请求 {job.requests} 次{job.result?.target?` · 目标 ${job.result.target} 件，实际 ${job.result.products?.length||0} 件`:''}</p>{job.result?.stop_reason&&<p>{job.result.stop_reason}</p>}{job.result?.pages?.map(p=><p key={p.page}>第 {p.page} 页：返回 {p.returned} 件，新增 {p.new} 件</p>)}{job.result?.warnings?.map((w,i)=><p key={i}>{w}</p>)}{job.result?.calls?.map((c,i)=><div className="discovery-call" key={i}><strong>{i+1}. {c.label} · {c.http_status?`HTTP ${c.http_status}`:c.status==='done'?'已返回':c.status==='error'?'失败':'请求中'}</strong><code>{c.method} {c.path}</code>{c.message&&<p>{c.message}</p>}</div>)}</details>}
     </section>}
     {(mode==='saved'||!!searchTerm)&&<section ref={resultsRef} className="discovery-panel discovery-results">
-      <div className="discovery-section-head"><h2>{mode==='saved'?'待考虑的商品':searchTerm?`「${searchTerm}」的商品`:'商品结果'} {mode==='discover'&&<span>{products.total||''}</span>}</h2>{mode==='saved'&&<button className="small" onClick={()=>monitor()}>商品监控 <ChevronRight size={14}/></button>}{mode==='discover'&&searchTerm&&<button className="workflow-text-button" onClick={()=>study(searchTerm)}>研究相关笔记 <ChevronRight size={14}/></button>}</div>
+      <div className="discovery-section-head"><h2>{mode==='saved'?'保存作参考的商品':searchTerm?`「${searchTerm}」的商品`:'商品结果'} {mode==='discover'&&<span>{products.total||''}</span>}</h2>{mode==='saved'&&<button className="small" onClick={()=>monitor()}>看市场结果 <ChevronRight size={14}/></button>}{mode==='discover'&&searchTerm&&<button className="workflow-text-button" onClick={()=>study(searchTerm)}>查看相关笔记素材 <ChevronRight size={14}/></button>}</div>
       {mode==='discover'&&!searchTerm&&<p className="discovery-empty">在关键词列表点击“找商品”，结果会显示在这里。</p>}
       {(mode==='saved'||!!searchTerm)&&<>
         <form className="discovery-filter" onSubmit={e=>{e.preventDefault();setFilter(query);setPage(1);}}><input aria-label="筛选已获取商品" value={query} onChange={e=>setQuery(e.target.value)} placeholder="筛选名称或店铺"/><button className="small">筛选</button>{mode==='discover'&&<button type="button" className="small" disabled={!canRun} onClick={()=>void start('products',searchTerm)}>重新搜索</button>}</form>
         {loading&&<p role="status">正在读取商品…</p>}
         <div ref={productScroll} className="discovery-table-scroll discovery-product-scroll"><table className="discovery-products"><thead><tr><th>商品 / 店铺</th><th>价格</th><th>累计已售</th><th>更新时间</th><th>操作</th></tr></thead><tbody>{products.products.map(p=><tr key={p.key}>
           <td><button className="discovery-product" onClick={()=>{setDetail(p);setLink('');}}>{p.cover&&<img src={p.cover} alt="" loading="lazy" referrerPolicy="no-referrer"/>}<span><strong>{p.title}</strong><small>{p.shop_name||'店铺未提供'}</small>{p.presentation.signals.length>0&&<small>{p.presentation.signals.join(' · ')}</small>}</span></button></td>
-          <td><strong className="discovery-number">{p.presentation.price}</strong></td><td><strong className={'discovery-number'+(p.presentation.salesNote?' is-uncertain':'')}>{p.presentation.sales}</strong>{p.presentation.salesNote&&<small className="discovery-sales-note">{p.presentation.salesNote}</small>}</td><td>{dateTime(p.last_seen)}</td><td>{admin&&(mode==='saved'?<div className="discovery-row-actions"><button className="small" disabled={busy} onClick={()=>void addMonitor(p)}>加入监控</button><button className="small discovery-remove" aria-label={'移除选品 '+p.title} disabled={busy} onClick={()=>void save(p,false)}>移除</button></div>:<button className="small" disabled={busy||!!p.saved_at||!!p.monitor_state} onClick={()=>void save(p,true)}><Bookmark size={13}/>{p.monitor_state==='active'?'监控中':p.monitor_state==='archived'?'已归档':p.saved_at?'已入库':'加入选品库'}</button>)}</td>
+          <td><strong className="discovery-number">{p.presentation.price}</strong></td><td><strong className={'discovery-number'+(p.presentation.salesNote?' is-uncertain':'')}>{p.presentation.sales}</strong>{p.presentation.salesNote&&<small className="discovery-sales-note">{p.presentation.salesNote}</small>}</td><td>{dateTime(p.last_seen)}</td><td>{admin&&(mode==='saved'?<div className="discovery-row-actions"><button className="small" disabled={busy} onClick={()=>void addMonitor(p)}>跟踪销量</button><button className="small discovery-remove" aria-label={'移除参考商品 '+p.title} disabled={busy} onClick={()=>void save(p,false)}>移除</button></div>:<button className="small" disabled={busy||!!p.saved_at||!!p.monitor_state} onClick={()=>void save(p,true)}><Bookmark size={13}/>{p.monitor_state==='active'?'正在跟踪':p.monitor_state==='archived'?'已停止':p.saved_at?'已保存':'保存作参考'}</button>)}</td>
         </tr>)}</tbody></table></div>
-        {!products.total&&!loading&&<p className="discovery-empty">{mode==='saved'?'暂无待考虑的选品，已加入监控的商品可在商品监控查看。':running(job)?'正在获取商品…':'没有已保存的商品结果。点击上方“搜索商品”获取。'}</p>}
+        {!products.total&&!loading&&<p className="discovery-empty">{mode==='saved'?'还没有保存参考商品，搜索后可以把相似商品留在这里。':running(job)?'正在获取商品…':'没有已保存的商品结果。点击上方“搜索商品”获取。'}</p>}
         {products.total>30&&<div className="discovery-pagination"><button className="small" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>上一页</button><span>{page} / {Math.ceil(products.total/30)}</span><button className="small" disabled={page*30>=products.total} onClick={()=>setPage(p=>p+1)}>下一页</button></div>}
         {mode==='discover'&&searchTerm&&<p className="discovery-hint">累计已售不是今日销量。加入监控后可查看近期变化。</p>}
       </>}
