@@ -406,13 +406,14 @@ class OpportunityPipeline:
     def set_status(self, body):
         oid, status = body.get('id'), body.get('status')
         if status not in ('candidate', 'approved', 'archived'):
-            raise ValueError('请选择继续观察、确认入库或归档')
+            raise ValueError('请选择继续验证、确认入库或暂不考虑')
         if not isinstance(oid, str) or not self.db.rows('SELECT id FROM opportunities WHERE id=?', (oid,)):
             raise ValueError('需求机会不存在')
         at = stamp()
         self.db.execute('UPDATE opportunities SET status=?,approved_at=?,updated_at=? WHERE id=?',
                         (status, at if status == 'approved' else None, at, oid))
-        return {'message': '已进入商品资产库' if status == 'approved' else '状态已更新'}
+        messages = {'approved': '已进入商品资产库', 'archived': '已移入暂不考虑', 'candidate': '已移回待验证'}
+        return {'message': messages[status]}
 
     def link_product(self, body):
         oid, key = body.get('id'), body.get('key')

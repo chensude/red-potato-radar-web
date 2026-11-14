@@ -52,7 +52,7 @@ export default function OpportunityInbox({admin,notify,report,findProducts}:{
     <div className="opportunity-tabs" role="tablist" aria-label="需求机会状态">
       <button role="tab" aria-selected={status==='candidate'} onClick={()=>setStatus('candidate')}>待验证</button>
       <button role="tab" aria-selected={status==='approved'} onClick={()=>setStatus('approved')}>商品资产</button>
-      <button role="tab" aria-selected={status==='archived'} onClick={()=>setStatus('archived')}>已归档</button>
+      <button role="tab" aria-selected={status==='archived'} onClick={()=>setStatus('archived')}>暂不考虑</button>
     </div>
     {loading?<div className="opportunity-loading"><LoaderCircle className="spin" size={18}/>正在读取需求机会…</div>:items.length?<div className="opportunity-grid">{items.map(item=><article key={item.id} className="opportunity-card">
       <div className="opportunity-card-top"><span className={'opportunity-score '+((item.score||0)>=7?'is-strong':'')}>{item.score==null?'—':item.score.toFixed(1)}<small>/10</small></span><span className="opportunity-confidence">{confidence[item.confidence]||item.confidence}</span></div>
@@ -71,7 +71,7 @@ export default function OpportunityInbox({admin,notify,report,findProducts}:{
       {!!detail.products.length&&<section><h3>已关联的对标商品</h3><div className="opportunity-sources">{detail.products.map(product=>product.url?<a key={product.product_key} href={product.url} target="_blank" rel="noreferrer"><ExternalLink size={13}/>{product.title||product.product_id}{product.shop_name?` · ${product.shop_name}`:''}</a>:<span key={product.product_key}>{product.title||product.product_id}</span>)}</div></section>}
       <section><h3>下一步</h3><ul>{detail.analysis.next_actions.map(value=><li key={value}>{value}</li>)}</ul></section>
       <div className="opportunity-sources">{detail.notes.map(note=><a key={note.id} href={'https://www.xiaohongshu.com/explore/'+note.id} target="_blank" rel="noreferrer"><ExternalLink size={13}/>{note.title||'查看来源笔记'} · 赞 {note.likes??'—'} / 藏 {note.collects??'—'} / 评 {note.comments??'—'}</a>)}</div>
-      {admin&&<div className="opportunity-actions"><button onClick={()=>findProducts(detail.analysis.search_keywords[0]||detail.title,detail.id)}><Search size={15}/>查找对标商品</button>{detail.status!=='approved'&&<button className="primary" onClick={()=>void move(detail.id,'approved')}><PackageCheck size={15}/>确认进入商品资产</button>}{detail.status==='approved'&&<button onClick={()=>void move(detail.id,'candidate')}><Check size={15}/>退回继续验证</button>}{detail.status!=='archived'&&<button onClick={()=>void move(detail.id,'archived')}><Archive size={15}/>归档</button>}</div>}
+      {admin&&<div className="opportunity-actions"><button onClick={()=>findProducts(detail.analysis.search_keywords[0]||detail.title,detail.id)}><Search size={15}/>查找对标商品</button>{detail.status!=='approved'&&<button className="primary" onClick={()=>void move(detail.id,'approved')}><PackageCheck size={15}/>确认进入商品资产</button>}{detail.status==='approved'&&<button onClick={()=>void move(detail.id,'candidate')}><Check size={15}/>退回继续验证</button>}{detail.status!=='archived'&&<button onClick={()=>void move(detail.id,'archived')}><Archive size={15}/>暂不考虑</button>}</div>}
     </div></Modal>}
   </div>;
 }
