@@ -1,0 +1,153 @@
+{
+  "model": "gpt-image-2.5-flare",
+  "provider": "APIMart",
+  "resolution": "1k",
+  "quality": "medium",
+  "purpose": "AI-generated illustrative scenarios, not actual products or sales evidence.",
+  "assets": [
+    {
+      "title": "家长会 PPT",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Open slim laptop on light oak teacher desk displaying an elegant sage-and-cream illustrated school-family presentation. Screen has a leafy tree and small school illustration, large title \"家长会\". Two matching printed landscape slides show classroom-routine infographic and neat school calendar. White cup and pencil unobtrusively behind. Three-quarter overhead view, softly blurred classroom, fresh calm confident education product photography.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3JPFCCKGADPZYA5H7Z6D",
+      "cost": 0.008052,
+      "credits_cost": 0.08052000000000001,
+      "usage": {
+        "input_tokens": 207,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 207
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 508
+      },
+      "bytes": 122614,
+      "file": "parent-meeting.webp"
+    },
+    {
+      "title": "教室环创素材",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Beautiful kindergarten reading corner: ivory wall with imaginative handmade layered-paper forest bulletin display, scalloped forest canopy, sky-blue birds, sage leaves and colorful reading pockets. Foreground oak table with matching printable cutout sheets and scissors demonstrates digital printables becoming real classroom decoration. Tiny wooden chair to side. Cream, sky blue and sage, cheerful sophisticated close-up room photography. No visible words.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3MYEWHQ1GMK5S2NZC0DN",
+      "cost": 0.008048,
+      "credits_cost": 0.08048,
+      "usage": {
+        "input_tokens": 206,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 206
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 507
+      },
+      "bytes": 140784,
+      "file": "classroom-decor.webp"
+    },
+    {
+      "title": "立体手抄报",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Spectacular finished handmade pop-up paper report on cream craft desk: open landscape folder with three-dimensional storybook garden rising from center, layered paper flowers, small arched bridge, butterflies and tiny open book. Neatly arranged printable template pieces and child-safe scissors. Peach, butter yellow and terracotta. Oblique close-up emphasizes folded cardstock construction and beautiful layered paper shadows. Not abstract origami, no visible words.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3Q6KJ1VSTX79QY63VHDF",
+      "cost": 0.008072,
+      "credits_cost": 0.08071999999999999,
+      "usage": {
+        "input_tokens": 212,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 212
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 513
+      },
+      "bytes": 159962,
+      "file": "paper-craft.webp"
+    },
+    {
+      "title": "新手班主任手册",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Practical teacher planner open on light oak desk, four useful printed inserts arranged around it: class seating grid with soft-colored square icons, weekly schedule of pastel time blocks, parent communication cards and checklist. Matching closed oat linen book with sage spine has exact title \"班主任手册\". Copper binder clip and simple pen. Warm oat, ivory and muted olive, editorial overhead stationery photography, real printed structure, tactile paper, no other readable words.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3SEVMTQ24C1HZXRW2RP2",
+      "cost": 0.008092,
+      "credits_cost": 0.08092,
+      "usage": {
+        "input_tokens": 217,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 217
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 518
+      },
+      "bytes": 126456,
+      "file": "teacher-handbook.webp"
+    },
+    {
+      "title": "结构化面试练习卡",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Thick interview practice flashcards fanned across ivory desk beside upright lavender storage box and open ring-bound practice booklet. Cards contain professional diagrammatic response frameworks: three connected circles, branching logic tree, short three-step arrows, small numbered tags. Main card has exact title \"面试练习卡\". Dusty lilac, muted plum, cream. Overhead editorial product photography, elegant layered depth and useful informational diagrams, no other readable words.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3VQ1SCPRK3G4SNE9AQQ5",
+      "cost": 0.008092,
+      "credits_cost": 0.08092,
+      "usage": {
+        "input_tokens": 217,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 217
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 518
+      },
+      "bytes": 96884,
+      "file": "interview-cards.webp"
+    },
+    {
+      "title": "亲子研学手册",
+      "prompt": "Use case: product-mockup. Attractive premium editorial photograph for a Chinese virtual-product discovery card, landscape 4:3, full-bleed. Warm ivory, natural tactile materials, gentle daylight, realistic paper and physical depth. Objects fill central 85% and remain recognizable at thumbnail size. Rich useful product contents, not blank paper piles. No app UI, border, people, brand, watermark, sales figures or badges. Only specified short Chinese title may appear; other pages use tiny illustrative marks rather than fake paragraphs. Professional restrained product photography, believable composition, soft shadows, crisp focal subjects.\nScene: Nature exploration field workbook open on ivory picnic cloth in sunny garden. Pages show beautiful botanical observations, leaf illustrations, simple trail map and grid for nature discoveries. Matching closed sage booklet with exact title \"自然研学\". Real magnifying glass, two collected leaves and short colored pencil make believable family study kit. Soft mint, forest green, warm cream; dappled morning sunlight, oblique editorial photography, rich tactile detail, no other readable words.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ3XZF4DXVZJ5RSPCZ5TCR",
+      "cost": 0.0081,
+      "credits_cost": 0.08099999999999999,
+      "usage": {
+        "input_tokens": 219,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 219
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 520
+      },
+      "bytes": 171456,
+      "file": "family-study.webp"
+    }
+  ]
+}

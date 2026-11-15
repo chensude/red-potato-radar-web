@@ -1,0 +1,96 @@
+"""Bounded image exports. Actual slide pixels are used in all display pictures."""
+import base64
+import io
+import math
+import zipfile
+from xml.sax.saxutils import escape
+from PIL import Image, ImageOps
+
+Image.MAX_IMAGE_PIXELS = 24_000_000
+MAX_FILE = 8 * 1024 * 1024
+
+
+def decode(value):
+    if not isinstance(value, str) or len(value) > MAX_FILE * 4 // 3 + 10:
+        raise ValueError('图片最大8MB')
+    try:
+        raw = base64.b64decode(value, validate=True)
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.width * im.height > 24_000_000 or min(im.size) < 64:
+                raise ValueError()
+            im.load()
+            im = ImageOps.exif_transpose(im).convert('RGB')
+            im.thumbnail((2400, 2400))
+            out = io.BytesIO()
+            im.save(out, 'PNG')
+            return out.getvalue()
+    except Exception:
+        raise ValueError('请选择有效的 PNG、JPEG 或 WebP 图片（最大2400万像素）') from None
+
+
+def pdf(images):
+    pages = [Image.open(io.BytesIO(raw)).convert('RGB') for raw in images]
+    out = io.BytesIO()
+    pages[0].save(out, 'PDF', save_all=True, append_images=pages[1:], resolution=144)
+    return out.getvalue()
+
+
+def collage(images):
+    count = min(len(images), 6)
+    canvas = Image.new('RGB', (1200, 1600), '#f6f2eb')
+    gap, width = 24, 564
+    height = min(480, (1600 - (math.ceil(count / 2) + 1) * gap) // math.ceil(count / 2))
+    for i, raw in enumerate(images[:count]):
+        im = Image.open(io.BytesIO(raw)).convert('RGB')
+        tile = ImageOps.contain(im, (width, height))
+        x, y = gap + (i % 2) * (width + gap), gap + (i // 2) * (height + gap)
+        canvas.paste(tile, (x + (width-tile.width)//2, y+(height-tile.height)//2))
+    out = io.BytesIO()
+    canvas.save(out, 'PNG')
+    return out.getvalue()
+
+
+def screen_replace(background, slide, corners):
+    if not isinstance(corners, list) or len(corners) != 4:
+        raise ValueError('请依次设置屏幕左上、右上、右下、左下四点')
+    if any(not isinstance(p, list) or len(p) != 2 or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1 for v in p) for p in corners):
+        raise ValueError('屏幕坐标应为0到1之间的四组坐标')
+    area = sum(corners[i][0]*corners[(i+1)%4][1]-corners[(i+1)%4][0]*corners[i][1] for i in range(4))/2
+    crosses = []
+    for i in range(4):
+        a,b,c = corners[i],corners[(i+1)%4],corners[(i+2)%4]
+        crosses.append((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))
+    if area < .005 or any(v <= 0 for v in crosses):
+        raise ValueError('四点必须顺时针组成凸四边形，且不能过小')
+    bg = Image.open(io.BytesIO(background)).convert('RGBA')
+    src = Image.open(io.BytesIO(slide)).convert('RGBA')
+    targets = [(x*bg.width, y*bg.height) for x,y in corners]
+    source = [(0,0),(src.width,0),(src.width,src.height),(0,src.height)]
+    matrix = []
+    for (x,y),(u,v) in zip(targets,source):
+        matrix += [[x,y,1,0,0,0,-u*x,-u*y,u], [0,0,0,x,y,1,-v*x,-v*y,v]]
+    for i in range(8):
+        p = max(range(i,8), key=lambda k:abs(matrix[k][i]))
+        matrix[i],matrix[p] = matrix[p],matrix[i]
+        if abs(matrix[i][i]) < 1e-10: raise ValueError('屏幕四点无法构成有效透视')
+        divisor = matrix[i][i]
+        matrix[i] = [v/divisor for v in matrix[i]]
+        for j in range(8):
+            if j != i:
+                factor = matrix[j][i]
+                matrix[j] = [a-factor*b for a,b in zip(matrix[j],matrix[i])]
+    warped = src.transform(bg.size, Image.Transform.PERSPECTIVE, [r[8] for r in matrix], Image.Resampling.BICUBIC)
+    bg.alpha_composite(warped)
+    out = io.BytesIO()
+    bg.convert('RGB').save(out,'PNG')
+    return out.getvalue()
+
+
+def docx(title, text):
+    out = io.BytesIO()
+    paragraphs = ''.join('<w:p><w:r><w:t xml:space="preserve">'+escape(line)+'</w:t></w:r></w:p>' for line in (title+'\n\n'+text).splitlines())
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+'<w:sectPr/></w:body></w:document>')
+    return out.getvalue()

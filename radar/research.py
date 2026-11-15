@@ -116,7 +116,9 @@ class APIMart:
             code=e.code
             e.close()
             messages={401:'APIMart Key 无效',403:'APIMart 拒绝访问，请核对模型权限或网络',402:'APIMart 余额不足',429:'APIMart 请求受限，请稍后继续生成'}
-            raise nt.TrackingError(messages.get(code,f'APIMart 返回 HTTP {code}，请检查模型和接口设置')) from None
+            error=nt.TrackingError(messages.get(code,f'APIMart 返回 HTTP {code}，请检查模型和接口设置'))
+            error.http_status=code
+            raise error from None
         except (URLError, TimeoutError, OSError):
             raise nt.TrackingError('APIMart 连接失败或超时，可稍后继续；已完成批次会保留') from None
         except (ValueError, UnicodeError):
@@ -132,12 +134,12 @@ class APIMart:
             raise nt.TrackingError('请先配置 APIMart 文字模型 Key')
         self.on_usage({'request_started':1})
         if self.cfg['protocol']=='responses':
-            payload={'model':self.cfg['model'],'stream':False,'max_output_tokens':6000,'input':[
+            payload={'model':self.cfg['model'],'stream':False,'max_output_tokens':self.cfg.get('max_output_tokens',6000),'input':[
                 {'role':'system','content':[{'type':'input_text','text':system}]},
                 {'role':'user','content':[{'type':'input_text','text':user}]}]}
             data=self.request('/responses',payload)
         else:
-            data=self.request('/chat/completions',{'model':self.cfg['model'],'stream':False,'max_tokens':6000,
+            data=self.request('/chat/completions',{'model':self.cfg['model'],'stream':False,'max_tokens':self.cfg.get('max_output_tokens',6000),
                 'messages':[{'role':'system','content':system},{'role':'user','content':user}]})
         usage=data.get('usage',{})
         self.on_usage({k:v for k,v in usage.items() if k in ('input_tokens','output_tokens','prompt_tokens','completion_tokens','total_tokens') and type(v) is int and v>=0})

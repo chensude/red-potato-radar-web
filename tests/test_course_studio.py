@@ -1,0 +1,132 @@
+import base64
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from PIL import Image
+from radar.database import Database
+from radar.studio import Studio
+from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route
+from radar.course_media import screen_replace, docx
+from radar.publishing import PublishError
+from radar.timeutil import stamp
+
+
+def png(color='green',size=(320,180)):
+    out=io.BytesIO();Image.new('RGB',size,color).save(out,'PNG');return out.getvalue()
+
+
+class Client:
+    submits=0
+    fail_submit=False
+    def __init__(self,key,cfg): self.key,self.cfg=key,cfg
+    def analyze(self,system,user):
+        p=json.loads(user)
+        if '逐页页纲' in system:
+            return {'pages':[{'number':i+1,'title':f'页面{i+1}','body':'这是一项具体的教学任务。'} for i in range(p['brief']['page_count'])]}
+        if '完整主画面' in system:
+            return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
+        if '8篇不同' in system:
+            body='一年级家长会PPT可以先从家校沟通目标开始整理。这套课件用具体的准备清单和交流任务，把会前准备与现场安排分开呈现。老师可以结合本班情况调整讲解，先用示例页梳理需要补充的内容，再检查设备与展示顺序。'
+            return {'notes':[{'title':f'一年级家长会PPT🌿新手老师准备单{i}','body':body,'tags':['一年级家长会','家长会PPT','班主任','课件','准备','小学','教育','家校沟通'],'page_refs':[1],'search_intent':f'准备场景{i}'} for i in range(8)]}
+        return {'lesson_plan':'教案','script':'逐页讲稿','title':'商品标题','description':'实际商品说明'}
+    def request(self,path,body=None):
+        if body is not None:
+            self.__class__.submits+=1
+            if self.fail_submit: raise TimeoutError()
+            assert body['model']==MODEL
+            return {'data':[{'task_id':'task-known-123'}]}
+        return {'status':'completed','result':{'images':[{'url':['https://getapib.org/test.png']}]}}
+
+
+class CourseTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.root=Path(__file__).resolve().parents[1]
+        self.db=Database(Path(self.tmp.name)/'test.db');self.studio=Studio(self.db,Path(self.tmp.name));self.studio.key=lambda:'mock'
+        self.s=CourseStudio(self.studio,self.root,Client);self.s.download=lambda url:png();self.s.upload_provider=lambda client,raw:'https://getapib.org/ref.png'
+        Client.submits=0;Client.fail_submit=False
+        self.p=self.s.save({})
+    def tearDown(self): self.tmp.cleanup()
+    def job(self,kind,index=0):
+        jid=uid();data={'tasks':{},'done':[],'index':index,'cancel':False,'model':MODEL}
+        self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,self.p['id'],kind,'queued',dump(data),'',stamp()))
+        self.s.run(jid);self.p=self.s.get(self.p['id']);return self.p['job']
+    def brief(self):
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'brief':{'title':'一年级家长会','audience':'小学班主任','grade':'一年级','subject':'班级管理','scenario':'新生家长会','page_count':2,'reference_text':'家校沟通目标与会前准备'}})
+    def finished(self):
+        self.brief();self.job('outline');self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':self.p['pages'],'outline_confirmed':True,'style':'绘本森林'})
+        self.assertEqual(self.job('master')['status'],'done')
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'master_confirmed':True})
+        self.assertEqual(self.job('storyboard')['status'],'done')
+        self.assertEqual(self.job('sample')['status'],'done');self.assertEqual(self.job('pages')['status'],'done')
+    def test_full_product_export(self):
+        self.finished();self.job('companions');self.job('packaging')
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
+            self.assertIn('商品课件.pptx',z.namelist());self.assertIn('逐页讲稿.docx',z.namelist())
+            with zipfile.ZipFile(io.BytesIO(z.read('商品课件.pptx'))) as ppt:
+                self.assertEqual(sum(x.startswith('ppt/media/') for x in ppt.namelist()),2)
+                self.assertEqual(ppt.read('ppt/media/image1.png'),self.s.asset(self.p['pages'][0]['image_id'])['data'])
+            self.assertTrue(z.read('商品课件.pdf').startswith(b'%PDF'))
+        self.assertEqual(Client.submits,3)
+    def test_notes_use_actual_pages_and_scene(self):
+        self.finished()
+        self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'pages':[1,2],'mode':'classroom'})
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'keywords':'一年级家长会PPT'})
+        self.assertEqual(self.job('notes')['status'],'done');self.assertEqual(len(self.p['notes']),8)
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
+            self.assertIn('01/01.png',z.namelist());self.assertIn('一年级',z.read('01/笔记.txt').decode())
+    def test_unknown_submission_never_reposts(self):
+        self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
+        Client.fail_submit=True;j=self.job('master');self.assertEqual(j['status'],'unknown');self.assertEqual(Client.submits,1)
+        self.s.run(j['id']);self.assertEqual(Client.submits,1)
+    def test_crash_recovery_polls_known_task(self):
+        self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
+        jid=uid();data={'tasks':{'-1':'original-task'},'done':[],'cancel':False,'index':0}
+        self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,self.p['id'],'master','running',dump(data),'',stamp()))
+        recovered=CourseStudio(self.studio,self.root,Client);recovered.download=self.s.download
+        self.assertEqual(recovered.job(jid)['status'],'paused');recovered.run(jid)
+        self.assertEqual(recovered.job(jid)['status'],'done');self.assertEqual(Client.submits,0)
+    def test_write_conflict_and_readonly(self):
+        with self.assertRaises(PublishError): self.s.save({'id':self.p['id'],'version':0,'style':'wrong'})
+        with self.assertRaises(PublishError): route(self.s,{'role':'member'},'POST','/api/production/save',{}, {})
+        self.assertEqual(route(self.s,{'role':'member'},'GET','/api/production/projects',{}, {})[0],200)
+        self.assertEqual(Client.submits,0)
+    def test_first_ui_save_accepts_empty_outline(self):
+        self.brief()
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'brief':self.p['brief'],'pages':[],'style':'','outline_confirmed':False})
+        self.assertEqual(self.p['pages'],[])
+    def test_page_edit_invalidates_downstream(self):
+        self.finished();pages=self.p['pages'];pages[0]['body']='改变了内容'
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':pages,'outline_confirmed':True})
+        self.assertFalse(self.p['pages'][0].get('image_id'));self.assertTrue(self.p['pages'][1].get('image_id'))
+    def test_screen_replace_preserves_pixels(self):
+        result=screen_replace(png('white',(400,400)),png('red'),[[.1,.1],[.9,.1],[.9,.9],[.1,.9]])
+        with Image.open(io.BytesIO(result)) as image:
+            self.assertEqual(image.getpixel((200,200)),(255,0,0));self.assertEqual(image.getpixel((5,5)),(255,255,255))
+        with self.assertRaises(ValueError): screen_replace(png(),png(),[[0,0],[1,1],[1,0],[0,1]])
+    def test_course_titles_are_validated(self):
+        self.assertIn('标题需17—20字（emoji计2）',note_issues({'title':'很短','body':'短','tags':[]}))
+    def test_reference_docx_is_text_not_product_import(self):
+        raw=docx('知识点','会前明确沟通目标，收集共性问题。')
+        self.p=self.s.reference({'id':self.p['id'],'version':self.p['version'],'name':'参考讲义.docx','data':base64.b64encode(raw).decode()})
+        self.assertIn('收集共性问题',self.p['brief']['reference_text'])
+        self.assertEqual(self.p['pages'],[])
+    def test_paused_job_cannot_change_project(self):
+        jid=uid();self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,self.p['id'],'master','paused',dump({'tasks':{'-1':'original-task'},'done':[]}), '待查询',stamp()))
+        with self.assertRaises(PublishError): self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'new'})
+    def test_known_rejection_does_not_become_unknown(self):
+        from radar.note_tracking import TrackingError
+        self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
+        original=Client.request
+        def rejected(client,path,body=None):
+            error=TrackingError('APIMart 余额不足');error.http_status=402;raise error
+        Client.request=rejected
+        try: self.assertEqual(self.job('master')['status'],'failed')
+        finally: Client.request=original
+
+
+if __name__=='__main__': unittest.main()

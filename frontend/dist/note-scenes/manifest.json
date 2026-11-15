@@ -1,0 +1,65 @@
+{
+  "model": "gpt-image-2.5-flare",
+  "provider": "APIMart",
+  "resolution": "1k",
+  "quality": "medium",
+  "purpose": "AI-generated illustrative scenarios, not actual products or sales evidence.",
+  "assets": [
+    {
+      "title": "教室投影场景",
+      "prompt": "Photorealistic portrait 3:4 background for compositing a real presentation into a classroom projection screen. Warm welcoming empty Chinese primary-school classroom, soft natural daylight, ivory walls and light oak desks in lower foreground. A large clean rectangular landscape 16:9 projection screen fills most of upper-middle image, entirely uniform light gray with absolutely no content, no text. Screen nearly front-facing, slight natural perspective, all four sharp corners clearly visible, unobstructed. Screen interior approximately x=0.09..0.91 and y=0.21..0.56 of image. Restrained sage classroom details, no people, no logos, no watermark, no writing on blackboard. Realistic high-end education lifestyle photography, not illustration.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ6DBFPSYQC5S9MYK5VT3H",
+      "cost": 0.007852,
+      "credits_cost": 0.07851999999999999,
+      "usage": {
+        "input_tokens": 157,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 157
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 458
+      },
+      "bytes": 55702,
+      "file": "classroom.webp",
+      "width": 768,
+      "height": 1024,
+      "screen_quad_order": "top-left, top-right, bottom-right, bottom-left",
+      "screen_quad": [[0.147135, 0.18457], [0.890625, 0.18457], [0.890625, 0.510742], [0.147135, 0.510742]]
+    },
+    {
+      "title": "桌面笔电场景",
+      "prompt": "Photorealistic portrait 3:4 background for compositing a real presentation into a laptop screen. Elegant warm ivory teacher workspace, pale oak desk, notebook and pencil quietly aside, soft daylight, pale sage plant blurred in background. Open unbranded silver laptop centered and fills most of image width, camera nearly frontal slightly above screen, screen is landscape 16:9 with entirely uniform light gray interior and absolutely no content. All four inner screen corners sharp and unobstructed. Screen interior approximately x=0.10..0.90 and y=0.24..0.58 of image; keyboard and trackpad below. Believable subtle perspective, no people, no logo, no watermark, no other readable words. Premium crisp editorial photography.",
+      "model": "gpt-image-2.5-flare",
+      "task_id": "task_01M7DQ6FK5CCJ2RMA93BB5TM3P",
+      "cost": 0.007856,
+      "credits_cost": 0.07856,
+      "usage": {
+        "input_tokens": 158,
+        "input_tokens_details": {
+          "cached_tokens": 0,
+          "image_tokens": 0,
+          "text_tokens": 158
+        },
+        "output_tokens": 301,
+        "output_tokens_details": {
+          "image_tokens": 301,
+          "text_tokens": 0
+        },
+        "total_tokens": 459
+      },
+      "bytes": 58840,
+      "file": "laptop.webp",
+      "width": 768,
+      "height": 1024,
+      "screen_quad_order": "top-left, top-right, bottom-right, bottom-left",
+      "screen_quad": [[0.145833, 0.238281], [0.852865, 0.236328], [0.856771, 0.549805], [0.144531, 0.549805]]
+    }
+  ]
+}
