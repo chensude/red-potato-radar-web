@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {discoverySeeds,inferDiscoveryCategory,isActiveResearch,researchCoverageText,safeImageUrl,safeNoteUrl,sourceAuthorCount,summarizeDemand} from '../frontend/src/discoveryWorkspaceHelpers.ts';
+import {coverOptions,directionIllustration,discoverySeeds,inferDiscoveryCategory,isActiveResearch,researchCoverageText,safeImageUrl,safeNoteUrl,sourceAuthorCount,summarizeDemand} from '../frontend/src/discoveryWorkspaceHelpers.ts';
+
+test('cover choices preserve source metadata, deduplicate and reject executable URLs',()=>{
+  const a={url:'https://sns-img.xhscdn.com/a.jpg',kind:'product',source_id:'p1'};
+  assert.deepEqual(coverOptions(a.url,[{url:'javascript:alert(1)',kind:'note',source_id:'bad'},a,a]),[a]);
+  assert.equal(coverOptions(null,Array.from({length:30},(_,i)=>({...a,url:`https://sns-img.xhscdn.com/${i}.jpg`}))).length,12);
+  assert.deepEqual(coverOptions(null),[]);
+});
+
+test('missing covers use reusable local topic art, not paid requests or invented product images',()=>{
+  assert.equal(directionIllustration('亲子研学手册'),'/starter-covers/family-study.webp');
+  assert.equal(directionIllustration('家长会PPT'),'/starter-covers/parent-meeting.webp');
+  assert.ok(directionIllustration('用英语讲好中国故事').startsWith('/starter-covers/'));
+});
 
 test('demand chart deduplicates comment references per label and across repeated sources',()=>{
   const base={kind:'comment',label:'可编辑版本',quote:'有可编辑版本吗',comment_id:'c1',note_id:'n1'};

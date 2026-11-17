@@ -195,6 +195,26 @@ class TrackingTests(unittest.TestCase):
         self.assertIsNone(nt.normalize({'id': 'not-a-note-id'}))
         self.assertIsNone(nt.integer(True))
 
+    def test_cover_aliases_and_saved_images_remain_platform_only(self):
+        url='https://sns-img.xhscdn.com/lesson.webp'
+        for fields in ({'coverInfo':{'urlList':[url]}}, {'imagesList':[{'imageInfo':{'urlDefault':url}}]},
+                       {'image_list':[{'info_list':[{'url':url}]}]}, {'cover':{'image_scene_list':[{'url':url}]}}):
+            with self.subTest(fields=fields):
+                self.assertEqual(nt.normalize({'id':N1,**fields})['cover'],url)
+        self.assertEqual(nt.saved_images(json.dumps([{'urlDefault':url}])) ,[url])
+        self.assertEqual(nt.saved_images('{broken'),[])
+        nested=nt.normalize({'id':N1,'note_card':{'title':'内层笔记'},'imagesList':[{'urlDefault':url}]})
+        self.assertEqual(nested['cover'],url)
+        self.assertEqual(nested['images'],[url])
+        self.assertEqual(nt.note_cover_urls({'user':{'avatar':url},'cover':'javascript:alert(1)'}),[])
+        self.assertEqual(nt.image_urls({'urlList':['https://evil.example/image.jpg','https://u:p@sns-img.xhscdn.com/a',url,url]}),[url])
+
+    def test_image_candidate_traversal_is_bounded(self):
+        value={'url': 'https://sns-img.xhscdn.com/image.jpg'}
+        for _ in range(12):value={'imageInfo':value}
+        self.assertEqual(nt.image_urls(value),[])
+        self.assertLessEqual(len(nt.image_urls([f'https://sns-img.xhscdn.com/{i}.jpg' for i in range(100)])),12)
+
     def test_api_adapter_preserves_sessions_cursors_and_rejects_success_wrapped_errors(self):
         client = nt.TikHub('fixture-private-key', lambda: None, lambda n: None)
         response = {'notes': [{'note_id': N1, 'cursor': 'next-one'}], 'has_more': True}

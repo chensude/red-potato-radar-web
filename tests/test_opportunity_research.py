@@ -16,7 +16,7 @@ def note(index, author=None, title='家长会PPT资料', comments=20):
     return {'id': f'{index:024x}', 'title': title, 'body': '小学家长会PPT与逐字稿',
             'author_id': str(author or index), 'author_name': '老师'+str(author or index),
             'comments': comments, 'collects': index, 'likes': index*3, 'shares': None,
-            'cover': 'https://example.com/cover.png', 'tags': [], 'images': [], 'note_type': 'normal', 'published_at': None}
+            'cover': 'https://sns-img.xhscdn.com/cover.png', 'tags': [], 'images': [], 'note_type': 'normal', 'published_at': None}
 
 
 class Client:

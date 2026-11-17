@@ -68,33 +68,76 @@ def media_url(value):
     return ''
 
 
-def image_url(value):
+def image_urls(value, limit=12, depth=0, _budget=None):
+    """Bounded image-only fields; never turn an avatar or arbitrary URL into a cover."""
+    if _budget is None:
+        _budget = [256]
+    _budget[0] -= 1
+    if depth > 6 or limit < 1 or _budget[0] < 0:
+        return []
     if isinstance(value, str):
-        return media_url(value)
-    if not isinstance(value, dict):
-        return ''
-    for key in ('url_default', 'url', 'original', 'url_size_large', 'url_pre', 'url_size_small'):
-        result = media_url(value.get(key))
-        if result:
-            return result
-    for item in value.get('info_list', []) if isinstance(value.get('info_list'), list) else []:
-        result = image_url(item)
-        if result:
-            return result
-    for item in value.get('url_list', []) if isinstance(value.get('url_list'), list) else []:
-        result = media_url(item)
-        if result:
-            return result
-    return ''
+        url = media_url(value)
+        return [url] if url else []
+    if isinstance(value, list):
+        children = value[:30]
+    elif isinstance(value, dict):
+        children = [value[key] for key in (
+            'url_default', 'urlDefault', 'url', 'original', 'url_size_large', 'urlSizeLarge',
+            'url_pre', 'urlPre', 'url_size_small', 'urlSizeSmall', 'image_url', 'imageUrl',
+            'master_url', 'masterUrl', 'info_list', 'infoList', 'url_list', 'urlList',
+            'image_info', 'imageInfo', 'image_scene_list', 'imageSceneList',
+            'image_list', 'images_list', 'images', 'imageList', 'imagesList') if key in value]
+    else:
+        return []
+    result = []
+    for child in children:
+        if _budget[0] <= 0:
+            break
+        for url in image_urls(child, limit-len(result), depth+1, _budget):
+            if url not in result:
+                result.append(url)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def image_url(value):
+    urls = image_urls(value, limit=1)
+    return urls[0] if urls else ''
+
+
+def saved_images(value):
+    """Read old stored image arrays without a migration or another paid request."""
+    if isinstance(value, str) and value.lstrip().startswith(('[', '{')):
+        try:
+            value = json.loads(value)
+        except (ValueError, TypeError):
+            return []
+    return image_urls(value, limit=30)
+
+
+def note_cover_urls(note):
+    result = []
+    for key in ('cover', 'cover_image', 'coverImage', 'cover_url', 'coverUrl',
+                'cover_info', 'coverInfo', 'image', 'image_list', 'images_list',
+                'images', 'imageList', 'imagesList'):
+        for url in saved_images(note.get(key)):
+            if url not in result:
+                result.append(url)
+            if len(result) >= 30:
+                return result
+    return result
 
 
 def normalize(raw):
     if not isinstance(raw, dict):
         return None
     node = raw
+    image_contexts = [raw]
     for key in ('note_card', 'note', 'note_info'):
         if isinstance(node.get(key), dict):
             node = node[key]
+            image_contexts.insert(0, node)
     nid = str(node.get('note_id') or node.get('id') or raw.get('note_id') or raw.get('id') or '').lower()
     if not ID.fullmatch(nid):
         return None
@@ -102,9 +145,13 @@ def normalize(raw):
     user = user if isinstance(user, dict) else {}
     info = node.get('interact_info') or node.get('interaction') or node
     info = info if isinstance(info, dict) else {}
-    images = node.get('image_list') or node.get('images_list') or node.get('images') or []
-    images = [image_url(v) for v in images[:30]] if isinstance(images, list) else []
-    images = list(dict.fromkeys(v for v in images if v))
+    images = []
+    for context in image_contexts:
+        for key in ('image_list', 'images_list', 'images', 'imageList', 'imagesList'):
+            value = context.get(key)
+            if isinstance(value, list):
+                images.extend(image_url(v) for v in value[:30])
+    images = list(dict.fromkeys(v for v in images if v))[:30]
     tags = node.get('tag_list') or node.get('tags') or []
     tags = [text(v.get('name'), 100) if isinstance(v, dict) else text(v, 100) for v in tags[:100]] if isinstance(tags, list) else []
     published = None
@@ -129,7 +176,7 @@ def normalize(raw):
             'author_id': text(user.get('user_id') or user.get('userid') or user.get('id'), 100),
             'author_name': text(user.get('nickname') or user.get('nick_name'), 100),
             'note_type': 'video' if node.get('type') == 'video' else 'normal',
-            'cover': next((image_url(node.get(k)) for k in ('cover','cover_image','cover_url','image') if image_url(node.get(k))), '') or (images[0] if images else ''),
+            'cover': next((urls[0] for context in image_contexts if (urls := note_cover_urls(context))), ''),
             'images': images, 'tags': [v for v in tags if v], 'published_at': published,
             'likes': count('liked_count', 'likes', 'likes_count'),
             'collects': count('collected_count', 'collects', 'collected'),

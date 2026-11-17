@@ -3,6 +3,28 @@ export type ResearchCoverage = {searched:number;selected:number;completed:number
 
 export const discoveryCategories = ['全部方向','教师教育','亲子手工','职场办公','生活指南'] as const;
 export type DiscoveryCategory = typeof discoveryCategories[number];
+export type CoverCandidate = {url:string;kind:'note'|'product';source_id:string};
+
+/** Reuse local AI art only as clearly labelled illustration, never market evidence. */
+export function directionIllustration(title:string):string {
+  const slug=/研学|自然观察|旅行|旅游|户外|路线/.test(title)?'family-study'
+    :/家长会/.test(title)?'parent-meeting'
+    :/手抄报|立体|手工|折纸/.test(title)?'paper-craft'
+    :/班主任|班级管理|工作手册/.test(title)?'teacher-handbook'
+    :/面试|职场|简历|办公/.test(title)?'interview-cards'
+    :'classroom-decor';
+  return '/starter-covers/'+slug+'.webp';
+}
+
+export function coverOptions(src?:string|null,candidates:CoverCandidate[]=[]):CoverCandidate[] {
+  const result:CoverCandidate[]=[];
+  for(const value of [...candidates,...(src?[{url:src,kind:'note' as const,source_id:''}]:[])]){
+    const url=safeImageUrl(value?.url);
+    if(url&&!result.some(item=>item.url===url))result.push({...value,url});
+    if(result.length>=12)break;
+  }
+  return result;
+}
 
 /** These are starting questions, not current market findings or sales rankings. */
 export const discoverySeeds: {title:string;category:DiscoveryCategory;scene:string;format:string;tone:string}[] = [

@@ -163,6 +163,55 @@ class OpportunityTests(unittest.TestCase):
             with self.subTest(title=title), self.assertRaises(ValueError):
                 self.pipeline.create_direction({'title': title})
 
+    def test_old_image_list_repairs_direction_cover_without_recollecting_or_writes(self):
+        item=self.execute_one()
+        url='https://sns-img.xhscdn.com/saved-slide.jpg'
+        self.db.execute('UPDATE xhs_notes SET cover=?,images=? WHERE id=?',('',json.dumps([{'urlDefault':url}]),NOTE_ID))
+        before=self.db.rows('SELECT * FROM xhs_notes WHERE id=?',(NOTE_ID,))[0]
+        with patch('radar.note_tracking.TikHub.get') as network,patch('radar.research.APIMart.analyze') as ai:
+            listed=self.pipeline.listing({})['opportunities'][0]
+            detail=self.pipeline.detail(item['id'])['opportunity']
+            network.assert_not_called();ai.assert_not_called()
+        self.assertEqual(listed['cover'],url)
+        self.assertEqual(listed['cover_candidates'][0],{'url':url,'kind':'note','source_id':NOTE_ID})
+        self.assertEqual(detail['notes'][0]['cover'],url)
+        self.assertEqual(detail['notes'][0]['images'],[url])
+        self.assertEqual(detail['source_count'],item['source_count'])
+        self.assertEqual(self.db.rows('SELECT * FROM xhs_notes WHERE id=?',(NOTE_ID,))[0],before)
+
+    def test_missing_source_cover_can_use_existing_benchmark_picture(self):
+        item=self.execute_one()
+        url='https://sns-img.xhscdn.com/benchmark.jpg'
+        self.worker.discovery.put_product({'key':'cover-product','item_id':'b'*24,'title':'对标课件','cover':url,'tags':[]})
+        self.pipeline.link_product({'id':item['id'],'key':'cover-product'})
+        listed=self.pipeline.listing({})['opportunities'][0]
+        self.assertEqual(listed['cover'],url)
+        self.assertEqual(listed['cover_candidates'][0]['kind'],'product')
+        self.db.execute('UPDATE xhs_notes SET images=? WHERE id=?',
+                        (json.dumps([f'https://sns-img.xhscdn.com/page-{i}.jpg' for i in range(30)]),NOTE_ID))
+        candidates=self.pipeline.listing({})['opportunities'][0]['cover_candidates']
+        self.assertLessEqual(len(candidates),12)
+        self.assertTrue(any(candidate['kind']=='product' for candidate in candidates))
+
+    def test_no_cover_stays_explicitly_missing_and_bad_legacy_json_does_not_break_listing(self):
+        item=self.execute_one()
+        self.db.execute('UPDATE xhs_notes SET cover=?,images=? WHERE id=?',('javascript:alert(1)','{broken',NOTE_ID))
+        result=self.pipeline.detail(item['id'])['opportunity']
+        self.assertIsNone(result['cover'])
+        self.assertEqual(result['cover_candidates'],[])
+        self.assertEqual(result['notes'][0]['images'],[])
+
+    def test_cover_candidates_include_other_notes_before_extra_pages(self):
+        item=self.execute_one();oid=item['id']
+        second='b'*24
+        a='https://sns-img.xhscdn.com/a.jpg';b='https://sns-img.xhscdn.com/b.jpg';extra='https://sns-img.xhscdn.com/extra.jpg'
+        self.db.execute('UPDATE xhs_notes SET cover=?,images=? WHERE id=?',(a,json.dumps([extra]),NOTE_ID))
+        job=self.db.rows('SELECT job_id FROM opportunity_notes WHERE opportunity_id=?',(oid,))[0]['job_id']
+        self.db.execute('INSERT INTO xhs_notes(id,cover,first_seen,last_seen) VALUES(?,?,?,?)',(second,b,item['updated_at'],item['updated_at']))
+        self.db.execute('INSERT INTO opportunity_notes VALUES(?,?,?,?)',(oid,second,job,'2000-01-01'))
+        result=self.pipeline.listing({})['opportunities'][0]
+        self.assertEqual([x['url'] for x in result['cover_candidates']],[a,b,extra])
+
     def test_comment_evidence_count_is_unique_and_matches_detail(self):
         item = self.execute_one()
         oid = item['id']

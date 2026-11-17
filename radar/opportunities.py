@@ -59,6 +59,57 @@ def decode_opportunity(row):
     row['plan'] = normalize_plan(json.loads(row['plan']))
     return row
 
+
+def attach_cover_candidates(db, items):
+    """Resolve existing evidence in bulk. Reading never refreshes paid APIs."""
+    if not items:
+        return
+    ids = [item['id'] for item in items]
+    slots = ','.join('?' for _ in ids)
+    grouped = {oid: [] for oid in ids}
+    notes = db.rows(f'''SELECT x.opportunity_id,n.id,n.cover,n.images FROM opportunity_notes x
+        JOIN xhs_notes n ON n.id=x.note_id WHERE x.opportunity_id IN ({slots})
+        ORDER BY x.created_at DESC,n.id''', ids)
+    for note in notes:
+        urls = nt.note_cover_urls(note)
+        if urls:
+            grouped[note['opportunity_id']].append([
+                {'url': url, 'kind': 'note', 'source_id': note['id']} for url in urls])
+    products = db.rows(f'''SELECT x.opportunity_id,x.product_key,x.product_id,d.data,p.cover
+        FROM opportunity_products x LEFT JOIN discovery_products d ON d.key=x.product_key
+        LEFT JOIN products p ON p.id=x.product_id WHERE x.opportunity_id IN ({slots})
+        ORDER BY x.created_at DESC''', ids)
+    product_groups = {oid: [] for oid in ids}
+    for product in products:
+        try:
+            data = json.loads(product['data']) if product['data'] else {}
+        except (ValueError, TypeError):
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
+        urls = list(dict.fromkeys(nt.note_cover_urls(data) + nt.image_urls(product['cover'])))
+        if urls:
+            product_groups[product['opportunity_id']].append([
+                {'url': url, 'kind': 'product', 'source_id': product['product_key'] or product['product_id']} for url in urls])
+    for item in items:
+        result, seen = [], set()
+        # Try one picture from each note before more pages of the same note.
+        note_limit = 10 if product_groups[item['id']] else 12
+        for groups, limit in ((grouped[item['id']], note_limit), (product_groups[item['id']], 12)):
+            for index in range(max((len(group) for group in groups), default=0)):
+                for group in groups:
+                    if index < len(group) and group[index]['url'] not in seen:
+                        candidate = group[index]
+                        result.append(candidate); seen.add(candidate['url'])
+                        if len(result) >= limit:
+                            break
+                if len(result) >= limit:
+                    break
+            if len(result) >= 12:
+                break
+        item['cover_candidates'] = result
+        item['cover'] = result[0]['url'] if result else None
+
 ANALYSIS_SCHEMA = '''你是小红书虚拟产品需求分析员。只根据输入的笔记、公开互动数据和评论判断，不得编造销量、价格、粉丝数或长期趋势。
 返回纯JSON对象：
 {"title":"可售卖的产品机会名称","target_audience":"目标用户","problem":"用户要完成的任务和阻碍",
@@ -453,7 +504,9 @@ class OpportunityPipeline:
             where += ' AND o.status=?'
         args = (status,) if status else ()
         rows = self.db.rows(OPPORTUNITY_SELECT + where + ' ORDER BY o.updated_at DESC LIMIT 200', args)
-        return {'opportunities': [decode_opportunity(row) for row in rows]}
+        items = [decode_opportunity(row) for row in rows]
+        attach_cover_candidates(self.db, items)
+        return {'opportunities': items}
 
     def require_opportunity(self, oid):
         if not isinstance(oid, str) or not re.fullmatch(r'[a-f0-9]{24}', oid):
@@ -494,11 +547,17 @@ class OpportunityPipeline:
         if not rows:
             raise ValueError('未找到产品方向')
         item = decode_opportunity(rows[0])
-        item['notes'] = self.db.rows('''SELECT n.id,n.title,n.author_id,n.author_name,n.body,n.cover,n.published_at,
+        attach_cover_candidates(self.db, [item])
+        item['notes'] = self.db.rows('''SELECT n.id,n.title,n.author_id,n.author_name,n.body,n.cover,n.images,n.published_at,
             'https://www.xiaohongshu.com/explore/'||n.id url,m.likes,m.collects,m.comments
             FROM opportunity_notes x JOIN xhs_notes n ON n.id=x.note_id
             LEFT JOIN xhs_note_metrics m ON m.id=(SELECT MAX(id) FROM xhs_note_metrics WHERE note_id=n.id)
             WHERE x.opportunity_id=?''', (oid,))
+        for note in item['notes']:
+            urls = nt.note_cover_urls(note)
+            note['images'] = nt.saved_images(note['images'])
+            note['cover_candidates'] = [{'url': url, 'kind': 'note', 'source_id': note['id']} for url in urls[:12]]
+            note['cover'] = urls[0] if urls else None
         item['evidence'] = self.db.rows('''SELECT e.kind,e.label,e.quote,e.comment_id,e.note_id,c.author_name,c.likes
             FROM opportunity_evidence e LEFT JOIN xhs_comments c ON c.id=e.comment_id
             WHERE e.opportunity_id=? ORDER BY CASE e.kind WHEN 'comment' THEN 0 WHEN 'metric' THEN 1 ELSE 2 END,e.id''', (oid,))
