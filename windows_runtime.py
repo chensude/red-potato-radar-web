@@ -2,19 +2,48 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / '.venv' / 'Scripts' / 'python.exe'
-REQUIRED = {'waitress': '3.0.2', 'playwright': '1.64.1'}
+IMPORT_MODULES = {'waitress': ['waitress'], 'playwright': ['playwright.sync_api'],
+                  'pillow': ['PIL.Image', 'PIL.ImageOps'], 'pypdf': ['pypdf']}
+
+
+def requirements(path):
+    """The launcher and pip must use the same pinned dependency list."""
+    wanted = {}
+    for line in path.read_text(encoding='utf-8-sig').splitlines():
+        line = line.split('#', 1)[0].strip()
+        if not line:
+            continue
+        match = re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9_.-]*)\s*==\s*([A-Za-z0-9_.+!-]+)', line)
+        if not match:
+            raise RuntimeError('requirements.txt 包含不支持的依赖格式，请使用固定版本 name==version。')
+        name, version = match.groups()
+        if name in wanted:
+            raise RuntimeError('requirements.txt 存在重复依赖：' + name)
+        wanted[name] = version
+    if not wanted:
+        raise RuntimeError('requirements.txt 不能为空。')
+    return wanted
+
+
+REQUIRED = requirements(ROOT / 'requirements.txt')
 PROBE = '''import json,sys,struct,importlib,importlib.metadata as m
 r={"version":list(sys.version_info[:2]),"bits":struct.calcsize("P")*8,"missing":[]}
-for name,version in {"waitress":"3.0.2","playwright":"1.64.1"}.items():
+for name,version,modules in ''' + repr([
+    (name, version, IMPORT_MODULES.get(name.lower(), [name.replace('-', '_')]))
+    for name, version in REQUIRED.items()
+]) + ''':
  try:
-  importlib.import_module("playwright.sync_api" if name=="playwright" else name)
-  assert m.version(name)==version
+  if m.version(name)!=version:
+   raise ImportError("version mismatch")
+  for module in modules:
+   importlib.import_module(module)
  except Exception:
   r["missing"].append(name)
 print(json.dumps(r))
@@ -51,9 +80,27 @@ def candidates():
                 yield command, info
 
 
-def install_arguments(info, wheels):
+def complete_wheelhouse(wheels):
+    """Do not send pip offline merely because one old wheel is present."""
+    found = set()
+    for wheel in wheels.glob('*.whl'):
+        parts = wheel.stem.split('-')
+        if len(parts) < 5:
+            continue
+        name, version = parts[:2]
+        python_tag, abi_tag, platform_tag = parts[-3:]
+        compatible = (set(python_tag.split('.')) & {'py3', 'py312', 'cp312'}
+                      and abi_tag in ('none', 'cp312', 'abi3')
+                      and platform_tag in ('any', 'win_amd64'))
+        if compatible:
+            found.add((re.sub(r'[-_.]+', '-', name).lower(), version))
+    return all((re.sub(r'[-_.]+', '-', name).lower(), version) in found
+               for name, version in REQUIRED.items())
+
+
+def install_arguments(info, wheels, offline=True):
     args = ['-m', 'pip', 'install', '--disable-pip-version-check', '--timeout', '60']
-    if wheels.is_dir() and list(wheels.glob('*.whl')) and info['version'] == [3, 12] and info['bits'] == 64:
+    if offline and wheels.is_dir() and info['version'] == [3, 12] and info['bits'] == 64 and complete_wheelhouse(wheels):
         print('使用随包离线依赖，无需从服务器下载。', flush=True)
         args += ['--no-index', '--find-links', str(wheels)]
     else:
@@ -89,7 +136,15 @@ def resolve_runtime(check=False):
     pip = subprocess.run([*command, '-c', 'import pip'], capture_output=True)
     if pip.returncode:
         subprocess.run([*command, '-m', 'ensurepip'], check=True)
-    subprocess.run([*command, *install_arguments(info, ROOT / 'windows-wheels')], check=True)
+    wheels = ROOT / 'windows-wheels'
+    install = install_arguments(info, wheels)
+    try:
+        subprocess.run([*command, *install], check=True)
+    except subprocess.CalledProcessError:
+        if '--no-index' not in install:
+            raise
+        print('离线依赖安装失败，改用镜像补齐；只安装到项目专用环境。', flush=True)
+        subprocess.run([*command, *install_arguments(info, wheels, offline=False)], check=True)
     final = inspect_python(command)
     if final is None or final['missing']:
         raise RuntimeError('依赖安装后检查仍失败，请保留此窗口中的错误信息。')

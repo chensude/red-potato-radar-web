@@ -1,7 +1,9 @@
 import contextlib
 import io
+import json
 from pathlib import Path
 import tempfile
+import importlib.metadata
 import unittest
 from unittest.mock import patch, Mock
 
@@ -31,10 +33,69 @@ class WindowsRuntimeTests(unittest.TestCase):
     def test_windows_312_offline_install_never_uses_network(self):
         with tempfile.TemporaryDirectory() as directory:
             wheels = Path(directory)
-            (wheels / 'test.whl').touch()
+            for name, version in runtime.REQUIRED.items():
+                (wheels / f'{name}-{version}-py3-none-any.whl').touch()
             args = runtime.install_arguments({'version': [3, 12], 'bits': 64}, wheels)
             self.assertIn('--no-index', args)
             self.assertNotIn('--index-url', args)
+
+    def test_old_wheel_bundle_does_not_hide_new_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            wheels = Path(directory)
+            for name in ('waitress', 'playwright'):
+                (wheels / f'{name}-{runtime.REQUIRED[name]}-py3-none-any.whl').touch()
+            args = runtime.install_arguments({'version': [3, 12], 'bits': 64}, wheels)
+            self.assertNotIn('--no-index', args)
+            self.assertIn('--index-url', args)
+
+    def test_incompatible_native_wheel_does_not_enable_offline(self):
+        with tempfile.TemporaryDirectory() as directory:
+            wheels = Path(directory)
+            for name, version in runtime.REQUIRED.items():
+                tag = 'cp311-cp311-win_amd64' if name == 'Pillow' else 'py3-none-any'
+                (wheels / f'{name}-{version}-{tag}.whl').touch()
+            self.assertFalse(runtime.complete_wheelhouse(wheels))
+
+    def test_probe_uses_every_pinned_requirement(self):
+        actual = runtime.requirements(runtime.ROOT / 'requirements.txt')
+        self.assertEqual(runtime.REQUIRED, actual)
+        self.assertIn('Pillow', actual)
+        self.assertIn('pypdf', actual)
+        for name, version in actual.items():
+            self.assertIn(repr(name), runtime.PROBE)
+            self.assertIn(repr(version), runtime.PROBE)
+
+    def test_probe_reports_pillow_and_pypdf_missing_in_legacy_environment(self):
+        def import_module(name):
+            if name.startswith('PIL') or name == 'pypdf':
+                raise ModuleNotFoundError(name)
+            return Mock()
+        output = io.StringIO()
+        with patch('importlib.metadata.version', side_effect=lambda name: runtime.REQUIRED[name]), \
+                patch('importlib.import_module', side_effect=import_module), \
+                contextlib.redirect_stdout(output):
+            exec(runtime.PROBE, {})
+        self.assertEqual(json.loads(output.getvalue())['missing'], ['Pillow', 'pypdf'])
+
+    def test_probe_detects_broken_pillow_even_with_correct_package_version(self):
+        def import_module(name):
+            if name == 'PIL.Image':
+                raise ImportError('native imaging module failed')
+            return Mock()
+        output = io.StringIO()
+        with patch('importlib.metadata.version', side_effect=lambda name: runtime.REQUIRED[name]), \
+                patch('importlib.import_module', side_effect=import_module), \
+                contextlib.redirect_stdout(output):
+            exec(runtime.PROBE, {})
+        self.assertEqual(json.loads(output.getvalue())['missing'], ['Pillow'])
+
+    def test_probe_detects_wrong_version(self):
+        output = io.StringIO()
+        with patch('importlib.metadata.version', side_effect=lambda name: '0.0.0' if name == 'pypdf' else runtime.REQUIRED[name]), \
+                patch('importlib.import_module', return_value=Mock()), \
+                contextlib.redirect_stdout(output):
+            exec(runtime.PROBE, {})
+        self.assertEqual(json.loads(output.getvalue())['missing'], ['pypdf'])
 
     def test_different_python_does_not_use_incompatible_offline_wheels(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -51,6 +112,18 @@ class WindowsRuntimeTests(unittest.TestCase):
             commands = [call.args[0] for call in run.call_args_list]
             self.assertTrue(all(cmd[0] == str(runtime.VENV) for cmd in commands))
             self.assertEqual(len(commands), 2)
+
+    def test_failed_offline_install_falls_back_only_inside_project_environment(self):
+        import subprocess
+        info = {'version': [3, 12], 'bits': 64, 'missing': ['Pillow', 'pypdf']}
+        calls = [Mock(returncode=0), subprocess.CalledProcessError(1, ['pip']), Mock(returncode=0)]
+        with patch.object(runtime, 'candidates', return_value=iter([([str(runtime.VENV)], info)])), \
+                patch.object(runtime, 'install_arguments', side_effect=[['-m','pip','install','--no-index'],['-m','pip','install','--index-url','https://mirrors.aliyun.com/pypi/simple/']]), \
+                patch.object(runtime.subprocess, 'run', side_effect=calls) as run, \
+                patch.object(runtime, 'inspect_python', return_value={**info, 'missing': []}):
+            self.assertEqual(runtime.resolve_runtime(), [str(runtime.VENV)])
+            self.assertEqual(run.call_count, 3)
+            self.assertTrue(all(call.args[0][0] == str(runtime.VENV) for call in run.call_args_list))
 
     def test_first_update_creates_https_shortcut_without_changing_local_http_start(self):
         with tempfile.TemporaryDirectory() as directory:
