@@ -554,7 +554,7 @@ def route(store,user,method,path,q,b):
             aid=path.rsplit('/',1)[-1];size=q.get('w')
             if size is not None:
                 if size not in ('320','480'): raise ValueError('缩略图宽度仅支持320或480')
-                data,mime=store.thumbnail(aid,int(size)),'image/png'
+                data,mime=store.thumbnail(aid,int(size)),'image/webp'
             else:
                 asset=store.asset(aid);data,mime=asset['data'],asset['mime']
             return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),('Cache-Control','private, max-age=31536000, immutable')]

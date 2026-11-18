@@ -208,7 +208,9 @@ class CourseTests(unittest.TestCase):
         self.assertEqual([v for k,v in response['headers'] if k.lower()=='cache-control'],
                          ['private, max-age=31536000, immutable'])
         preview=request('radar_session='+token,'w=320');self.assertEqual(preview['status'],200)
-        with Image.open(io.BytesIO(preview['body'])) as image: self.assertEqual(image.size,(320,180))
+        self.assertEqual([v for k,v in preview['headers'] if k.lower()=='content-type'],['image/webp'])
+        with Image.open(io.BytesIO(preview['body'])) as image:
+            self.assertEqual(image.size,(320,180));self.assertEqual(image.format,'WEBP')
         self.assertEqual([v for k,v in preview['headers'] if k.lower()=='cache-control'],
                          ['private, max-age=31536000, immutable'])
         self.assertEqual(request('radar_session='+token,'w=321')['status'],400)

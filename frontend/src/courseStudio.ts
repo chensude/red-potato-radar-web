@@ -7,7 +7,8 @@ export type CourseJob={id:string;kind:string;status:string;message:string;data:{
 export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;companions?:{lesson_plan:string;script:string};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
 export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
 export type AssetWidth=320|480;
-export const imageUrl=(id:string,width?:AssetWidth)=>'/api/production/assets/'+id+(width?'?w='+width:'');
+const THUMBNAIL_VERSION=2;
+export const imageUrl=(id:string,width?:AssetWidth)=>'/api/production/assets/'+id+(width?'?w='+width+'&v='+THUMBNAIL_VERSION:'');
 export const working=(p:CourseProject|null)=>!!p?.job&&['queued','running'].includes(p.job.status);
 export function stage(p:CourseProject){return !p.outline_confirmed||!p.pages.length?0:!p.master_confirmed?1:!p.pages.every(x=>x.scene.trim()&&x.composition.trim())?2:!p.pages.every(x=>x.image_id)?3:4;}
 export async function fileData(file:File){if(file.size>8*1024*1024)throw new Error('图片最大8MB');return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('图片读取失败'));r.readAsDataURL(file);});}

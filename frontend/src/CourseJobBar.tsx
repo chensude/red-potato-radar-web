@@ -4,10 +4,10 @@ export default function CourseJobBar({project,disabled,action}:{
   project:CourseProject;disabled:boolean;action:(path:string,data:object)=>Promise<unknown>;
 }) {
   const j=project.job;
-  if(!j)return null;
+  if(!j||j.status==='done')return null;
   const active=['queued','running'].includes(j.status);
   const imageTask=['master','sample','pages'].includes(j.kind);
-  return <div className={'cp-job '+(j.status==='done'?'success':active?'active':'warning')} role="status">
+  return <div className={'cp-job '+(active?'active':'warning')} role="status">
     {active&&<LoaderCircle size={18} className="cp-spin"/>}
     <span><strong>{j.message}</strong>{active&&<small>
       已保存到服务器，可离开此页。{j.data.model}{imageTask?` · 已完成 ${j.data.done.length} 张`:''}

@@ -97,8 +97,9 @@ export default function App(){
     if(t!=='collection')setNoteProfile(null);
     let next:WorkspaceRoute={page:t,...context};
     if(!Object.keys(context).length){
-      if(t===tab){setDialog(null);return;}
-      try{const stored=JSON.parse(sessionStorage.getItem('radar-last-route:'+user?.id+':'+t)||'null');if(stored?.page===t)next={page:t,word:typeof stored.word==='string'?stored.word.slice(0,80):undefined,view:typeof stored.view==='string'&&stored.view!=='create'?stored.view:undefined,opportunity:typeof stored.opportunity==='string'?stored.opportunity:undefined,product:typeof stored.product==='string'?stored.product:undefined,note:Number.isSafeInteger(stored.note)&&stored.note>0?stored.note:undefined};}catch{}
+      if(t==='assets'||t==='content')next={page:t};
+      else if(t===tab){setDialog(null);return;}
+      else try{const stored=JSON.parse(sessionStorage.getItem('radar-last-route:'+user?.id+':'+t)||'null');if(stored?.page===t)next={page:t,word:typeof stored.word==='string'?stored.word.slice(0,80):undefined,view:typeof stored.view==='string'&&stored.view!=='create'?stored.view:undefined,opportunity:typeof stored.opportunity==='string'?stored.opportunity:undefined,product:typeof stored.product==='string'?stored.product:undefined,note:Number.isSafeInteger(stored.note)&&stored.note>0?stored.note:undefined};}catch{}
     }
     const hash=routeHash(next);if(location.hash!==hash)history.pushState(null,'',hash);
     setRoute(next);setDialog(null);setSelected(new Set());

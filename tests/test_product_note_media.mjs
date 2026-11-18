@@ -16,7 +16,7 @@ function mount(project=p,extra={}){
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],value=>{const next=typeof value==='function'?value(slots[i]):value;if(!Object.is(next,slots[i])){slots[i]=next;pending=true;}}];},
     useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old[j]))){slots[i]=deps;effects.push(run);}},
-    useCourse:()=>s,working:()=>false,imageUrl:id=>'/api/production/assets/'+id,noteMedia,noteModes,canExportNote,
+    useCourse:()=>s,working:()=>false,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),noteMedia,noteModes,canExportNote,
     CourseJobBar:'CourseJobBar',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Sparkles:'Sparkles',confirm:()=>true,
     downloadPack:async(project,kind,indexes)=>calls.push({export:indexes}),});
   vm.runInContext(compiled,context);
@@ -29,12 +29,17 @@ test('own images override legacy shared images, including explicitly missing per
   assert.equal(canExportNote(p,{...p.notes[0],images:[]}),false);
   assert.deepEqual(noteMedia(p,{page_refs:[1]}).images,['legacy']);
 });
-test('four cards show four own covers; switching updates previews and compose target',async()=>{
+test('text selectors avoid cover requests; switching loads only the active 480px preview',async()=>{
   const app=mount();
   assert.equal(app.calls.length,0);
-  assert.equal(app.nodes().filter(n=>n.type==='img'&&/篇首图$/.test(n.props.alt)).length,4);
+  assert.equal(app.nodes().filter(n=>n.type==='img'&&/篇首图$/.test(n.props.alt)).length,0);
+  assert.equal(app.nodes().filter(n=>n.props?.role==='tab').length,4);
   app.button('意图2').props.onClick();app.render();
-  assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='第2篇展示图1').props.src,'/api/production/assets/own1');
+  const preview=app.nodes().find(n=>n.props?.alt==='第2篇展示图1');
+  assert.equal(preview.props.id,'own1');assert.equal(preview.props.thumbnailWidth,480);
+  assert.equal(preview.props.loading,'eager');assert.equal(preview.props.fetchPriority,'high');
+  preview.props.onClick();app.render();
+  assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='展示图片').props.src,'/api/production/assets/own1');
   app.button('应用到第 2 篇').props.onClick();await app.settle();
   assert.equal(app.calls[0].data.note_index,1);assert.equal(app.calls[0].data.mode,'laptop');assert.deepEqual(Array.from(app.calls[0].data.pages),[2]);
 });
@@ -46,7 +51,8 @@ test('single export sends only current index and batch export leaves index selec
 });
 test('legacy eight drafts stay visible instead of being silently sliced to four',()=>{
   const app=mount({...p,notes:[...p.notes,...p.notes]});
-  assert.equal(app.nodes().filter(n=>n.type==='img'&&/篇首图$/.test(n.props.alt)).length,8);
+  assert.equal(app.nodes().filter(n=>n.props?.role==='tab').length,8);
+  assert.equal(app.nodes().filter(n=>n.type==='img'&&/篇首图$/.test(n.props.alt)).length,0);
   assert.equal(text(app.button('全部导出')),'全部导出');
 });
 test('new notes do not need a prebuilt shared image set; regeneration requests four-note job',async()=>{

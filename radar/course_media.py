@@ -29,13 +29,13 @@ def decode(value):
 
 
 def thumbnail(raw, width):
-    """Return a width-bounded PNG for immutable production-asset previews."""
+    """Return a compact width-bounded WebP production-asset preview."""
     with Image.open(io.BytesIO(raw)) as im:
-        if im.width <= width:
-            return raw
-        height=max(1,round(im.height*width/im.width))
-        resized=im.convert('RGB').resize((width,height),Image.Resampling.LANCZOS)
-        out=io.BytesIO();resized.save(out,'PNG');return out.getvalue()
+        preview=ImageOps.exif_transpose(im).convert('RGB')
+        if preview.width > width:
+            height=max(1,round(preview.height*width/preview.width))
+            preview=preview.resize((width,height),Image.Resampling.LANCZOS)
+        out=io.BytesIO();preview.save(out,'WEBP',quality=86,method=3);return out.getvalue()
 
 
 def pdf(images):

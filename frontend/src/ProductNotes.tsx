@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ImgHTMLAttributes, MouseEventHandler, Ref } from 'react';
-import { ArrowLeft, ArrowRight, Check, Download, ImageOff, ImagePlus, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Download, ImageOff, ImagePlus, Sparkles } from 'lucide-react';
 import CourseJobBar from './CourseJobBar';
 import { downloadPack, fileData, imageUrl, useCourse, working } from './courseStudio';
 import type { CourseProps } from './courseStudio';
@@ -37,30 +37,28 @@ export default function ProductNotes(props:CourseProps){
     {!s.projects.some(item=>item.pages.some(x=>x.image_id))&&<div className="cp-empty"><Sparkles size={36}/><h3>还没有完成的商品页面</h3><button className="cp-primary" onClick={()=>props.onNext('')}>先去制作商品<ArrowRight size={16}/></button></div>}
   </section>;
   return <section className="course-studio">
-    <div className="cp-page-title"><div><button className="cp-back" onClick={()=>{if(!s.dirty||confirm('尚有未保存修改，确定返回？')){s.guard.release();props.onSelect('');}}}><ArrowLeft size={14}/>换一件商品</button><h1>{p.brief.title}<small>商品笔记</small></h1></div><div className="cp-actions">
+    <div className="cp-page-title"><h1>{p.brief.title}</h1><div className="cp-actions">
       <button disabled={s.busy} onClick={()=>{if(!s.dirty||confirm('尚有未保存修改，确定返回制作？')){s.guard.release();props.onNext(p.id);}}}>返回商品制作</button>
       <button className="cp-primary" disabled={locked||!p.notes.length||!p.notes.every(n=>canExportNote(p,n))} onClick={()=>void exportNotes()}><Download size={16}/>全部导出</button>
     </div></div>
     <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}
-    {p.notes.length>4&&<p className="cp-warning">已保留原有 {p.notes.length} 篇，重新生成将替换为4篇。</p>}
     <div className="cp-panel cp-note-generate">
       <div><h2>生成笔记</h2></div>
       <label>想覆盖的搜索词<textarea rows={2} value={p.keywords} maxLength={2000} disabled={locked} placeholder="例如：一年级家长会PPT、新生家长会课件。未验证的词只作为拟覆盖词。" onChange={e=>s.edit({...p,keywords:e.target.value})}/></label>
-      <div><button className="cp-primary" disabled={locked||!p.keywords.trim()||!p.brief.grade||!p.brief.subject||!p.outline_confirmed||!p.master_confirmed} onClick={()=>void generate()}><Sparkles size={16}/>{p.notes.length?'重新生成4篇图文':'生成4篇图文'}</button><small>文字 AI 按服务商计费；配图本地合成。</small></div>
+      <div><button className="cp-primary" disabled={locked||!p.keywords.trim()||!p.brief.grade||!p.brief.subject||!p.outline_confirmed||!p.master_confirmed} onClick={()=>void generate()}><Sparkles size={16}/>{p.notes.length?'重新生成4篇图文':'生成4篇图文'}</button></div>
     </div>
     {(!p.brief.grade||!p.brief.subject)&&<p className="cp-warning">先在商品制作的简报中补全年级 / 适用阶段和学科 / 品类。</p>}
     {!p.notes.length?<div className="cp-panel cp-empty"><ImagePlus size={38}/><p>生成后可逐篇编辑文案和配图。</p></div>:<>
-      <div className="cp-note-cards" aria-label="独立笔记与配图">{p.notes.map((n,i)=>{const media=noteMedia(p,n);return <button key={i} aria-pressed={noteIndex===i} className={'cp-note-card'+(noteIndex===i?' chosen':'')} onClick={()=>setNoteIndex(i)}>
-        {media.images[0]?<AssetImage id={media.images[0]} thumbnailWidth={480} alt={'第'+(i+1)+'篇首图'} loading={noteIndex===i?'eager':'lazy'} fetchPriority={noteIndex===i?'high':'auto'} width={480} height={300}/>:<div className="cp-note-card-empty"><ImagePlus size={25}/></div>}
-        <div><small>第 {i+1} 篇 · {noteModes.find(([key])=>key===media.mode)?.[1]||'待配图'}</small><strong>{n.search_intent||n.title}</strong><span>商品第 {media.pages.join('、')||'—'} 页 · {media.images.length} 张图</span></div>
-      </button>;})}</div>
+      <div className="cp-note-tabs" role="tablist" aria-label="选择笔记">{p.notes.map((n,i)=><button key={i} role="tab" aria-selected={noteIndex===i} className={noteIndex===i?'chosen':''} onClick={()=>setNoteIndex(i)}>
+        <b>第 {i+1} 篇</b><span>{n.search_intent||n.title}</span>{n.issues.length>0&&<i title="需要检查"/>}
+      </button>)}</div>
       {note&&currentMedia&&<div className="cp-note-layout">
         <div className="cp-note-settings"><div className="cp-panel">
-          <h2>第 {noteIndex+1} 篇的配图</h2><p className="cp-disclosure">{note.search_intent} · 只修改这一篇。</p>
+          <h2>第 {noteIndex+1} 篇的配图</h2>
           <div className="cp-display-modes">{noteModes.map(([key,label])=><button key={key} disabled={locked} className={mode===key?'chosen':''} onClick={()=>{setMode(key);setCorners([]);}}>
             {['classroom','laptop'].includes(key)?<img src={'/note-scenes/'+key+'.webp'} alt="" loading="lazy" decoding="async"/>:<ImagePlus size={22}/>}<span>{label}</span>
           </button>)}</div>
-          <h3>用哪些商品页？</h3><p className="cp-disclosure">文案依据页必选，最多6页；列表第一项是首图。</p>
+          <h3>用哪些商品页？</h3><p className="cp-disclosure">最多6页，第一项为首图。</p>
           <div className="cp-select-pages">{p.pages.filter(x=>x.image_id).map(x=>{const required=note.page_refs.includes(x.number);return <button key={x.number} disabled={locked||required} title={required?'本篇文案依据，保留在配图中':undefined} className={selected.includes(x.number)?'chosen':''} onClick={()=>setSelected(old=>old.includes(x.number)?old.filter(n=>n!==x.number):old.length<6?[...old,x.number]:old)}>
             <AssetImage id={x.image_id!} thumbnailWidth={320} alt={x.title} width={320} height={180}/><span>第{x.number}页{required?' · 文案依据':''}</span>{selected.includes(x.number)&&<i><Check size={13}/></i>}
           </button>;})}</div>
@@ -71,11 +69,10 @@ export default function ProductNotes(props:CourseProps){
             </div><button disabled={locked} onClick={()=>setCorners([])}>重选四点</button></>}
           </>}
           <button className="cp-primary" disabled={locked||!selected.length||(mode==='custom'&&(!p.background_id||corners.length!==4))} onClick={()=>void compose()}>应用到第 {noteIndex+1} 篇配图</button>
-          <small className="cp-muted">保留真实商品内容，本地合成，不调用生图接口。拼图会将所选页合为一张。</small>
         </div></div>
         <div className="cp-note-work">
           <div className="cp-panel"><div className="cp-panel-title"><h2>第 {noteIndex+1} 篇 · 展示图片</h2><small>{currentMedia.images.length} 张</small></div>
-            {currentMedia.images.length?<div className="cp-note-previews">{currentMedia.images.map((id,i)=><div key={id+':'+i}><AssetImage id={id} alt={'第'+(noteIndex+1)+'篇展示图'+(i+1)} loading={i===0?'eager':'lazy'} fetchPriority={i===0?'high':'auto'} onClick={()=>setPreview(imageUrl(id))}/><small>{i===0?'首图':'图'+(i+1)}</small></div>)}</div>:<div className="cp-empty"><ImagePlus size={35}/><p>请为这一篇应用配图。</p></div>}
+            {currentMedia.images.length?<div className="cp-note-previews">{currentMedia.images.map((id,i)=><div key={id+':'+i}><AssetImage id={id} thumbnailWidth={480} alt={'第'+(noteIndex+1)+'篇展示图'+(i+1)} loading={i===0?'eager':'lazy'} fetchPriority={i===0?'high':'auto'} onClick={()=>setPreview(imageUrl(id))}/><small>{i===0?'首图':'图'+(i+1)}</small></div>)}</div>:<div className="cp-empty"><ImagePlus size={35}/><p>请为这一篇应用配图。</p></div>}
           </div>
           <div className="cp-panel"><div className="cp-panel-title"><h2>第 {noteIndex+1} 篇 · 笔记内容</h2>{s.dirty&&<small>未保存</small>}</div>
             <div className="cp-note-editor">
