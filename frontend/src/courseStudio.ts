@@ -8,7 +8,7 @@ export type CourseProject={id:string;version:number;updated_at:string;brief:{tit
 export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
 export const imageUrl=(id:string)=>'/api/production/assets/'+id;
 export const working=(p:CourseProject|null)=>!!p?.job&&['queued','running'].includes(p.job.status);
-export function stage(p:CourseProject){return !p.outline_confirmed?0:!p.master_confirmed?1:!p.pages.every(x=>x.scene)?2:!p.pages.every(x=>x.image_id)?3:4;}
+export function stage(p:CourseProject){return !p.outline_confirmed||!p.pages.length?0:!p.master_confirmed?1:!p.pages.every(x=>x.scene.trim()&&x.composition.trim())?2:!p.pages.every(x=>x.image_id)?3:4;}
 export async function fileData(file:File){if(file.size>8*1024*1024)throw new Error('图片最大8MB');return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('图片读取失败'));r.readAsDataURL(file);});}
 export async function downloadPack(p:CourseProject,kind:string,indexes?:number[]){const result=await api<{data:string;filename:string}>('/production/export',{id:p.id,version:p.version,kind,indexes,reviewed:true});const raw=atob(result.data),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));const a=document.createElement('a');a.href=url;a.download=result.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);}
 export function useCourse(id:string|undefined,report:(s:string)=>void){

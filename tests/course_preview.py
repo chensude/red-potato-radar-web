@@ -14,7 +14,7 @@ from tests.test_course_studio import Client, png
 
 def main():
     from waitress import serve
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8879);parser.add_argument('--from-live',action='store_true');parser.add_argument('--cover-fixtures',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8879);parser.add_argument('--from-live',action='store_true');parser.add_argument('--cover-fixtures',action='store_true');parser.add_argument('--design-fixtures',action='store_true');args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='radar-course-qa-') as folder:
         data=Path(folder);path=data/'preview.db'
@@ -33,6 +33,14 @@ def main():
         app.production=CourseStudio(studio,root,Client)
         app.production.download=lambda url:png()
         app.production.upload_provider=lambda client,raw:'https://getapib.org/mock.png'
+        if args.design_fixtures:
+            p=app.production.save({})
+            master=app.production.add_asset(p['id'],(root/'frontend/public/starter-covers/parent-meeting.webp').read_bytes())
+            p.update(brief={'title':'小学一年级第一次家长会','audience':'一年级班主任','grade':'一年级','subject':'家校沟通','scenario':'新生家长会','page_count':2,'reference_text':''},style='温暖手绘校园，清爽留白',master_id=master,master_confirmed=True,outline_confirmed=True,
+                     pages=[{'number':1,'title':'一年级第一次家长会','body':'同心陪伴，帮助孩子平稳开启小学生活。','scene':'','composition':''},
+                            {'number':2,'title':'一起关注三件事','body':'适应小学生活、培养基本习惯、建立家校沟通。','scene':'','composition':''}])
+            app.production.write(p)
+            print(f'Design fixture: http://127.0.0.1:{args.port}/#/assets?product='+p['id'],flush=True)
         def isolated(env,start_response):
             env['HTTP_COOKIE']='radar_session='+token
             return app(env,start_response)

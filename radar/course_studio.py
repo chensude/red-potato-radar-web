@@ -231,12 +231,13 @@ class CourseStudio:
         with self.lock:
             self.client()
             p=self.get(b.get('id'));kind=b.get('kind')
-            if kind not in ('outline','storyboard','master','sample','pages','companions','packaging','notes'): raise ValueError('未知制作步骤')
+            if kind not in ('outline','storyboard','page_design','master','sample','pages','companions','packaging','notes'): raise ValueError('未知制作步骤')
             if p['job'] and p['job']['status'] in ACTIVE+('paused','unknown'): raise PublishError(409,'请先处理上次任务，再开始新任务')
             if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新')
             if not p['brief']['title'] or not p['brief']['audience']: raise ValueError('请先填写主题和使用人群')
             if kind not in ('outline','master') and (not p['pages'] or not p['outline_confirmed']): raise ValueError('请先确认逐页页纲')
-            if kind in ('sample','pages') and (not p.get('master_confirmed') or any(not x.get('scene') for x in p['pages'])): raise ValueError('请先确认主画面并生成逐页画面设计')
+            if kind in ('storyboard','page_design') and not p.get('master_confirmed'): raise ValueError('请先确认主画面风格')
+            if kind in ('sample','pages') and (not p.get('master_confirmed') or any(not x.get('scene') or not x.get('composition') for x in p['pages'])): raise ValueError('请先确认主画面并生成完整的逐页画面设计')
             if kind=='pages' and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先生成并检查一张样张')
             if kind in ('packaging','notes') and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先制作实际商品页面')
             if kind=='notes' and (not p['brief'].get('grade') or not p['brief'].get('subject') or not p.get('keywords')): raise ValueError('请补全年级/适用阶段、学科/品类及真实搜索词')
@@ -244,8 +245,11 @@ class CourseStudio:
             if kind=='master' and not p.get('style'): raise ValueError('请先填写风格方向')
             index=b.get('index',0)
             if type(index)!=int or not 0<=index<max(1,len(p['pages'])): raise ValueError('页面编号不正确')
+            adjustment=field(b,'adjustment',1000) if kind=='page_design' else ''
+            if kind=='page_design' and not adjustment: raise ValueError('请描述这一页想怎么调整')
             model=MODEL if kind in ('master','sample','pages') else research.settings(self.db)['model']
             jid=uid();data={'index':index,'tasks':{},'done':[],'cancel':False,'model':model,'base_url':research.settings(self.db)['base_url'],'prompt_version':prompts.VERSION}
+            if kind=='page_design': data['adjustment']=adjustment
             self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,p['id'],kind,'queued',dump(data),'等待制作',stamp()))
             threading.Thread(target=self.run,args=(jid,),daemon=True).start()
             return self.get(p['id'])
@@ -286,6 +290,9 @@ class CourseStudio:
                 self.image_job(j,p)
             else:
                 context={k:p.get(k) for k in ('brief','pages','style','keywords')}
+                if kind=='page_design':
+                    context['pages']=[p['pages'][j['data']['index']]]
+                    context['adjustment']=j['data']['adjustment']
                 if kind=='notes': context['pages']=[x for x in p['pages'] if x.get('image_id') and x['number'] in p.get('note_image_pages',[])]
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
@@ -299,15 +306,17 @@ class CourseStudio:
                     p=self.get(p['id'])
                     if kind=='outline':
                         p['pages']=pages_valid(raw.get('pages'),p['brief']['page_count']);p['outline_confirmed']=False;p['notes']=[];p['note_images']=[]
-                    elif kind=='storyboard':
+                    elif kind in ('storyboard','page_design'):
                         pages=raw.get('pages',[])
-                        if not isinstance(pages,list) or len(pages)!=len(p['pages']): raise ValueError('画面设计数量与页纲不符')
-                        for i,(page,value) in enumerate(zip(p['pages'],pages),1):
-                            if not isinstance(value,dict) or value.get('number')!=i: raise ValueError('画面设计页号不符')
+                        targets=[p['pages'][j['data']['index']]] if kind=='page_design' else p['pages']
+                        if not isinstance(pages,list) or len(pages)!=len(targets): raise ValueError('画面设计数量与页纲不符')
+                        for page,value in zip(targets,pages):
+                            if not isinstance(value,dict) or value.get('number')!=page['number']: raise ValueError('画面设计页号不符')
                             page['scene']=field(value,'scene',3000);page['composition']=field(value,'composition',2000)
-                            if not page['scene']: raise ValueError('画面设计为空')
+                            if not page['scene'] or not page['composition']: raise ValueError('画面设计不完整，请重新生成')
                             page.pop('image_id',None)
                         p['notes']=[];p['note_images']=[]
+                        p.pop('packaging',None)
                     elif kind=='notes': p['notes']=self.validate_notes(raw.get('notes'),p,strict=True)
                     elif kind=='companions':
                         p['companions']={k:field(raw,k,40000) for k in ('lesson_plan','script')}
@@ -319,7 +328,8 @@ class CourseStudio:
             if self.job(jid)['data'].get('cancel'):
                 self.update_job(jid,status='cancelled',message='已停止后续生成，已完成内容保留')
             else:
-                self.update_job(jid,status='done',message='制作完成，已保存')
+                message='逐页设计方案已保存，下一步制作样张' if kind=='storyboard' else '这一页的设计已调整，制作样张后查看实际效果' if kind=='page_design' else '制作完成，已保存'
+                self.update_job(jid,status='done',message=message)
         except Exception as e:
             j=self.job(jid)
             status='unknown' if j['data'].get('submitting') is not None else ('failed' if j['status']=='failed' else 'paused' if j['data'].get('tasks') else 'failed')

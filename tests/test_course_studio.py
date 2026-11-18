@@ -4,6 +4,8 @@ import json
 import tempfile
 import unittest
 import zipfile
+from copy import deepcopy
+from unittest.mock import patch
 from pathlib import Path
 from PIL import Image
 from radar.database import Database
@@ -103,6 +105,54 @@ class CourseTests(unittest.TestCase):
         self.finished();pages=self.p['pages'];pages[0]['body']='改变了内容'
         self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':pages,'outline_confirmed':True})
         self.assertFalse(self.p['pages'][0].get('image_id'));self.assertTrue(self.p['pages'][1].get('image_id'))
+    def test_page_design_adjustment_preserves_outline_and_other_page(self):
+        self.finished();before=deepcopy(self.p);calls=[]
+        def ai(prompt,context):
+            calls.append(context)
+            return {'pages':[{'number':2,'title':'不要覆盖原稿','body':'不要覆盖原稿','scene':'小人物与校园','composition':'左侧标题留白'}]}
+        self.s.ai=ai
+        with patch('radar.course_studio.threading.Thread'):
+            result=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'page_design','index':1,'adjustment':'人物小一点，标题留白更多'})
+        self.s.run(result['job']['id']);self.p=self.s.get(self.p['id'])
+        self.assertEqual(self.p['job']['status'],'done')
+        self.assertEqual(calls[0]['pages'],[before['pages'][1]])
+        self.assertEqual(calls[0]['adjustment'],'人物小一点，标题留白更多')
+        self.assertEqual(self.p['pages'][0],before['pages'][0])
+        self.assertEqual(self.p['pages'][1]['title'],before['pages'][1]['title'])
+        self.assertEqual(self.p['pages'][1]['body'],before['pages'][1]['body'])
+        self.assertEqual(self.p['pages'][1]['composition'],'左侧标题留白')
+        self.assertFalse(self.p['pages'][1].get('image_id'))
+        self.assertEqual(Client.submits,3)  # No image submission for a text design edit.
+    def test_page_design_rejects_wrong_page_or_incomplete_output_atomically(self):
+        self.finished();before=deepcopy(self.p['pages'])
+        for value in [
+            {'number':1,'scene':'错误页','composition':'左侧文字'},
+            {'number':2,'scene':'新场景','composition':''},
+        ]:
+            self.s.ai=lambda prompt,context:{'pages':[value]}
+            with patch('radar.course_studio.threading.Thread'):
+                result=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'page_design','index':1,'adjustment':'减少装饰'})
+            self.s.run(result['job']['id']);self.p=self.s.get(self.p['id'])
+            self.assertEqual(self.p['job']['status'],'failed')
+            self.assertEqual(self.p['pages'],before)
+    def test_page_design_start_validates_input_and_confirmed_style(self):
+        self.finished()
+        for extra in [{'index':True,'adjustment':'修改'},{'index':2,'adjustment':'修改'},
+                      {'index':0,'adjustment':''},{'index':0,'adjustment':'字'*1001}]:
+            with self.assertRaises(ValueError):
+                self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'page_design',**extra})
+        self.assertEqual(self.db.rows('SELECT COUNT(*) n FROM course_jobs')[0]['n'],5)
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'master_confirmed':False})
+        for kind in ['storyboard','page_design']:
+            with self.assertRaisesRegex(ValueError,'主画面风格'):
+                self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':kind,'adjustment':'减少装饰'})
+    def test_cancelled_page_design_keeps_original(self):
+        self.finished();before=deepcopy(self.p['pages'])
+        with patch('radar.course_studio.threading.Thread'):
+            result=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'page_design','index':0,'adjustment':'减少装饰'})
+        self.s.cancel({'job_id':result['job']['id']});self.s.run(result['job']['id'])
+        self.p=self.s.get(self.p['id'])
+        self.assertEqual(self.p['job']['status'],'cancelled');self.assertEqual(self.p['pages'],before)
     def test_screen_replace_preserves_pixels(self):
         result=screen_replace(png('white',(400,400)),png('red'),[[.1,.1],[.9,.1],[.9,.9],[.1,.9]])
         with Image.open(io.BytesIO(result)) as image:
