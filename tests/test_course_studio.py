@@ -11,7 +11,7 @@ from PIL import Image
 from radar.database import Database
 from radar.studio import Studio
 from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route
-from radar.course_media import screen_replace, docx
+from radar.course_media import screen_replace, docx, collage
 from radar.publishing import PublishError
 from radar.timeutil import stamp
 
@@ -30,9 +30,9 @@ class Client:
             return {'pages':[{'number':i+1,'title':f'页面{i+1}','body':'这是一项具体的教学任务。'} for i in range(p['brief']['page_count'])]}
         if '完整主画面' in system:
             return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
-        if '8篇不同' in system:
+        if '4篇不同' in system:
             body='一年级家长会PPT可以先从家校沟通目标开始整理。这套课件用具体的准备清单和交流任务，把会前准备与现场安排分开呈现。老师可以结合本班情况调整讲解，先用示例页梳理需要补充的内容，再检查设备与展示顺序。'
-            return {'notes':[{'title':f'一年级家长会PPT🌿新手老师准备单{i}','body':body,'tags':['一年级家长会','家长会PPT','班主任','课件','准备','小学','教育','家校沟通'],'page_refs':[1],'search_intent':f'准备场景{i}'} for i in range(8)]}
+            return {'notes':[{'title':f'一年级家长会PPT🌿新手老师准备单{i}','body':body,'tags':['一年级家长会','家长会PPT','班主任','课件','准备','小学','教育','家校沟通'],'page_refs':[p['pages'][i%len(p['pages'])]['number']],'search_intent':f'准备场景{i}'} for i in range(4)]}
         return {'lesson_plan':'教案','script':'逐页讲稿','title':'商品标题','description':'实际商品说明'}
     def request(self,path,body=None):
         if body is not None:
@@ -77,7 +77,7 @@ class CourseTests(unittest.TestCase):
         self.finished()
         self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'pages':[1,2],'mode':'classroom'})
         self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'keywords':'一年级家长会PPT'})
-        self.assertEqual(self.job('notes')['status'],'done');self.assertEqual(len(self.p['notes']),8)
+        self.assertEqual(self.job('notes')['status'],'done');self.assertEqual(len(self.p['notes']),4)
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
             self.assertIn('01/01.png',z.namelist());self.assertIn('一年级',z.read('01/笔记.txt').decode())
@@ -85,6 +85,77 @@ class CourseTests(unittest.TestCase):
         self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
         Client.fail_submit=True;j=self.job('master');self.assertEqual(j['status'],'unknown');self.assertEqual(Client.submits,1)
         self.s.run(j['id']);self.assertEqual(Client.submits,1)
+    def create_notes(self):
+        self.finished();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'keywords':'一年级家长会PPT'})
+        with patch('radar.course_studio.threading.Thread'):
+            result=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'notes'})
+        self.s.run(result['job']['id']);self.p=self.s.get(self.p['id'])
+        self.assertEqual(self.p['job']['status'],'done')
+    def test_four_notes_auto_get_independent_images_without_image_api_calls(self):
+        self.create_notes()
+        notes=self.p['notes'];self.assertEqual(len(notes),4)
+        self.assertEqual([n['image_mode'] for n in notes],['classroom','laptop','collage','direct'])
+        self.assertEqual(len({n['images'][0] for n in notes}),4)
+        self.assertEqual(len({self.s.asset(n['images'][0])['data'] for n in notes}),4)
+        self.assertTrue(all(set(n['page_refs']).issubset(set(n['image_pages'])) for n in notes))
+        self.assertEqual(Client.submits,3)  # Product images only, no extra provider images.
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes'})
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
+            self.assertEqual(len([n for n in z.namelist() if n.endswith('笔记.txt')]),4)
+            for i,note in enumerate(notes,1):
+                self.assertEqual(z.read(f'{i:02d}/01.png'),self.s.asset(note['images'][0])['data'])
+    def test_note_compose_changes_only_selected_note_and_cover_order(self):
+        self.create_notes();before=deepcopy(self.p['notes'])
+        self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':1,'pages':[2,1],'mode':'direct'})
+        self.assertEqual(self.p['notes'][1]['image_pages'],[2,1])
+        self.assertEqual(self.s.asset(self.p['notes'][1]['images'][0])['data'],self.s.asset(self.p['pages'][1]['image_id'])['data'])
+        for i in [0,2,3]: self.assertEqual(self.p['notes'][i],before[i])
+        self.assertEqual(self.p['notes'][1]['body'],before[1]['body'])
+        for value in [None,-1,True,4]:
+            with self.assertRaises(ValueError): self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':value,'pages':[1,2],'mode':'direct'})
+        with self.assertRaisesRegex(ValueError,'文案引用'):
+            self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':1,'pages':[1],'mode':'direct'})
+    def test_edit_cannot_inject_images_and_keeps_owned_note_media(self):
+        self.create_notes();before=deepcopy(self.p['notes']);edited=deepcopy(before)
+        edited[0].update(images=['foreign-asset'],image_pages=[999],image_mode='unsafe',body=edited[0]['body']+'检查')
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'notes':edited})
+        self.assertEqual(self.p['notes'][0]['images'],before[0]['images'])
+        self.assertEqual(self.p['notes'][0]['image_pages'],before[0]['image_pages'])
+        self.assertEqual(self.p['notes'][0]['image_mode'],before[0]['image_mode'])
+    def test_legacy_eight_notes_are_preserved_and_can_save_export_and_recompose_one(self):
+        self.create_notes();legacy=[]
+        for i in range(8):
+            n=deepcopy(self.p['notes'][i%4]);n['title']=f'一年级家长会PPT🌿新手老师准备单{i}'
+            for key in ['images','image_pages','image_mode']: n.pop(key)
+            legacy.append(n)
+        self.p.update(notes=legacy,note_images=self.p['notes'][0]['images'],note_image_pages=[1,2],note_mode='classroom')
+        self.p=self.s.write(self.p)
+        self.assertEqual(len(self.s.get(self.p['id'])['notes']),8)
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'notes':deepcopy(legacy)})
+        self.assertEqual(len(self.p['notes']),8)
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes'})
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
+            self.assertEqual(len([n for n in z.namelist() if n.endswith('笔记.txt')]),8)
+        before=deepcopy(self.p['notes'])
+        self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':7,'pages':[2,1],'mode':'laptop'})
+        self.assertEqual(self.p['notes'][:7],before[:7]);self.assertEqual(len(self.p['notes']),8)
+    def test_bad_new_batch_or_refs_never_replace_existing_notes(self):
+        self.create_notes();before=deepcopy(self.p['notes'])
+        bad=deepcopy(before)*2
+        self.s.ai=lambda prompt,context:{'notes':bad}
+        self.assertEqual(self.job('notes')['status'],'failed');self.assertEqual(self.p['notes'],before)
+        for refs in [[999],[True],[{}],[1,1],[]]:
+            bad=deepcopy(before);bad[0]['page_refs']=refs
+            with self.assertRaises(ValueError): self.s.validate_notes(bad,self.p,strict=True)
+    def test_single_export_never_contains_another_note_images(self):
+        self.create_notes()
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[2]})
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
+            self.assertIn('03/01.png',z.namelist());self.assertNotIn('01/01.png',z.namelist())
+            self.assertEqual(z.read('03/01.png'),self.s.asset(self.p['notes'][2]['images'][0])['data'])
+        self.p['notes'][0]['images']=[];self.p=self.s.write(self.p)
+        with self.assertRaisesRegex(ValueError,'第1篇'):
+            self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
     def test_crash_recovery_polls_known_task(self):
         self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
         jid=uid();data={'tasks':{'-1':'original-task'},'done':[],'cancel':False,'index':0}
@@ -158,6 +229,11 @@ class CourseTests(unittest.TestCase):
         with Image.open(io.BytesIO(result)) as image:
             self.assertEqual(image.getpixel((200,200)),(255,0,0));self.assertEqual(image.getpixel((5,5)),(255,255,255))
         with self.assertRaises(ValueError): screen_replace(png(),png(),[[0,0],[1,1],[1,0],[0,1]])
+    def test_compact_note_collages_do_not_leave_empty_grid_rows(self):
+        for count,expected in [(1,(1200,696)),(2,(1200,1368)),(4,(1200,706))]:
+            with Image.open(io.BytesIO(collage([png('red')]*count,compact=True))) as image:
+                self.assertEqual(image.size,expected)
+                self.assertEqual(image.getpixel((100,100)),(255,0,0))
     def test_course_titles_are_validated(self):
         self.assertIn('标题需17—20字（emoji计2）',note_issues({'title':'很短','body':'短','tags':[]}))
     def test_reference_docx_is_text_not_product_import(self):

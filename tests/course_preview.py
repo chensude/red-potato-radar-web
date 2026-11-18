@@ -14,7 +14,7 @@ from tests.test_course_studio import Client, png
 
 def main():
     from waitress import serve
-    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8879);parser.add_argument('--from-live',action='store_true');parser.add_argument('--cover-fixtures',action='store_true');parser.add_argument('--design-fixtures',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--port',type=int,default=8879);parser.add_argument('--from-live',action='store_true');parser.add_argument('--cover-fixtures',action='store_true');parser.add_argument('--design-fixtures',action='store_true');parser.add_argument('--note-fixtures',action='store_true');args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix='radar-course-qa-') as folder:
         data=Path(folder);path=data/'preview.db'
@@ -33,6 +33,16 @@ def main():
         app.production=CourseStudio(studio,root,Client)
         app.production.download=lambda url:png()
         app.production.upload_provider=lambda client,raw:'https://getapib.org/mock.png'
+        if args.note_fixtures:
+            p=app.production.save({})
+            p.update(brief={'title':'本地演示 · 一年级家长会','audience':'班主任','grade':'一年级','subject':'班级管理','scenario':'家长会','page_count':2,'reference_text':''},style='温暖自然',outline_confirmed=True,master_confirmed=True,keywords='一年级家长会PPT',pages=[])
+            for index in range(1,3):
+                sample=root/f'data/course-acceptance/slide-{index}.png'
+                raw=sample.read_bytes() if sample.exists() else png('green' if index==1 else 'orange')
+                aid=app.production.add_asset(p['id'],raw)
+                p['pages'].append({'number':index,'title':'家长会准备' if index==1 else '家校沟通','body':'明确沟通目标，检查会前准备，收集家长共性问题。','scene':'校园','composition':'清晰文字区','image_id':aid})
+            p=app.production.write(p)
+            print(f'Note fixture: http://127.0.0.1:{args.port}/#/content?product='+p['id'],flush=True)
         if args.design_fixtures:
             p=app.production.save({})
             master=app.production.add_asset(p['id'],(root/'frontend/public/starter-covers/parent-meeting.webp').read_bytes())

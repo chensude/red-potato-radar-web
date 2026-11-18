@@ -35,8 +35,22 @@ def pdf(images):
     return out.getvalue()
 
 
-def collage(images):
+def collage(images, compact=False):
     count = min(len(images), 6)
+    if compact:
+        if not count: raise ValueError('拼图至少需要一张商品页')
+        gap=24;columns=1 if count<=2 else 2
+        width=(1200-(columns+1)*gap)//columns;height=round(width*9/16)
+        rows=math.ceil(count/columns)
+        canvas=Image.new('RGB',(1200,rows*height+(rows+1)*gap),'#f6f2eb')
+        for i,raw in enumerate(images[:count]):
+            im=Image.open(io.BytesIO(raw)).convert('RGB')
+            tile=ImageOps.contain(im,(width,height))
+            x=gap+(i%columns)*(width+gap)
+            if columns==2 and count%2 and i==count-1: x=(1200-width)//2
+            y=gap+(i//columns)*(height+gap)
+            canvas.paste(tile,(x+(width-tile.width)//2,y+(height-tile.height)//2))
+        out=io.BytesIO();canvas.save(out,'PNG');return out.getvalue()
     canvas = Image.new('RGB', (1200, 1600), '#f6f2eb')
     gap, width = 24, 564
     height = min(480, (1600 - (math.ceil(count / 2) + 1) * gap) // math.ceil(count / 2))

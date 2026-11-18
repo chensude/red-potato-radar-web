@@ -241,7 +241,6 @@ class CourseStudio:
             if kind=='pages' and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先生成并检查一张样张')
             if kind in ('packaging','notes') and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先制作实际商品页面')
             if kind=='notes' and (not p['brief'].get('grade') or not p['brief'].get('subject') or not p.get('keywords')): raise ValueError('请补全年级/适用阶段、学科/品类及真实搜索词')
-            if kind=='notes' and not p.get('note_images'): raise ValueError('请先选择商品页并合成展示图片，再生成对应笔记')
             if kind=='master' and not p.get('style'): raise ValueError('请先填写风格方向')
             index=b.get('index',0)
             if type(index)!=int or not 0<=index<max(1,len(p['pages'])): raise ValueError('页面编号不正确')
@@ -293,7 +292,7 @@ class CourseStudio:
                 if kind=='page_design':
                     context['pages']=[p['pages'][j['data']['index']]]
                     context['adjustment']=j['data']['adjustment']
-                if kind=='notes': context['pages']=[x for x in p['pages'] if x.get('image_id') and x['number'] in p.get('note_image_pages',[])]
+                if kind=='notes': context['pages']=[x for x in p['pages'] if x.get('image_id')]
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['actual_deliverables']=['整页图片PPTX（文字不可单独编辑）','PDF','逐页PNG','商品展示拼图']
@@ -317,7 +316,16 @@ class CourseStudio:
                             page.pop('image_id',None)
                         p['notes']=[];p['note_images']=[]
                         p.pop('packaging',None)
-                    elif kind=='notes': p['notes']=self.validate_notes(raw.get('notes'),p,strict=True)
+                    elif kind=='notes':
+                        notes=self.validate_notes(raw.get('notes'),p,strict=True)
+                        covers=set()
+                        for index,note in enumerate(notes):
+                            mode=('classroom','laptop','collage','direct')[index]
+                            refs=note['page_refs']
+                            first=next((number for number in refs if number not in covers),refs[0])
+                            covers.add(first)
+                            note.update(self.render_note_media(p,[first]+[number for number in refs if number!=first],mode))
+                        p['notes']=notes
                     elif kind=='companions':
                         p['companions']={k:field(raw,k,40000) for k in ('lesson_plan','script')}
                         if not all(p['companions'].values()): raise ValueError('配套资料不完整')
@@ -421,20 +429,49 @@ class CourseStudio:
                 time.sleep(4)
 
     def validate_notes(self,notes,p,strict):
-        if not isinstance(notes,list) or len(notes)!=8: raise ValueError('应生成8篇不同搜索意图的笔记')
-        result=[];allowed={x['number'] for x in p['pages'] if x.get('image_id') and x['number'] in p.get('note_image_pages',[])}
-        for n in notes:
+        expected=4 if strict else len(p.get('notes',[]))
+        if not isinstance(notes,list) or expected not in (4,8) or len(notes)!=expected: raise ValueError('应生成4篇不同搜索意图的笔记；编辑旧稿时请保留原有篇数')
+        result=[];allowed={x['number'] for x in p['pages'] if x.get('image_id')}
+        for index,n in enumerate(notes):
             if not isinstance(n,dict): raise ValueError('笔记格式不正确')
             item={k:field(n,k,3000 if k=='body' else 300) for k in ('title','body','search_intent')}
             tags=n.get('tags');refs=n.get('page_refs')
             if not isinstance(tags,list) or not 1<=len(tags)<=15 or any(not isinstance(t,str) or not 1<=len(t)<=50 for t in tags): raise ValueError('笔记标签格式不正确')
-            if not isinstance(refs,list) or not refs or any(type(v)!=int or v not in allowed for v in refs): raise ValueError('笔记引用了尚未制作的页面')
+            if not isinstance(refs,list) or not 1<=len(refs)<=6 or any(type(v)!=int or v not in allowed for v in refs) or len(set(refs))!=len(refs): raise ValueError('笔记需引用1—6个不重复的已制作页号')
             item.update(tags=[t.lstrip('#') for t in tags],page_refs=refs)
             if not item['title'] or not item['body']: raise ValueError('笔记标题或正文为空')
             item['issues']=note_issues(item);result.append(item)
-        if len({n['title'] for n in result})!=8:
+            if not strict:
+                old=p['notes'][index];owned=self.note_media(p,old)
+                # Media is server-owned; never accept client-supplied asset IDs.
+                if set(refs).issubset(set(owned['image_pages'])): item.update(owned)
+                else: item.update(images=[],image_pages=[],image_mode='')
+        if len({n['title'] for n in result})!=len(result):
             for n in result: n['issues'].append('标题不能重复')
         return result
+
+    def note_media(self,p,note):
+        """Legacy eight-note drafts keep their original shared media until changed."""
+        return {'images':note.get('images',p.get('note_images',[])),
+                'image_pages':note.get('image_pages',p.get('note_image_pages',[])),
+                'image_mode':note.get('image_mode',p.get('note_mode','direct'))}
+
+    def render_note_media(self,p,numbers,mode,corners=None):
+        available={x['number']:x for x in p['pages'] if x.get('image_id')}
+        if not isinstance(numbers,list) or not 1<=len(numbers)<=6 or any(type(n)!=int or n not in available for n in numbers) or len(set(numbers))!=len(numbers):
+            raise ValueError('请选择1—6个不重复的实际商品页')
+        images=[self.asset(available[n]['image_id'],p['id'])['data'] for n in numbers]
+        if mode=='collage': output=[media.collage(images,compact=True)]
+        elif mode=='direct': output=images
+        elif mode in SCENES:
+            path=self.root/'frontend'/'public'/'note-scenes'/(mode+'.webp')
+            if not path.exists(): path=self.root/'frontend'/'dist'/'note-scenes'/(mode+'.webp')
+            output=[media.screen_replace(path.read_bytes(),image,SCENES[mode]) for image in images]
+        elif mode=='custom':
+            background=self.asset(p.get('background_id'),p['id'])['data']
+            output=[media.screen_replace(background,image,corners) for image in images]
+        else: raise ValueError('请选择展示方式')
+        return {'images':[self.add_asset(p['id'],image) for image in output],'image_pages':numbers,'image_mode':mode}
 
     def compose(self,b):
         with self.lock:
@@ -443,24 +480,16 @@ class CourseStudio:
             if p['job'] and p['job']['status'] in BLOCKING: raise PublishError(409,'请先处理制作任务')
             if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认并制作对应页面')
             numbers=b.get('pages')
-            if not isinstance(numbers,list) or not 1<=len(numbers)<=6 or any(type(n)!=int for n in numbers): raise ValueError('请选择1—6张实际商品页')
-            available={x['number']:x for x in p['pages'] if x.get('image_id')}
-            if any(n not in available for n in numbers): raise ValueError('所选页面还未完成')
-            images=[self.asset(available[n]['image_id'],p['id'])['data'] for n in numbers]
+            index=b.get('note_index')
+            if p.get('notes'):
+                if type(index)!=int or not 0<=index<len(p['notes']): raise ValueError('请选择要调整配图的笔记')
+                if not isinstance(numbers,list) or any(type(n)!=int for n in numbers): raise ValueError('请选择实际商品页')
+                if not set(p['notes'][index]['page_refs']).issubset(set(numbers)): raise ValueError('图片需包含这篇文案引用的页面，可另加其他商品页')
             mode=b.get('mode')
-            if mode=='collage': output=[media.collage(images)]
-            elif mode=='direct': output=images
-            elif mode in SCENES:
-                path=self.root/'frontend'/'public'/'note-scenes'/(mode+'.webp')
-                if not path.exists(): path=self.root/'frontend'/'dist'/'note-scenes'/(mode+'.webp')
-                output=[media.screen_replace(path.read_bytes(),image,SCENES[mode]) for image in images]
-            elif mode=='custom':
-                background=self.asset(p.get('background_id'),p['id'])['data']
-                output=[media.screen_replace(background,image,b.get('corners')) for image in images]
-            else: raise ValueError('请选择展示方式')
-            p['note_images']=[self.add_asset(p['id'],image) for image in output]
-            if p.get('note_image_pages')!=numbers: p['notes']=[]
-            p['note_image_pages']=numbers;p['note_mode']=mode
+            rendered=self.render_note_media(p,numbers,mode,b.get('corners'))
+            if p.get('notes'): p['notes'][index].update(rendered)
+            else:
+                p['note_images']=rendered['images'];p['note_image_pages']=numbers;p['note_mode']=mode
             return self.write(p)
 
     def export(self,b):
@@ -471,16 +500,18 @@ class CourseStudio:
         out=io.BytesIO()
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
             if b.get('kind')=='notes':
-                if not p.get('notes') or not p.get('note_images'): raise ValueError('请先生成笔记和展示图片')
-                indexes=b.get('indexes',list(range(8)))
-                if not isinstance(indexes,list) or not indexes or any(type(i)!=int or not 0<=i<8 for i in indexes): raise ValueError('请选择要导出的笔记')
+                if not p.get('notes'): raise ValueError('请先生成笔记和展示图片')
+                indexes=b.get('indexes',list(range(len(p['notes']))))
+                if not isinstance(indexes,list) or not indexes or any(type(i)!=int or not 0<=i<len(p['notes']) for i in indexes) or len(set(indexes))!=len(indexes): raise ValueError('请选择不重复的有效笔记')
                 for i in indexes:
                     note=p['notes'][i]
                     issues=note_issues(note)
-                    if len({n['title'] for n in p['notes']})!=8: issues.append('标题不能重复')
+                    if len({n['title'] for n in p['notes']})!=len(p['notes']): issues.append('标题不能重复')
                     if issues: raise ValueError(f'第{i+1}篇笔记格式还需修改：'+ '；'.join(issues))
+                    owned=self.note_media(p,note)
+                    if not owned['images'] or not set(note['page_refs']).issubset(set(owned['image_pages'])): raise ValueError(f'第{i+1}篇还没有匹配文案的图片，请先调整配图')
                     z.writestr(f'{i+1:02d}/笔记.txt',note['title']+'\n\n'+note['body']+'\n\n'+' '.join('#'+tag for tag in note['tags']))
-                    for n,aid in enumerate(p['note_images'],1): z.writestr(f'{i+1:02d}/{n:02d}.png',self.asset(aid,p['id'])['data'])
+                    for n,aid in enumerate(owned['images'],1): z.writestr(f'{i+1:02d}/{n:02d}.png',self.asset(aid,p['id'])['data'])
             else:
                 if not p['pages'] or any(not x.get('image_id') for x in p['pages']): raise ValueError('请先完成全部商品页面再导出')
                 if b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')

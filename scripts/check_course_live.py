@@ -17,6 +17,7 @@ sys.path.insert(0,str(ROOT))
 from radar.database import Database
 from radar.studio import Studio
 from radar.course_studio import CourseStudio
+from radar.course_prompts import VERSION
 
 
 def main():
@@ -60,14 +61,15 @@ def main():
     if not all(x.get('image_id') for x in p['pages']): p=run(p,'pages')
     if not p.get('companions'): p=run(p,'companions')
     if not p.get('packaging') or args.refresh_packaging: p=run(p,'packaging')
-    if not p.get('note_images'): p=store.compose({'id':p['id'],'version':p['version'],'pages':[1,2],'mode':'classroom'})
     if not p.get('keywords'): p=store.save({'id':p['id'],'version':p['version'],'keywords':'一年级家长会PPT、一年级新生家长会、开学家长会课件'})
     if not p.get('notes'): p=run(p,'notes')
     for i,page in enumerate(p['pages'],1): (folder/f'slide-{i}.png').write_bytes(store.asset(page['image_id'])['data'])
-    for i,aid in enumerate(p['note_images'],1): (folder/f'note-image-{i}.png').write_bytes(store.asset(aid)['data'])
+    for index,note in enumerate(p['notes'],1):
+        for i,aid in enumerate(store.note_media(p,note)['images'],1):
+            (folder/f'note-{index}-image-{i}.png').write_bytes(store.asset(aid)['data'])
     result=store.export({'id':p['id'],'version':p['version'],'reviewed':True})
     (folder/'product-pack.zip').write_bytes(base64.b64decode(result['data']))
-    report={'project_id':p['id'],'model':'gpt-image-2.5-flare','pages':len(p['pages']),'notes':len(p['notes']),'note_issues':[{'index':i+1,'issues':n['issues']} for i,n in enumerate(p['notes'])],'job_tasks':[json.loads(x['data']).get('tasks',{}) for x in db.rows('SELECT data FROM course_jobs')],'workflow_version':'10226-197-v1'}
+    report={'project_id':p['id'],'model':'gpt-image-2.5-flare','pages':len(p['pages']),'notes':len(p['notes']),'note_issues':[{'index':i+1,'issues':n['issues']} for i,n in enumerate(p['notes'])],'job_tasks':[json.loads(x['data']).get('tasks',{}) for x in db.rows('SELECT data FROM course_jobs')],'workflow_version':VERSION}
     (folder/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),'utf-8')
     print(json.dumps(report,ensure_ascii=False),flush=True)
     print('Saved isolated acceptance artifacts:',folder,flush=True)
