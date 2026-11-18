@@ -13,6 +13,9 @@ from radar.studio import Studio
 from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route
 from radar.course_media import screen_replace, docx, collage
 from radar.publishing import PublishError
+from radar.web import Application
+from radar.worker import Worker
+from radar import security
 from radar.timeutil import stamp
 
 
@@ -168,6 +171,47 @@ class CourseTests(unittest.TestCase):
         with self.assertRaises(PublishError): route(self.s,{'role':'member'},'POST','/api/production/save',{}, {})
         self.assertEqual(route(self.s,{'role':'member'},'GET','/api/production/projects',{}, {})[0],200)
         self.assertEqual(Client.submits,0)
+    def test_listing_is_one_query_and_keeps_order_and_latest_job(self):
+        older=self.p;newer=self.s.save({})
+        self.db.execute('UPDATE course_projects SET updated_at=? WHERE id=?',('2026-01-01 00:00:00',older['id']))
+        self.db.execute('UPDATE course_projects SET updated_at=? WHERE id=?',('2026-01-02 00:00:00',newer['id']))
+        for message,status in [('旧任务','failed'),('最新任务','done')]:
+            self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',
+                            (uid(),older['id'],'outline',status,dump({'tasks':{},'done':[]}),message,stamp()))
+        expected={pid:self.s.get(pid) for pid in (older['id'],newer['id'])}
+        calls=[];original=self.db.rows
+        def recorded(sql,args=()):
+            calls.append((sql,args));return original(sql,args)
+        with patch.object(self.db,'rows',side_effect=recorded): result=self.s.listing()
+        self.assertEqual(len(calls),1)
+        self.assertEqual([p['id'] for p in result['projects']],[newer['id'],older['id']])
+        for summary in result['projects']:
+            full=expected[summary['id']]
+            self.assertEqual(summary,{k:full.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')})
+        self.assertEqual(result['projects'][1]['job']['message'],'最新任务')
+    def test_asset_cache_header_overrides_no_store_and_auth_is_still_required(self):
+        aid=self.s.add_asset(self.p['id'],png(size=(960,540)))
+        self.db.execute("INSERT INTO users(username,password_hash,role,created_at) VALUES ('viewer','unused','viewer',?)",(stamp(),))
+        user_id=self.db.rows("SELECT id FROM users WHERE username='viewer'")[0]['id']
+        token,_=security.create_session(self.db,user_id)
+        app=Application(self.db,Worker(self.db,Path(self.tmp.name)),self.root,Path(self.tmp.name))
+        def request(cookie='',query=''):
+            result={}
+            env={'REQUEST_METHOD':'GET','PATH_INFO':'/api/production/assets/'+aid,'QUERY_STRING':query,
+                 'wsgi.input':io.BytesIO(), 'HTTP_COOKIE':cookie}
+            def start(status,headers): result.update(status=int(status.split()[0]),headers=headers)
+            result['body']=b''.join(app(env,start));return result
+        denied=request();self.assertEqual(denied['status'],401)
+        self.assertEqual([v for k,v in denied['headers'] if k.lower()=='cache-control'],['no-store'])
+        response=request('radar_session='+token);self.assertEqual(response['status'],200)
+        self.assertEqual(response['body'],self.s.asset(aid)['data'])
+        self.assertEqual([v for k,v in response['headers'] if k.lower()=='cache-control'],
+                         ['private, max-age=31536000, immutable'])
+        preview=request('radar_session='+token,'w=320');self.assertEqual(preview['status'],200)
+        with Image.open(io.BytesIO(preview['body'])) as image: self.assertEqual(image.size,(320,180))
+        self.assertEqual([v for k,v in preview['headers'] if k.lower()=='cache-control'],
+                         ['private, max-age=31536000, immutable'])
+        self.assertEqual(request('radar_session='+token,'w=321')['status'],400)
     def test_first_ui_save_accepts_empty_outline(self):
         self.brief()
         self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'brief':self.p['brief'],'pages':[],'style':'','outline_confirmed':False})

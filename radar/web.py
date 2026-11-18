@@ -42,6 +42,12 @@ class Application:
             ("Content-Security-Policy", "default-src 'self'; img-src 'self' https: data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")]
         try:
             status, payload, extra = self.route(env)
+            # Route headers override security defaults instead of producing duplicate
+            # fields.  This matters for immutable authenticated assets: a preceding
+            # ``no-store`` directive wins even when a later Cache-Control field allows
+            # caching.
+            overrides = {name.lower() for name, _ in extra}
+            headers = [(name, value) for name, value in headers if name.lower() not in overrides]
             headers.extend(extra)
             if isinstance(payload, (dict, list)):
                 body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")

@@ -28,6 +28,16 @@ def decode(value):
         raise ValueError('请选择有效的 PNG、JPEG 或 WebP 图片（最大2400万像素）') from None
 
 
+def thumbnail(raw, width):
+    """Return a width-bounded PNG for immutable production-asset previews."""
+    with Image.open(io.BytesIO(raw)) as im:
+        if im.width <= width:
+            return raw
+        height=max(1,round(im.height*width/im.width))
+        resized=im.convert('RGB').resize((width,height),Image.Resampling.LANCZOS)
+        out=io.BytesIO();resized.save(out,'PNG');return out.getvalue()
+
+
 def pdf(images):
     pages = [Image.open(io.BytesIO(raw)).convert('RGB') for raw in images]
     out = io.BytesIO()

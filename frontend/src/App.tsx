@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Bookmark, LineChart, ChevronRight, Download, Filter, LayoutList, Pause, Play, Plus, Radar, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserRound, X } from 'lucide-react';
-import { api, dateTime, setCsrf } from './api';
+import { api, dateTime, isAbortError, setCsrf } from './api';
 import type { User, Product, Status, Job, Shop, DuplicateGroup, Log, CreatorProfile } from './types';
 import { Badge, Empty, Modal } from './components';
 import ProductTable from './ProductTable';
@@ -26,6 +26,8 @@ const ProductProduction = lazy(() => import('./ProductProduction'));
 
 const jobNames:Record<string,string>={preview:'商品采集预览',collect:'商品采集',verification:'浏览器验证',cleanup:'历史数据清理',wecom_test:'企业微信测试'};
 type Dialog = {kind:'product'; product:Product}|{kind:'context';product:Product}|{kind:'duplicates';groups:DuplicateGroup[]}|{kind:'log';log:Log}|{kind:'account'}|null;
+function sameStatus(a:Status|null,b:Status){if(!a)return false;const {time:_a,...left}=a,{time:_b,...right}=b;return JSON.stringify(left)===JSON.stringify(right);}
+function sameJob(a:Job|null,b:Job){return !!a&&JSON.stringify(a)===JSON.stringify(b);}
 
 function Auth({setup,loggedIn,initialToken}:{setup:boolean;loggedIn:()=>Promise<void>;initialToken:string}) {
   const [creating,setCreating]=useState(setup);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
@@ -46,7 +48,7 @@ export default function App(){
   const [settingsSection,setSettingsSection]=useState<SettingsSection>('notes');
   const [query,setQuery]=useState('');const [selected,setSelected]=useState(new Set<string>());const [sort,setSort]=useState<SortKey>('today');const [ascending,setAscending]=useState(false);
   const [status,setStatus]=useState<Status|null>(null);const [job,setJob]=useState<Job|null>(null);const [preview,setPreview]=useState<Job|null>(null);const [hiddenJob,setHiddenJob]=useState('');
-  const [logs,setLogs]=useState<Log[]>([]);const [level,setLevel]=useState('');const [dialog,setDialog]=useState<Dialog>(null);const [revision,setRevision]=useState(0);const [loading,setLoading]=useState(false);
+  const [logs,setLogs]=useState<Log[]>([]);const [level,setLevel]=useState('');const [dialog,setDialog]=useState<Dialog>(null);const [revision,setRevision]=useState(0);const [loading,setLoading]=useState(false);const [loadError,setLoadError]=useState('');
   const [toasts,setToasts]=useState<{id:number;text:string;error:boolean}[]>([]);
   const tracked=useRef(sessionStorage.getItem('radar-job')||'');const lastFinished=useRef('');const toastId=useRef(0);const lastRunning=useRef('');
   const notify=useCallback((text:string,error=false)=>{const id=++toastId.current;setToasts(all=>[...all.filter(t=>t.text!==text).slice(-1),{id,text,error}]);window.setTimeout(()=>setToasts(all=>all.filter(t=>t.id!==id)),error?7000:3500);},[]);
@@ -58,34 +60,36 @@ export default function App(){
     const expired=()=>{setUser(null);setSetup(false);setCsrf('');};window.addEventListener('session-expired',expired);return()=>window.removeEventListener('session-expired',expired);
   },[]);
   useEffect(()=>{
-    if(!user)return;let alive=true;
+    if(!user)return;let alive=true,timer:number|undefined;const controller=new AbortController();
     const poll=async()=>{
       try{
-        const s=await api<Status>('/status');if(!alive)return;setStatus(s);
+        const s=await api<Status>('/status',undefined,{signal:controller.signal,timeoutMs:15_000});if(!alive)return;setStatus(old=>sameStatus(old,s)?old:s);
         let current:Job|null=null;
-        if(tracked.current){try{current=await api<Job>('/jobs?id='+tracked.current);}catch{tracked.current='';sessionStorage.removeItem('radar-job');}}
+        if(tracked.current){try{current=await api<Job>('/jobs?id='+tracked.current,undefined,{signal:controller.signal,timeoutMs:15_000});}catch(e){if(isAbortError(e))throw e;tracked.current='';sessionStorage.removeItem('radar-job');}}
         if(s.active){lastRunning.current=s.active.id;if(!current||['done','error','cancelled'].includes(current.status))current=s.active;}
         else if(lastRunning.current){
-          try{const ended=await api<Job>('/jobs?id='+lastRunning.current);if(!current||['done','error','cancelled'].includes(current.status))current=ended;}catch{/* Expired job is safe to forget. */}
+          try{const ended=await api<Job>('/jobs?id='+lastRunning.current,undefined,{signal:controller.signal,timeoutMs:15_000});if(!current||['done','error','cancelled'].includes(current.status))current=ended;}catch(e){if(isAbortError(e))throw e;/* Expired job is safe to forget. */}
           lastRunning.current='';
         }
-        if(current&&alive){setJob(current);if(current.kind==='preview')setPreview(current);
+        if(current&&alive){setJob(old=>sameJob(old,current)?old:current);if(current.kind==='preview')setPreview(old=>sameJob(old,current)?old:current);
           if(['done','error','cancelled'].includes(current.status)&&lastFinished.current!==current.id){lastFinished.current=current.id;refresh();if(current.status==='error')notify(current.message,true);}
         }
-      }catch(e){if(alive)report(e);}
+      }catch(e){if(alive&&!isAbortError(e))report(e);}
+      finally{if(alive)timer=window.setTimeout(()=>void poll(),3000);}
     };
-    void poll();const id=window.setInterval(()=>void poll(),3000);return()=>{alive=false;window.clearInterval(id);};
+    void poll();return()=>{alive=false;if(timer!==undefined)window.clearTimeout(timer);controller.abort();};
   },[user?.id]);
   useEffect(()=>{
-    if(!user)return;let alive=true,readId=0;let timer:number|undefined;setLoading(true);setSelected(new Set());
+    if(!user)return;let alive=true,timer:number|undefined;const controller=new AbortController();setLoading(true);setLoadError('');setSelected(new Set());
     const load=async()=>{
-      const currentRead=++readId;
       if(['home','board','failed','delisted'].includes(tab)){
         const mode=tab==='home'?'active':tab==='board'?state:tab;
-        const r=await api<{products:Product[]}>('/products?state='+mode);if(alive&&currentRead===readId)setProducts(r.products);
-      }else if(tab==='shops'){const r=await api<{shops:Shop[]}>('/shops');if(alive)setShops(r.shops);}
-      else if(tab==='logs'){const r=await api<{logs:Log[]}>('/logs?level='+level);if(alive)setLogs(r.logs);}
-    };load().catch(report).finally(()=>{if(alive)setLoading(false);});if(tab==='home')timer=window.setInterval(()=>void load().catch(e=>{if(alive)report(e);}),30000);return()=>{alive=false;window.clearInterval(timer);};
+        const r=await api<{products:Product[]}>('/products?state='+mode,undefined,{signal:controller.signal});if(alive)setProducts(r.products);
+      }else if(tab==='shops'){const r=await api<{shops:Shop[]}>('/shops',undefined,{signal:controller.signal});if(alive)setShops(r.shops);}
+      else if(tab==='logs'){const r=await api<{logs:Log[]}>('/logs?level='+level,undefined,{signal:controller.signal});if(alive)setLogs(r.logs);}
+    };
+    const run=async(initial=false)=>{try{await load();if(alive)setLoadError('');}catch(e){if(alive&&!isAbortError(e)){setLoadError(e instanceof Error?e.message:String(e));report(e);}}finally{if(alive&&initial)setLoading(false);if(alive&&tab==='home')timer=window.setTimeout(()=>void run(),30000);}};
+    void run(true);return()=>{alive=false;if(timer!==undefined)window.clearTimeout(timer);controller.abort();};
   },[user?.id,tab,state,revision,level]);
   useEffect(()=>{const changed=()=>{const next=readRoute();if(routeHash(next)===routeHash(currentRoute.current))return;if(!window.dispatchEvent(new Event('radar-before-navigate',{cancelable:true}))){history.pushState(null,'',routeHash(currentRoute.current));return;}currentRoute.current=next;setRoute(next);setDialog(null);setSelected(new Set());};window.addEventListener('hashchange',changed);window.addEventListener('popstate',changed);return()=>{window.removeEventListener('hashchange',changed);window.removeEventListener('popstate',changed);};},[]);
   function navigate(t:string,context:Partial<WorkspaceRoute>={}){
@@ -135,7 +139,7 @@ export default function App(){
     {tab==='keywords'&&<KeywordLibrary admin={!!admin} notify={notify} report={report} study={researchWord} open={(word,view)=>navigate('discovery',{word,view})}/>}
     {tab==='pending'&&<PendingNotes key={(route.opportunity||'')+':'+(route.note||'')+':'+(route.view||'')} initialOpportunityId={route.opportunity} initialNoteId={route.note} createDraft={route.view==='create'} openOpportunity={id=>void returnToDirection(id,'tests')} onIntentConsumed={id=>navigate('pending',{opportunity:id})} admin={!!admin} notify={notify} report={report}/>}
     {tab==='collection'&&<NoteCollection key={route.word||'workspace'} initialKeyword={route.word} admin={!!admin} report={report} notify={notify} initialProfile={noteProfile} openSettings={openSettings} showProducts={shop=>{setState('active');setTab('board');setQuery(shop);}}/>}
-    {tab==='board'&&state==='active'&&<MarketMonitor products={products} loading={loading} admin={!!admin} query={query} setQuery={setQuery} selected={selected} select={setSelected} detail={p=>setDialog({kind:'product',product:p})} context={p=>setDialog({kind:'context',product:p})} refresh={refresh} remove={remove} notify={notify} report={report} add={()=>navigate('add')} onExcluded={()=>{setState('excluded');setQuery('');setSelected(new Set());}} onResearch={word=>navigate('home',{word})} status={status} toggleMonitoring={()=>void monitor()} collect={()=>void action('/collect',selected.size?{ids:[...selected]}:{})} deduplicate={()=>void deduplicate()} initialView={route.view==='notes'||route.view==='bloggers'?route.view:'products'} initialProfile={noteProfile} onViewChange={view=>navigate('board',{view})} openSettings={()=>openSettings('notes')}/>}
+    {tab==='board'&&state==='active'&&<MarketMonitor products={products} loading={loading} loadError={loadError} retry={refresh} admin={!!admin} query={query} setQuery={setQuery} selected={selected} select={setSelected} detail={p=>setDialog({kind:'product',product:p})} context={p=>setDialog({kind:'context',product:p})} refresh={refresh} remove={remove} notify={notify} report={report} add={()=>navigate('add')} onExcluded={()=>{setState('excluded');setQuery('');setSelected(new Set());}} onResearch={word=>navigate('home',{word})} status={status} toggleMonitoring={()=>void monitor()} collect={()=>void action('/collect',selected.size?{ids:[...selected]}:{})} deduplicate={()=>void deduplicate()} initialView={route.view==='notes'||route.view==='bloggers'?route.view:'products'} initialProfile={noteProfile} onViewChange={view=>navigate('board',{view})} openSettings={()=>openSettings('notes')}/>}
     {(tab==='board'&&state==='excluded'||['failed','delisted'].includes(tab))&&<><div className="panel"><div className="table-tools"><div className="toolbar"><div className="search-field"><Search size={14}/><input className="search" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索商品、店铺或商品 ID" aria-label="搜索商品"/></div>{tab==='board'&&<select aria-label="商品状态筛选" value={state} onChange={e=>setState(e.target.value)}><option value="active">正在监控</option><option value="excluded">超过销量上限</option></select>}{selected.size>0&&<span className="hint-text">已选 {selected.size} 项</span>}{tab==='failed'&&admin&&<><button className="small" disabled={!selected.size} onClick={()=>void action('/collect',{ids:[...selected]})}>重试选中</button><button className="small" disabled={!selected.size} onClick={()=>void ignore()}>忽略并保留监控</button></>}{admin&&selected.size>0&&<button className="small danger" onClick={()=>void remove([...selected])}><Trash2 size={12}/>删除选中</button>}</div><span className="inline">{loading?'正在读取…':`共 ${filtered.length} 个商品`}<button className="icon-button" aria-label="刷新列表" onClick={refresh}><RefreshCw size={13}/></button></span></div><ProductTable products={filtered} mode={tab==='board'?state==='active'?'board':'excluded':tab} selected={selected} select={setSelected} detail={p=>setDialog({kind:'product',product:p})} sort={sort} ascending={ascending} setSort={key=>{if(key===sort)setAscending(v=>!v);else{setSort(key);setAscending(false);}}} context={p=>setDialog({kind:'context',product:p})} add={tab==='board'&&admin?()=>navigate('add'):undefined}/><div className="panel-bottom"><span>双击查看单品历史 · Ctrl / Shift 多选 · 点击销量表头排序</span><span>{admin?'团队共享 · 管理员':'团队共享 · 只读成员'}</span></div></div><p className="method-note">“—”表示缺少足够基线。* 表示当天使用首条真实快照作基线，统计不完整。上小时销量仅在相邻整点快照完整时显示。累计已售按历史高水位处理。</p></>}
     {(tab==='bloggers'||tab==='accounts')&&<CreatorLibrary key={tab+':'+user.id} kind={tab==='accounts'?'owned':'competitor'} admin={!!admin} report={report} notify={notify} showNotes={profile=>{setNoteProfile(profile);navigate('collection',{view:'notes'});}} showProducts={shop=>{setState('active');setTab('board');setQuery(shop);setSelected(new Set());}}/>}
     {tab==='add'&&admin&&<AddProducts job={preview} startJob={startJob} report={report} notify={notify} onImported={refresh}/>}

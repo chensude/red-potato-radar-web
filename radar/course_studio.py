@@ -13,6 +13,7 @@ import threading
 import time
 import zipfile
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, HTTPSHandler, build_opener
@@ -77,6 +78,7 @@ class CourseStudio:
               CREATE TABLE IF NOT EXISTS course_assets(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES course_projects(id),data BLOB NOT NULL,mime TEXT NOT NULL);
               CREATE TABLE IF NOT EXISTS course_jobs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES course_projects(id),kind TEXT NOT NULL,status TEXT NOT NULL,data TEXT NOT NULL,message TEXT NOT NULL,updated_at TEXT NOT NULL);
               CREATE UNIQUE INDEX IF NOT EXISTS course_one_job ON course_jobs(project_id) WHERE status IN ('queued','running');
+              CREATE INDEX IF NOT EXISTS course_jobs_project ON course_jobs(project_id);
             ''')
             c.execute("UPDATE course_jobs SET status='paused',message='服务已重启，点击继续查询已有任务；不会重复提交图片' WHERE status IN ('queued','running')")
 
@@ -110,8 +112,21 @@ class CourseStudio:
 
     def listing(self):
         projects=[]
-        for row in self.db.rows('SELECT id FROM course_projects ORDER BY updated_at DESC'):
-            p=self.get(row['id'])
+        rows=self.db.rows('''WITH latest AS (
+              SELECT project_id,MAX(rowid) job_rowid FROM course_jobs GROUP BY project_id
+            )
+            SELECT p.*,j.id job_id,j.project_id job_project_id,j.kind job_kind,
+              j.status job_status,j.data job_data,j.message job_message,j.updated_at job_updated_at
+            FROM course_projects p
+            LEFT JOIN latest l ON l.project_id=p.id
+            LEFT JOIN course_jobs j ON j.rowid=l.job_rowid
+            ORDER BY p.updated_at DESC''')
+        for row in rows:
+            p={'id':row['id'],**json.loads(row['data']),'version':row['version'],'updated_at':row['updated_at']}
+            p['job']=None if not row['job_id'] else {
+                'id':row['job_id'],'project_id':row['job_project_id'],'kind':row['job_kind'],
+                'status':row['job_status'],'data':json.loads(row['job_data']),
+                'message':row['job_message'],'updated_at':row['job_updated_at']}
             projects.append({k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')})
         return {'projects':projects,'model':MODEL,'key_saved':bool(self.studio.key()),'prompt_version':prompts.VERSION}
 
@@ -160,6 +175,10 @@ class CourseStudio:
         row=self.db.rows('SELECT * FROM course_assets WHERE id=?'+(' AND project_id=?' if pid else ''),(aid,pid) if pid else (aid,))
         if not row: raise PublishError(404,'图片不存在')
         return dict(row[0])
+
+    @lru_cache(maxsize=64)
+    def thumbnail(self,aid,width):
+        return media.thumbnail(self.asset(aid)['data'],width)
 
     def add_asset(self,pid,raw):
         # Decode and normalize every provider/user image before storage.
@@ -532,8 +551,13 @@ def route(store,user,method,path,q,b):
         if path=='/api/production/projects': return 200,store.listing(),[]
         if path=='/api/production/project': return 200,store.get(q.get('id')),[]
         if path.startswith('/api/production/assets/'):
-            asset=store.asset(path.rsplit('/',1)[-1])
-            return 200,asset['data'],[('Content-Type',asset['mime']),('X-Content-Type-Options','nosniff'),('Cache-Control','private, max-age=86400')]
+            aid=path.rsplit('/',1)[-1];size=q.get('w')
+            if size is not None:
+                if size not in ('320','480'): raise ValueError('缩略图宽度仅支持320或480')
+                data,mime=store.thumbnail(aid,int(size)),'image/png'
+            else:
+                asset=store.asset(aid);data,mime=asset['data'],asset['mime']
+            return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),('Cache-Control','private, max-age=31536000, immutable')]
     if method=='POST':
         if user.get('role')!='admin': raise PublishError(403,'只有管理员可以制作和修改商品')
         handlers={'save':store.save,'upload':store.upload,'reference':store.reference,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export}

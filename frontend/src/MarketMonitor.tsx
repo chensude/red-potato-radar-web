@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ArrowUpRight, Bell, BookOpen, ChartNoAxesCombined, Check, ChevronRight, CircleAlert, ExternalLink, Heart, ImageOff, MessageCircle, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, ShoppingBag, Star, Trash2, UsersRound, X } from 'lucide-react';
-import { api, dateTime, money, num } from './api';
+import { api, dateTime, isAbortError, money, num } from './api';
 import { Modal } from './components';
 import { NoteDetail } from './NoteCollectionShared';
 import type { Note, Source, State } from './NoteCollectionShared';
@@ -10,7 +10,7 @@ import './market-monitor.css';
 
 type View = 'products' | 'notes' | 'bloggers';
 type Props = {
-  products: Product[]; loading: boolean; admin: boolean; query: string; setQuery: (text: string) => void;
+  products: Product[]; loading: boolean; loadError?: string; retry?: () => void; admin: boolean; query: string; setQuery: (text: string) => void;
   selected: Set<string>; select: (ids: Set<string>) => void; detail: (p: Product) => void; context: (p: Product) => void;
   refresh: () => void; remove: (ids: string[]) => Promise<void>; notify: (text: string) => void; report: (error: unknown) => void;
   add: () => void; onExcluded: () => void; onResearch: (word: string) => void;
@@ -25,7 +25,7 @@ function changeText(value: number | null) { return value === null ? '积累中' 
 function Cover({ src, title, className = '' }: { src?: string | null; title: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [src]);
-  return <span className={'mm-cover ' + className}>{src && !failed ? <img src={src} alt={title} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="mm-cover-missing"><ImageOff size={22} /><small>暂无图片</small></span>}</span>;
+  return <span className={'mm-cover ' + className}>{src && !failed ? <img src={src} alt={title} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} /> : <span className="mm-cover-missing" title={failed ? '图片加载失败' : undefined}><ImageOff size={22} /><small>{failed ? '加载失败' : '暂无图片'}</small></span>}</span>;
 }
 
 function TrendChart({ points, loading, error }: { points: Point[]; loading: boolean; error: string }) {
@@ -67,7 +67,7 @@ function BloggerPanel({ admin, state, busy, report, notify, onNotes, onProducts,
     window.addEventListener('beforeunload', beforeUnload); window.addEventListener('radar-before-navigate', beforeNavigate);
     return () => { window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('radar-before-navigate', beforeNavigate); };
   }, [editing, saving]);
-  useEffect(() => { let alive = true; setLoading(true); api<{ profiles: CreatorProfile[] }>('/bloggers').then(result => { if (alive) { setProfiles(result.profiles); setError(''); } }).catch(e => { if (alive) setError(errorText(e)); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; }; }, [revision]);
+  useEffect(() => { let alive = true; const controller = new AbortController(); setLoading(true); api<{ profiles: CreatorProfile[] }>('/bloggers', undefined, { signal: controller.signal }).then(result => { if (alive) { setProfiles(result.profiles); setError(''); } }).catch(e => { if (alive && !isAbortError(e)) setError(errorText(e)); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; controller.abort(); }; }, [revision]);
   const filtered = profiles.filter(profile => [profile.name, profile.niche, profile.shop_name, profile.notes].join(' ').toLowerCase().includes(search.toLowerCase()));
   async function save() {
     if (!editing || saving) return;
@@ -89,45 +89,49 @@ function BloggerPanel({ admin, state, busy, report, notify, onNotes, onProducts,
 }
 
 export default function MarketMonitor(props: Props) {
-  const { products, loading, admin, query, setQuery, selected, select, detail, context, refresh, remove, notify, report, add, onExcluded, onResearch, status, toggleMonitoring, collect, deduplicate, initialView = 'products', initialProfile, onViewChange, openSettings } = props;
+  const { products, loading, loadError = '', retry, admin, query, setQuery, selected, select, detail, context, refresh, remove, notify, report, add, onExcluded, onResearch, status, toggleMonitoring, collect, deduplicate, initialView = 'products', initialProfile, onViewChange, openSettings } = props;
   const [view, setView] = useState<View>(initialView), [spotlight, setSpotlight] = useState(''), [filter, setFilter] = useState('all'), [sort, setSort] = useState<'today' | 'week' | 'sold'>('today'), [ascending, setAscending] = useState(false);
   const [days, setDays] = useState(7), [series, setSeries] = useState<Series | null>(null), [seriesLoading, setSeriesLoading] = useState(false), [seriesError, setSeriesError] = useState(''), [refreshId, setRefreshId] = useState(0), [focusBusy, setFocusBusy] = useState('');
   const [state, setState] = useState<State | null>(null), [stateError, setStateError] = useState(''), [noteBusy, setNoteBusy] = useState(false), [notes, setNotes] = useState<Note[]>([]), [noteTotal, setNoteTotal] = useState(0), [noteLoading, setNoteLoading] = useState(false), [noteError, setNoteError] = useState('');
   const [noteQuery, setNoteQuery] = useState(''), [noteSearch, setNoteSearch] = useState(''), [noteSource, setNoteSource] = useState(''), [noteSort, setNoteSort] = useState('growth'), [notePage, setNotePage] = useState(1), [noteDetail, setNoteDetail] = useState(''), [noteProfile, setNoteProfile] = useState<CreatorProfile | null>(initialProfile || null);
-  const anchor = useRef<string | null>(null);
+  const anchor = useRef<string | null>(null), previousActive = useRef<string | null | undefined>(undefined);
   useEffect(() => setView(initialView), [initialView]);
   useEffect(() => { if (initialProfile) { setNoteProfile(initialProfile); setView('notes'); } }, [initialProfile?.id]);
   function changeView(next: View) { setView(next); onViewChange?.(next); }
   const filtered = useMemo(() => products.filter(product => `${product.title} ${product.shop_name || ''} ${product.id} ${product.research_note || ''}`.toLowerCase().includes(query.toLowerCase())).filter(product => filter === 'all' || filter === 'focus' && !!product.is_focus || filter === 'growth' && (completeWeekChange(product) ?? 0) > 0 || filter === 'pending' && needsUpdate(product)).sort((a, b) => { const x = sort === 'week' ? completeWeekChange(a) : a[sort], y = sort === 'week' ? completeWeekChange(b) : b[sort]; return x === null ? y === null ? a.id.localeCompare(b.id) : 1 : y === null ? -1 : (x - y) * (ascending ? 1 : -1) || a.id.localeCompare(b.id); }), [products, query, filter, sort, ascending]);
   const current = filtered.find(product => product.id === spotlight) || filtered[0] || null;
   const weekly = current ? completeWeekChange(current) : null;
-  const growing = products.filter(product => (completeWeekChange(product) ?? 0) > 0).length;
-  const knownWeeks = products.some(product => completeWeekChange(product) !== null);
-  const knownToday = products.some(product => product.today !== null);
-  const incomplete = products.filter(product => completeWeekChange(product) === null).length;
-  const stale = products.filter(needsUpdate).length;
-  const movements = [...products].filter(product => product.today !== null && product.today > 0).sort((a, b) => (b.last_captured || '').localeCompare(a.last_captured || '')).slice(0, 3);
+  const { growing, knownWeeks, knownToday, incomplete, stale, movements } = useMemo(() => ({
+    growing: products.filter(product => (completeWeekChange(product) ?? 0) > 0).length,
+    knownWeeks: products.some(product => completeWeekChange(product) !== null),
+    knownToday: products.some(product => product.today !== null),
+    incomplete: products.filter(product => completeWeekChange(product) === null).length,
+    stale: products.filter(needsUpdate).length,
+    movements: [...products].filter(product => product.today !== null && product.today > 0).sort((a, b) => (b.last_captured || '').localeCompare(a.last_captured || '')).slice(0, 3),
+  }), [products]);
   const lastRun = state?.runs.find(run => (run as typeof run & { mode?: string }).mode !== 'research');
   const profileSourceId = noteProfile ? state?.sources.find(item => item.profile_id === noteProfile.id && item.kind === 'blogger')?.id : undefined;
   useEffect(() => {
     if (view !== 'products' || !current) return;
-    let alive = true; setSeriesLoading(true); setSeriesError(''); setSeries(null);
-    api<Series>('/series?' + new URLSearchParams({ product: current.id, days: String(days) })).then(result => { if (alive) setSeries(result); }).catch(e => { if (alive) setSeriesError(errorText(e)); }).finally(() => { if (alive) setSeriesLoading(false); });
-    return () => { alive = false; };
+    let alive = true; const controller = new AbortController(); setSeriesLoading(true); setSeriesError(''); setSeries(null);
+    api<Series>('/series?' + new URLSearchParams({ product: current.id, days: String(days) }), undefined, { signal: controller.signal }).then(result => { if (alive) setSeries(result); }).catch(e => { if (alive && !isAbortError(e)) setSeriesError(errorText(e)); }).finally(() => { if (alive) setSeriesLoading(false); });
+    return () => { alive = false; controller.abort(); };
   }, [view, current?.id, current?.last_captured, days, refreshId]);
   async function loadState() { const result = await api<State>('/xhs/status'); setState(result); setStateError(''); return result; }
-  useEffect(() => { if (view === 'products') return; let alive = true; api<State>('/xhs/status').then(result => { if (alive) { setState(result); setStateError(''); } }).catch(e => { if (alive) setStateError(errorText(e)); }); return () => { alive = false; }; }, [view, refreshId]);
-  useEffect(() => { if (!state?.active || view === 'products') return; let alive = true; const timer = window.setInterval(() => { api<State>('/xhs/status').then(result => { if (alive) { setState(result); setStateError(''); } }).catch(e => { if (alive) setStateError(errorText(e)); }); }, 4000); return () => { alive = false; window.clearInterval(timer); }; }, [state?.active, view]);
-  useEffect(() => { if (!noteProfile) return; setNoteSource(profileSourceId ? String(profileSourceId) : 'missing-profile'); setNotePage(1); }, [noteProfile?.id, profileSourceId]);
+  useEffect(() => { if (view === 'products') return; let alive = true; const controller = new AbortController(); api<State>('/xhs/status', undefined, { signal: controller.signal, timeoutMs: 15_000 }).then(result => { if (alive) { setState(result); setStateError(''); } }).catch(e => { if (alive && !isAbortError(e)) setStateError(errorText(e)); }); return () => { alive = false; controller.abort(); }; }, [view, refreshId]);
+  useEffect(() => { if (!state?.active || view === 'products') return; let alive = true, timer: number | undefined; const controller = new AbortController(); const poll = async () => { try { const result = await api<State>('/xhs/status', undefined, { signal: controller.signal, timeoutMs: 15_000 }); if (alive) { setState(result); setStateError(''); } } catch (e) { if (alive && !isAbortError(e)) setStateError(errorText(e)); } finally { if (alive) timer = window.setTimeout(() => void poll(), 4000); } }; timer = window.setTimeout(() => void poll(), 4000); return () => { alive = false; if (timer !== undefined) window.clearTimeout(timer); controller.abort(); }; }, [state?.active, view]);
+  useEffect(() => { if (view === 'products' || !state) { previousActive.current = undefined; return; } if (previousActive.current && !state.active) setRefreshId(value => value + 1); previousActive.current = state.active; }, [view, state?.active]);
+  useEffect(() => { if (!noteProfile || !state) return; setNoteSource(profileSourceId ? String(profileSourceId) : 'missing-profile'); setNotePage(1); }, [noteProfile?.id, profileSourceId, !!state]);
   useEffect(() => {
     if (view !== 'notes') return;
+    if (noteProfile && !state) { setNoteLoading(true); return; }
     if (noteSource === 'missing-profile') { setNotes([]); setNoteTotal(0); setNoteError(''); setNoteLoading(false); return; }
-    let alive = true; setNoteLoading(true); setNoteError('');
+    let alive = true; const controller = new AbortController(); setNoteLoading(true); setNoteError('');
     const params = new URLSearchParams({ q: noteSearch, sort: noteSort, page: String(notePage) });
     if (noteSource && noteSource !== 'all') params.set('source', noteSource);
     else if (!noteSource) params.set('kind', 'blogger');
-    api<{ notes: Note[]; total: number }>('/xhs/notes?' + params).then(result => { if (alive) { setNotes(result.notes); setNoteTotal(result.total); } }).catch(e => { if (alive) setNoteError(errorText(e)); }).finally(() => { if (alive) setNoteLoading(false); }); return () => { alive = false; };
-  }, [view, noteSource, noteSearch, noteSort, notePage, refreshId, lastRun?.finished_at]);
+    api<{ notes: Note[]; total: number }>('/xhs/notes?' + params, undefined, { signal: controller.signal }).then(result => { if (alive) { setNotes(result.notes); setNoteTotal(result.total); } }).catch(e => { if (alive && !isAbortError(e)) setNoteError(errorText(e)); }).finally(() => { if (alive) setNoteLoading(false); }); return () => { alive = false; controller.abort(); };
+  }, [view, noteSource, noteSearch, noteSort, notePage, refreshId, noteProfile?.id, !!state]);
   function refreshData() { refresh(); setRefreshId(value => value + 1); }
   function choose(product: Product, ctrl: boolean, shift: boolean) {
     setSpotlight(product.id); const next = new Set(ctrl || shift ? selected : []), index = filtered.findIndex(item => item.id === product.id), start = filtered.findIndex(item => item.id === anchor.current);
@@ -151,6 +155,7 @@ export default function MarketMonitor(props: Props) {
       <div className="mm-stat-strip"><div><ShoppingBag /><span>监控商品</span><strong>{num(products.length)}</strong></div><div title={knownWeeks ? `${incomplete} 个商品尚未积累完整的近7日数据` : '积累中'}><ChartNoAxesCombined className="mm-red" /><span>近7日有增量</span><strong>{knownWeeks ? num(growing) : '—'}</strong></div><div title={knownToday ? undefined : '积累中'}><Activity /><span>今日有动销</span><strong>{knownToday ? num(products.filter(product => product.today !== null && product.today > 0).length) : '—'}</strong></div><button onClick={() => setFilter(filter === 'pending' ? 'all' : 'pending')} aria-pressed={filter === 'pending'}><RefreshCw /><span>待更新</span><strong>{num(stale)}</strong></button></div>
       {current && <div className="mm-overview"><section className="mm-panel mm-trend-panel"><div className="mm-trend-heading"><Cover src={current.cover} title={current.title} /><div className="mm-trend-title"><button onClick={() => detail(current)}>{current.title}</button><p>{money(current.price)}<span>公开已售 {num(current.sold)}</span></p><div><b className={weekly !== null && weekly > 0 ? 'mm-positive mm-value-pill' : 'mm-muted mm-value-pill'}>{changeText(weekly)}</b><span>近7个完整日增量</span></div></div><select aria-label="趋势时间范围" value={days} onChange={e => setDays(Number(e.target.value))}><option value={7}>近7天</option><option value={10}>近10天</option></select></div><div className="mm-chart-caption"><span>每日公开已售增量 / 件</span><small><i />已售变化</small></div><TrendChart points={series?.points || []} loading={seriesLoading} error={seriesError} /><div className="mm-chart-footnote"><span>* 不完整时段 / 人工校准</span><button className="mm-text" onClick={() => detail(current)}>查看历史与校准<ArrowUpRight size={13} /></button></div></section><section className="mm-panel mm-activity"><h2>最近动销</h2>{movements.length ? <div className="mm-activity-list">{movements.map(product => <button key={product.id} onClick={() => { setFilter('all'); setQuery(''); setSpotlight(product.id); }}><Cover src={product.cover} title={product.title} /><span><strong>{product.title}</strong><small>今日公开已售 <b className="mm-positive">+{num(product.today)}{product.today_partial || product.today_manual ? '*' : ''}</b></small><time>{dateTime(product.last_captured)}</time></span><ChevronRight size={16} /></button>)}</div> : <div className="mm-activity-empty"><Bell size={28} /><p>暂无可展示的动销记录</p><small>下一次采集后，这里会更新。</small></div>}{stale > 0 && <button className="mm-stale" onClick={() => setFilter('pending')}><CircleAlert size={18} /><span>{stale} 个商品待更新</span><ChevronRight size={15} /></button>}<div className="mm-activity-footer"><span>公开数据，不等同支付订单</span><button className="mm-text" onClick={refreshData} aria-label="刷新监控数据"><RefreshCw size={14} /></button></div></section></div>}
       <section className="mm-panel mm-products"><div className="mm-panel-toolbar"><h2>我在监控的商品 <span>{filtered.length}</span></h2><div className="mm-controls"><label className="mm-search"><Search size={16} /><input aria-label="搜索监控商品" placeholder="搜索商品、店铺" value={query} onChange={e => { setQuery(e.target.value); select(new Set()); }} />{query && <button aria-label="清空商品搜索" onClick={() => setQuery('')}><X size={13} /></button>}</label><select aria-label="筛选监控商品" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">全部状态</option><option value="growth">近7日有增量</option><option value="focus">重点关注</option><option value="pending">待更新</option></select><button className="mm-icon" onClick={refreshData} aria-label="刷新商品列表"><RefreshCw size={16} /></button></div></div>
+        {loadError && <div className="mm-inline-alert" role="alert"><CircleAlert size={17} /><span>{products.length ? '刷新失败，正在显示上次的数据：' : '商品数据读取失败：'}{loadError}</span>{retry && <button onClick={retry}>重试</button>}</div>}
         <div className="mm-table-actions"><div>{selected.size > 0 && <><span>已选 {selected.size} 个</span><button className="mm-text" onClick={() => select(new Set())}>取消选择</button></>}{admin && collect && <button disabled={!!status?.active} onClick={collect}><RefreshCw size={14} />{selected.size ? '采集选中' : '立即采集'}</button>}{admin && selected.size > 0 && <button className="mm-danger" onClick={() => void remove([...selected])}><Trash2 size={14} />删除</button>}</div><details className="mm-more"><summary>更多<MoreHorizontal size={16} /></summary><div><button onClick={onExcluded}>超上限档案</button>{admin && deduplicate && <button onClick={deduplicate}>检查重复商品</button>}</div></details></div>
         {loading && !products.length ? <div className="mm-empty" role="status"><RefreshCw className="mm-spin" size={24} />正在读取商品</div> : !filtered.length ? <div className="mm-empty"><ShoppingBag size={38} /><h3>{products.length ? '没有符合条件的商品' : '把想持续观察的商品放在这里'}</h3><p>{products.length ? '调整搜索或筛选条件' : '添加商品链接，积累销量变化和历史记录。'}</p>{products.length ? <button onClick={() => { setFilter('all'); setQuery(''); }}>清空筛选</button> : admin && <button className="mm-primary" onClick={add}><Plus size={16} />添加第一个商品</button>}</div> : <div className="mm-table-scroll"><table><thead><tr><th className="mm-check"><input type="checkbox" aria-label="全选当前商品" checked={filtered.length > 0 && filtered.every(product => selected.has(product.id))} onChange={e => select(e.target.checked ? new Set(filtered.map(product => product.id)) : new Set())} /></th><th>商品</th><th>价格</th><th>{sortHeader('sold', '公开已售')}</th><th>{sortHeader('today', '今日增量')}</th><th title="最近7个已结束且数据完整的自然日合计；任一天缺数据则显示积累中">{sortHeader('week', '近7日增量')}</th><th>最近更新</th><th>操作</th></tr></thead><tbody>{filtered.map(product => { const week = completeWeekChange(product); return <tr key={product.id} className={(current?.id === product.id ? 'is-spotlight ' : '') + (selected.has(product.id) ? 'is-selected' : '')} onClick={e => choose(product, e.ctrlKey || e.metaKey, e.shiftKey)} onDoubleClick={() => detail(product)} onContextMenu={e => { e.preventDefault(); context(product); }}><td className="mm-check" onClick={e => e.stopPropagation()}><input type="checkbox" aria-label={'选择 ' + product.title} checked={selected.has(product.id)} onChange={() => choose(product, true, false)} /></td><td><div className="mm-product-cell"><Cover src={product.cover} title={product.title} /><div><button className="mm-product-title" onClick={e => { e.stopPropagation(); setSpotlight(product.id); }}>{product.title}</button><small>{product.shop_name || '店铺待补充'}{needsUpdate(product) && <span className="mm-status-pill" title={product.last_error || '尚未完成首次采集'}>待更新</span>}</small></div>{admin && <button className={'mm-focus ' + (product.is_focus ? 'is-focused' : '')} disabled={!!focusBusy} onClick={e => { e.stopPropagation(); void toggleFocus(product); }} aria-label={(product.is_focus ? '取消重点关注：' : '重点关注：') + product.title}><Star size={15} fill={product.is_focus ? 'currentColor' : 'none'} /></button>}</div></td><td>{money(product.price)}</td><td>{num(product.sold)}</td><td className={product.today !== null && product.today > 0 ? 'mm-positive' : ''}>{product.today === null ? <span className="mm-muted">积累中</span> : `${product.today > 0 ? '+' : ''}${num(product.today)}`}{product.today !== null && (product.today_partial || product.today_suspect || product.today_manual) && <sup>*</sup>}</td><td className={week !== null && week > 0 ? 'mm-positive' : ''}>{week === null ? <span className="mm-unknown">积累中</span> : changeText(week)}</td><td className="mm-update-time">{dateTime(product.last_captured)}</td><td><div className="mm-row-actions"><button className="mm-outline" onClick={e => { e.stopPropagation(); detail(product); }}>查看分析</button><button className="mm-icon" aria-label={'更多操作：' + product.title} onClick={e => { e.stopPropagation(); context(product); }}><MoreHorizontal size={17} /></button></div></td></tr>; })}</tbody></table></div>}<div className="mm-panel-footer"><span>双击商品或点击「查看分析」进入详情</span><span>{incomplete > 0 ? `${incomplete} 个商品的近7日数据积累中` : '近7日口径：已结束的完整自然日'}</span></div>
       </section>

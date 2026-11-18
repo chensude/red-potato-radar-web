@@ -166,21 +166,35 @@ def metrics(rows, current=None, calibrations=None):
 
 
 def products(db, keyword="", state="active", shop=None):
-    # Load histories and corrections in batches rather than per product.
+    clauses=[];args=[]
+    if state == 'active': clauses.append('active=1')
+    elif state == 'failed': clauses.append("active=1 AND COALESCE(last_error,'')<>''")
+    elif state == 'delisted': clauses.append("COALESCE(delisted_at,'')<>''")
+    elif state == 'excluded': clauses.append("COALESCE(excluded_reason,'')<>''")
+    if shop:
+        clauses.append("COALESCE(NULLIF(shop_id,''),NULLIF(shop_name,''),'unknown')=?")
+        args.append(shop)
+    query='SELECT * FROM products'+((' WHERE '+' AND '.join(clauses)) if clauses else '')
+    selected=db.rows(query,args)
+    if keyword:
+        needle=keyword.casefold()
+        selected=[p for p in selected if needle in " ".join(str(p.get(k) or "") for k in ("title", "shop_name", "id")).casefold()]
+    if not selected: return []
+
+    # Load histories and corrections only for products that survived the filters.
+    # Chunks stay below conservative SQLite parameter limits while retaining the
+    # previous response semantics for arbitrarily large product sets.
+    ids=[p['id'] for p in selected]
     histories = defaultdict(list)
-    for s in db.rows("SELECT * FROM snapshots ORDER BY product_id,captured_at"):
-        histories[s["product_id"]].append(s)
     calibrations = defaultdict(dict)
-    for item in db.rows('SELECT * FROM sales_calibrations'):
-        calibrations[item['product_id']][item['day']] = item
+    for offset in range(0,len(ids),500):
+        batch=ids[offset:offset+500];marks=','.join('?' for _ in batch)
+        for s in db.rows(f"SELECT * FROM snapshots WHERE product_id IN ({marks}) ORDER BY product_id,captured_at",batch):
+            histories[s["product_id"]].append(s)
+        for item in db.rows(f'SELECT * FROM sales_calibrations WHERE product_id IN ({marks})',batch):
+            calibrations[item['product_id']][item['day']] = item
     result = []
-    for p in db.rows("SELECT * FROM products"):
-        if state == "active" and not p["active"]: continue
-        if state == "failed" and (not p["active"] or not p["last_error"]): continue
-        if state == "delisted" and not p["delisted_at"]: continue
-        if state == "excluded" and not p.get("excluded_reason"): continue
-        if shop and (p["shop_id"] or p["shop_name"] or "unknown") != shop: continue
-        if keyword and keyword.casefold() not in " ".join(str(p.get(k) or "") for k in ("title", "shop_name", "id")).casefold(): continue
+    for p in selected:
         p.update(metrics(prepare(histories[p["id"]]), calibrations=calibrations[p['id']]))
         p["status"] = "已下架" if p["delisted_at"] else "超上限" if p.get("excluded_reason") else "异常" if p["last_error"] else "正常" if p["sold"] is not None else "待采集"
         result.append(p)

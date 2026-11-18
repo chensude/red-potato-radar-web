@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 from radar.database import Database
 from radar.collector import parse_payload, count_value, resolve_input, allowed_url, Collector, CollectionError
-from radar.analytics import prepare, metrics, series, shops, duplicate_groups
+from radar.analytics import prepare, metrics, products, series, shops, duplicate_groups
 from radar.timeutil import now, stamp, parse, next_boundary
 from radar.worker import Worker
 from radar.web import Application
@@ -98,6 +98,25 @@ class CoreTest(unittest.TestCase):
         self.assertEqual(self.db.save_sample(PID,sample(10001),stamp(),'test'),'over_limit')
         self.assertFalse(self.db.rows('SELECT * FROM products')[0]['active']);self.assertEqual(len(self.db.rows('SELECT * FROM snapshots')),1)
         self.assertEqual(shops(self.db),[])
+
+    def test_products_loads_history_only_for_filtered_product_ids(self):
+        self.add(10,self.mid)
+        inactive='b'*24;other='c'*24
+        for pid,title in ((inactive,'测试但停用'),(other,'无关商品')):
+            self.db.add_pending(pid);data=sample(20);data['title']=title
+            if pid==other: data['shop_name']='其它店铺'
+            self.db.save_sample(pid,data,stamp(self.mid),'test','formal')
+        self.db.execute('UPDATE products SET active=0 WHERE id=?',(inactive,))
+        calls=[];original=self.db.rows
+        def recorded(sql,args=()):
+            calls.append((sql,tuple(args)));return original(sql,args)
+        with patch.object(self.db,'rows',side_effect=recorded): result=products(self.db,keyword='测试')
+        self.assertEqual([p['id'] for p in result],[PID])
+        snapshot_calls=[call for call in calls if 'FROM snapshots' in call[0]]
+        calibration_calls=[call for call in calls if 'FROM sales_calibrations' in call[0]]
+        self.assertEqual(len(snapshot_calls),1);self.assertEqual(snapshot_calls[0][1],(PID,))
+        self.assertIn('WHERE product_id IN (?)',snapshot_calls[0][0])
+        self.assertEqual(len(calibration_calls),1);self.assertEqual(calibration_calls[0][1],(PID,))
 
     def test_cleanup_keep_baseline(self):
         self.add(10,now()-timedelta(days=110));self.add(15,now()-timedelta(days=95));self.add(25,now()-timedelta(days=5))
