@@ -9,14 +9,14 @@ const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='obj
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
 function mount(p,{failedSave=false,dirty=false,confirmResult=true,projects=[],admin=true}={}){
   const calls=[],confirmations=[],navigations=[],slots=[];let cursor=0,tree,current=p;
-  const confirm=message=>{confirmations.push(message);return confirmResult;};
+  const confirmAction=async message=>{confirmations.push(message);return confirmResult;};
   const s={project:p,dirty,loading:false,busy:false,projects,setProjects:update=>calls.push({setProjects:typeof update==='function'?update(projects):update}),guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;if(!current)current={...baseProject,id:'created',version:0};current={...current,...data,version:current.version+1};return current;}};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
-    useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect:()=>{},
+    useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},
     useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.scene&&page.composition&&page.image_id)?4:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
-    downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),
+    downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
     api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
-    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',confirm,window:{confirm}});
+    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;tree=context.ProductProduction({admin,report(){},notify(){},onSelect:id=>navigations.push({kind:'product',id}),onNext:id=>navigations.push({kind:'notes',id})});};render();
   return {calls,confirmations,navigations,nodes:()=>walk(tree),render,button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label)),buttons:label=>walk(tree).filter(n=>n.type==='button'&&text(n).includes(label))};
@@ -33,6 +33,18 @@ test('product list has one create entry and finished cards own note and delete a
   assert.equal(app.buttons('创建笔记').length,1,'只有已完成商品可以创建笔记');
   assert.equal(app.nodes().filter(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('删除')).length,2,'每个商品都应能从自己的卡片删除');
   assert.ok(app.nodes().find(n=>n.type==='button'&&text(n).includes('未完成商品')),'未完成商品卡本身是继续编辑入口');
+});
+
+test('product library searches locally and shows nine cards per page',()=>{
+  const projects=Array.from({length:11},(_,index)=>({...baseProject,id:'p'+index,brief:{...baseProject.brief,title:'商品'+(index+1)}}));
+  const app=mount(null,{projects});
+  assert.equal(app.nodes().filter(node=>node.props?.className==='cp-project-card').length,9);
+  app.button('下一页').props.onClick();app.render();
+  assert.equal(app.nodes().filter(node=>node.props?.className==='cp-project-card').length,2);
+  const search=app.nodes().find(node=>node.type==='input'&&node.props['aria-label']==='搜索商品');
+  search.props.onChange({target:{value:'商品11'}});app.render();
+  assert.equal(app.nodes().filter(node=>node.props?.className==='cp-project-card').length,1);
+  assert.match(text(app.nodes()),/商品11/);
 });
 
 test('existing notes are managed from their product card and project deletion uses the versioned endpoint',async()=>{
@@ -77,7 +89,7 @@ test('saved projects stay quiet while dirty projects show one concise save actio
   assert.equal(dirty.nodes().some(n=>n.type==='button'&&text(n)==='保存修改'),false);
 });
 test('export is thumbnail-first, opens originals, removes guidance copy, and confirms downloads',async()=>{
-  const ready={...p,pages:[{...p.pages[0],image_id:'page1'}]};
+  const ready={...p,master_confirmed:true,pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
   const app=mount(ready);
   app.button('导出商品').props.onClick();app.render();
   const pageImage=app.nodes().find(n=>n.type==='img'&&n.props.alt==='家长会');
@@ -88,13 +100,22 @@ test('export is thumbnail-first, opens originals, removes guidance copy, and con
   assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='页面完整预览').props.src,'/api/production/assets/page1');
   const allText=text(app.nodes());
   for(const copy of ['课件 PPTX + PDF','真实页面商品展示拼图','PPT 为整页图片','我已检查页面文字','商品做好了，去做商品笔记','制作商品笔记'])assert.equal(allText.includes(copy),false,copy);
-  app.button('下载商品交付包').props.onClick();await new Promise(setImmediate);
-  assert.deepEqual(app.confirmations,['请确认已检查页面文字、事实与画面。继续下载？']);
+  app.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
+  assert.deepEqual(app.confirmations,['请先确认已检查所有页面文字、事实与画面。']);
   assert.equal(app.calls.at(-1).download.kind,'product');
 
   const cancelled=mount(ready,{confirmResult:false});
   cancelled.button('导出商品').props.onClick();cancelled.render();
-  cancelled.button('下载商品交付包').props.onClick();await new Promise(setImmediate);
+  cancelled.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
   assert.equal(cancelled.confirmations.length,1);
   assert.equal(cancelled.calls.some(call=>call.download),false);
+});
+
+test('dirty export saves first and downloads the saved project version',async()=>{
+  const ready={...p,master_confirmed:true,pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
+  const app=mount(ready,{dirty:true});
+  app.button('导出商品').props.onClick();app.render();
+  app.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
+  assert.equal(app.calls[0].path,'save');
+  assert.equal(app.calls.at(-1).download.project.version,4);
 });

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import { api, dateTime } from './api';
 import { Modal } from './components';
+import { confirmAction } from './ConfirmDialog';
 import { usePublishingGuard } from './usePublishingGuard';
 import type { PublishFeedback, PublishNote } from './types';
 
@@ -28,7 +29,7 @@ export default function PublishFeedbackEditor({note,close,saved}:{note:PublishNo
   const baseline=useRef(JSON.stringify({url,values,memo}));
   const dirty=JSON.stringify({url,values,memo})!==baseline.current;
   const guard=usePublishingGuard(dirty,busy,'发布结果还未保存，确认离开？');
-  function cancel(){if(busy)return;if(dirty&&!window.confirm('结果还未保存，确认关闭？'))return;guard.release();close();}
+  async function cancel(){if(busy)return;if(dirty&&!await confirmAction('当前发布结果还没有保存，关闭后这些修改会丢失。',{title:'放弃未保存的结果？',confirmLabel:'放弃修改',tone:'danger'}))return;guard.release();close();}
   async function submit(){
     if(busy)return;setBusy(true);setError('');
     try{

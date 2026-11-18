@@ -18,7 +18,7 @@ function mount(project=p,extra={}){
     useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old[j]))){slots[i]=deps;effects.push(run);}},
     useCourse:()=>s,working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),noteMedia,noteModes,canExportNote,
-    CourseJobBar:'CourseJobBar',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Sparkles:'Sparkles',Trash2:'Trash2',Link:'Link',confirm:message=>{confirmations.push(message);return confirmResult;},
+    CourseJobBar:'CourseJobBar',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',Link:'Link',confirmAction:async message=>{confirmations.push(message);return confirmResult;},
     downloadPack:async(project,kind,indexes)=>calls.push({export:indexes}),});
   vm.runInContext(compiled,context);
   function render(){let guard=0;while(pending){assert.ok(++guard<15);pending=false;cursor=0;tree=context.ProductNotes({admin:extra.admin??true,report(){},notify(){},onSelect:id=>navigations.push({kind:'notes',id}),onNext:id=>navigations.push({kind:'product',id})});for(const run of effects.splice(0))run();}}render();
@@ -36,6 +36,18 @@ test('note library lists only products that already own notes and is not a creat
   assert.ok(app.button('4 篇笔记 · 查看'));
   assert.equal(app.button('创建笔记'),undefined,'新建笔记应从商品卡进入，不应在笔记库重复提供');
   assert.equal(app.button('先去制作商品'),undefined);
+});
+
+test('note library searches product and note titles with nine cards per page',()=>{
+  const projects=Array.from({length:11},(_,index)=>({...p,id:'note-project-'+index,note_count:1,note_titles:[index===10?'隐藏的课堂清单':'普通笔记'],brief:{...p.brief,title:'笔记商品'+(index+1)}}));
+  const app=mount(null,{projects});
+  assert.equal(app.nodes().filter(node=>node.props?.className?.includes('cp-note-library-card')).length,9);
+  app.button('下一页').props.onClick();app.render();
+  assert.equal(app.nodes().filter(node=>node.props?.className?.includes('cp-note-library-card')).length,2);
+  const search=app.nodes().find(node=>node.type==='input'&&node.props['aria-label']==='搜索商品笔记');
+  search.props.onChange({target:{value:'隐藏的课堂清单'}});app.render();
+  assert.equal(app.nodes().filter(node=>node.props?.className?.includes('cp-note-library-card')).length,1);
+  assert.match(text(app.nodes()),/笔记商品11/);
 });
 
 test('note detail names its product and explains the keyword field without vague wording',()=>{
@@ -101,7 +113,7 @@ test('new notes do not need a prebuilt shared image set; regeneration requests f
 test('regeneration confirms replacement and a single note can be deleted by its visible index',async()=>{
   const app=mount();
   app.button('重新生成4篇笔记').props.onClick();await app.settle();
-  assert.equal(app.confirmations.length,1);assert.match(app.confirmations[0],/替换现有4篇/);
+  assert.equal(app.confirmations.length,1);assert.match(app.confirmations[0],/现有 4 篇/);
   assert.equal(app.calls[0].path,'start');assert.equal(app.calls[0].data.kind,'notes');
 
   const deleteButton=app.button('删除第 1 篇');
@@ -109,7 +121,7 @@ test('regeneration confirms replacement and a single note can be deleted by its 
   deleteButton.props.onClick();await app.settle();
   assert.equal(app.calls[1].path,'delete-note');
   assert.equal(app.calls[1].data.note_index,0);
-  assert.match(app.confirmations[1],/删除第 1 篇笔记/);
+  assert.match(app.confirmations[1],/第 1 篇笔记将被永久删除/);
 });
 test('deleting a middle note keeps the adjacent note selected instead of jumping to the first',async()=>{
   const next={...p,notes:p.notes.filter((_,index)=>index!==1)};

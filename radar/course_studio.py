@@ -84,9 +84,9 @@ class CourseStudio:
 
     def client(self):
         key=self.studio.key()
-        if not key: raise ValueError('请先在设置中配置 APIMart Key')
+        if not key: raise ValueError('请先在设置中配置图片与文字生成服务')
         cfg={**research.settings(self.db),'max_output_tokens':16000}
-        if cfg['base_url'] not in research.BASES: raise ValueError('请使用支持的 APIMart 网关地址')
+        if cfg['base_url'] not in research.BASES: raise ValueError('当前生成服务地址不受支持，请检查设置')
         return self.client_factory(key,cfg)
 
     def get(self, pid):
@@ -127,8 +127,15 @@ class CourseStudio:
                 'id':row['job_id'],'project_id':row['job_project_id'],'kind':row['job_kind'],
                 'status':row['job_status'],'data':json.loads(row['job_data']),
                 'message':row['job_message'],'updated_at':row['job_updated_at']}
-            summary={k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')}
+            summary={k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','job')}
+            summary['pages']=[{
+                'number':page.get('number',index+1),'title':'','body':'',
+                'scene':'1' if page.get('scene') else '',
+                'composition':'1' if page.get('composition') else '',
+                'image_id':page.get('image_id','')
+            } for index,page in enumerate(p.get('pages',[])) if isinstance(page,dict)]
             summary['note_count']=len(p.get('notes',[]))
+            summary['note_titles']=[note.get('title','') for note in p.get('notes',[]) if isinstance(note,dict) and note.get('title')]
             projects.append(summary)
         return {'projects':projects,'model':MODEL,'key_saved':bool(self.studio.key()),'prompt_version':prompts.VERSION}
 
@@ -235,6 +242,7 @@ class CourseStudio:
                 new['page_count']=count
                 if new!=p['brief'] and p['pages']:
                     p['outline_confirmed']=False;p['notes']=[];p['note_images']=[]
+                    p.pop('companions',None);p.pop('packaging',None)
                 p['brief']=new
             if 'pages' in b:
                 new=[] if b['pages']==[] and not b.get('outline_confirmed') else pages_valid(b['pages'])
@@ -323,7 +331,7 @@ class CourseStudio:
             if not text: raise ValueError('没有读取到文字；扫描件或纯图片需先OCR，再粘贴识别结果')
             if len(text)>16000: raise ValueError('参考文字超过16000字，请只上传本次相关章节')
             p['brief']['reference_text']=text;p['outline_confirmed']=False
-            p['notes']=[];p['note_images']=[]
+            p['notes']=[];p['note_images']=[];p.pop('companions',None);p.pop('packaging',None)
             return self.write(p)
 
     def update_job(self,jid,**values):
@@ -364,7 +372,7 @@ class CourseStudio:
             if j['status']=='unknown':
                 task=field(b,'task_id',160)
                 index=j['data'].get('submitting')
-                if not re.fullmatch(r'[\w-]{6,160}',task) or index is None: raise ValueError('提交结果未知，请在 APIMart 后台找到任务编号后填写，不能自动重新计费')
+                if not re.fullmatch(r'[\w-]{6,160}',task) or index is None: raise ValueError('提交结果未知，请在图片服务后台找到原任务编号后填写，不能自动重新生成')
                 j['data']['tasks'][str(index)]=task;j['data'].pop('submitting',None)
             self.update_job(j['id'],status='queued',data=j['data'],message='继续查询原任务')
             threading.Thread(target=self.run,args=(j['id'],),daemon=True).start()
@@ -379,7 +387,7 @@ class CourseStudio:
                 data=j['data'];data['cancel']=True
                 self.update_job(j['id'],status='queued',data=data,message='保存已提交的图片后停止，不会再提交新页面')
                 threading.Thread(target=self.run,args=(j['id'],),daemon=True).start()
-            else: raise ValueError('任务已结束；提交未知时请先核对服务商任务编号')
+            else: raise ValueError('任务已结束；提交状态未知时请先核对原任务编号')
             return self.get(j['project_id'])
 
     def ai(self,prompt,p):
@@ -409,6 +417,7 @@ class CourseStudio:
                     p=self.get(p['id'])
                     if kind=='outline':
                         p['pages']=pages_valid(raw.get('pages'),p['brief']['page_count']);p['outline_confirmed']=False;p['notes']=[];p['note_images']=[]
+                        p.pop('companions',None);p.pop('packaging',None)
                     elif kind in ('storyboard','page_design'):
                         pages=raw.get('pages',[])
                         targets=[p['pages'][j['data']['index']]] if kind=='page_design' else p['pages']
@@ -458,13 +467,13 @@ class CourseStudio:
             parsed=urlsplit(url)
             if parsed.scheme!='https' or not parsed.hostname or parsed.username or parsed.password: raise ValueError()
             return url
-        except Exception: raise ValueError('参考图上传 APIMart 失败，未提交图片生成任务') from None
+        except Exception: raise ValueError('参考图上传失败，尚未提交图片生成任务') from None
 
     def download(self,url):
         try:
             parsed=urlsplit(url)
             if parsed.scheme!='https' or parsed.hostname not in ('upload.apimart.ai','getapib.org') or parsed.port not in (None,443) or parsed.username or parsed.password: raise ValueError()
-        except Exception: raise ValueError('服务商图片下载域名尚未支持') from None
+        except Exception: raise ValueError('图片下载地址不受支持') from None
         context=ssl.create_default_context();context.load_verify_locations(cadata=CA_CERTIFICATES)
         opener=build_opener(HTTPSHandler(context=context),NoRedirect())
         with opener.open(Request(url),timeout=60) as response: raw=response.read(media.MAX_FILE+1)
@@ -480,7 +489,7 @@ class CourseStudio:
             if key in data['done']: continue
             if data.get('cancel') and key not in data['tasks']: return
             if key not in data['tasks']:
-                if data.get('submitting') is not None: raise ValueError('上次提交结果未知，请先核对 APIMart 任务编号')
+                if data.get('submitting') is not None: raise ValueError('上次提交结果未知，请先核对原任务编号')
                 refs=[]
                 aid=p.get('reference_id') if index==-1 else p.get('master_id')
                 if aid: refs=[self.upload_provider(client,self.asset(aid,p['id'])['data'])]
@@ -498,11 +507,11 @@ class CourseStudio:
                 except research.nt.TrackingError as e:
                     if 400<=getattr(e,'http_status',0)<500:
                         data.pop('submitting',None)
-                        self.update_job(j['id'],status='failed',data=data,message='服务商明确拒绝本次提交，未创建图片任务')
+                        self.update_job(j['id'],status='failed',data=data,message='图片生成请求未被接受，未创建任务')
                     raise
                 values=result.get('data',result)
                 task=values[0].get('task_id') if isinstance(values,list) and values else values.get('task_id') if isinstance(values,dict) else None
-                if not isinstance(task,str) or not re.fullmatch(r'[\w-]{6,160}',task): raise ValueError('生成提交结果未知，请在 APIMart 后台核对任务，不能自动重试')
+                if not isinstance(task,str) or not re.fullmatch(r'[\w-]{6,160}',task): raise ValueError('生成提交结果未知，请在图片服务后台核对原任务，不能自动重试')
                 data['tasks'][key]=task;data.pop('submitting',None)
                 self.update_job(j['id'],data=data)
             deadline=time.monotonic()+1200
@@ -510,8 +519,8 @@ class CourseStudio:
                 result=client.request('/tasks/'+quote(data['tasks'][key],safe=''))
                 state=result.get('status')
                 if state in ('failed','cancelled','error'):
-                    self.update_job(j['id'],status='failed',message='服务商生成失败；已完成页面保留')
-                    raise ValueError('服务商图片任务失败；请在后台核对后结束本任务')
+                    self.update_job(j['id'],status='failed',message='图片生成失败；已完成页面保留')
+                    raise ValueError('图片生成任务失败；请在高级恢复中核对后结束本任务')
                 if state in ('completed','succeeded','success'):
                     images=result.get('result',{}).get('images',[])
                     url=images[0].get('url') if images else None
@@ -600,8 +609,15 @@ class CourseStudio:
     def export(self,b):
         p=self.get(b.get('id'))
         if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新后导出')
-        if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认')
         if p['job'] and p['job']['status'] in ACTIVE: raise PublishError(409,'正在制作，请完成后再导出')
+        if b.get('kind')=='companion':
+            if not p['outline_confirmed']: raise ValueError('页纲有改动，请先重新确认')
+            key=b.get('companion')
+            labels={'lesson_plan':'教学设计','script':'逐页讲稿'}
+            if key not in labels or not p.get('companions',{}).get(key): raise ValueError('请先生成对应的配套 Word')
+            label=labels[key]
+            return {'filename':label+'.docx','mime':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','data':base64.b64encode(media.docx(label,p['companions'][key])).decode()}
+        if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认')
         out=io.BytesIO()
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
             if b.get('kind')=='notes':
@@ -627,7 +643,9 @@ class CourseStudio:
                 z.writestr('商品展示拼图.png',media.collage(images))
                 for key,label in [('lesson_plan','教学设计'),('script','逐页讲稿')]:
                     if p.get('companions',{}).get(key): z.writestr(label+'.docx',media.docx(label,p['companions'][key]))
-                z.writestr('商品说明.txt',p.get('packaging',{}).get('description','')+'\nPPT每页为整页图片，文字暂不可直接编辑。可在WPS/Canva另行转换并人工校对。')
+                packaging=p.get('packaging',{})
+                listing=('商品标题：'+packaging.get('title','')+'\n\n商品详情：\n'+packaging.get('description','')+'\n\n') if packaging else ''
+                z.writestr('商品说明.txt',listing+'PPT每页为整页图片，文字暂不可直接编辑。可在WPS/Canva另行转换并人工校对。')
             z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
         return {'filename':'商品笔记.zip' if b.get('kind')=='notes' else '商品交付包.zip','data':base64.b64encode(out.getvalue()).decode()}
 
@@ -650,4 +668,4 @@ def route(store,user,method,path,q,b):
                   'delete-project':store.delete_project,'delete-note':store.delete_note}
         action=path.rsplit('/',1)[-1]
         if action in handlers: return 200,handlers[action](b),[]
-    raise PublishError(404,'未找到商品制作接口')
+    raise PublishError(404,'未找到商品制作功能')

@@ -1,0 +1,15 @@
+.modal-body{padding:24px;overflow:auto}
+dialog.daily-editor-modal{width:min(460px,calc(100vw - 32px))}
+.app-confirm{padding:2px 3px 0}
+.app-confirm-icon{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;margin-bottom:17px;background:#eef5f0;color:var(--green)}
+.app-confirm-warning .app-confirm-icon{background:#fff7e8;color:#b67919}
+.app-confirm-danger .app-confirm-icon{background:#fff0f3;color:#df2d56}
+.app-confirm-message{margin:0;color:#5f6d66;font-size:13px;line-height:1.9;white-space:pre-line}
+.app-confirm-input{margin-top:18px;font-size:12px}
+.app-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:25px}
+.app-confirm-actions button{min-width:92px}
+.app-confirm-actions .app-confirm-submit{font-weight:600}
+.app-confirm-actions .app-confirm-danger{background:#e52855;border-color:#e52855;color:#fff}
+.app-confirm-actions .app-confirm-danger:hover{background:#cf1845;border-color:#cf1845}
+@media(max-width:720px){.modal-body{padding:16px}}
+@media(max-width:520px){.app-confirm-actions{flex-direction:column}.app-confirm-actions button{width:100%}}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {coverOptions,directionIllustration,discoverySeeds,inferDiscoveryCategory,isActiveResearch,researchCoverageText,safeImageUrl,safeNoteUrl,sourceAuthorCount,summarizeDemand} from '../frontend/src/discoveryWorkspaceHelpers.ts';
+import {coverOptions,directionIllustration,directionVisual,discoverySeeds,inferDiscoveryCategory,isActiveResearch,researchCoverageText,safeImageUrl,safeNoteUrl,sourceAuthorCount,summarizeDemand} from '../frontend/src/discoveryWorkspaceHelpers.ts';
 
 test('cover choices preserve source metadata, deduplicate and reject executable URLs',()=>{
   const a={url:'https://sns-img.xhscdn.com/a.jpg',kind:'product',source_id:'p1'};
@@ -13,6 +13,17 @@ test('missing covers use reusable local topic art, not paid requests or invented
   assert.equal(directionIllustration('亲子研学手册'),'/starter-covers/family-study.webp');
   assert.equal(directionIllustration('家长会PPT'),'/starter-covers/parent-meeting.webp');
   assert.ok(directionIllustration('用英语讲好中国故事').startsWith('/starter-covers/'));
+});
+
+test('research directions receive stable, topic-aware fallback visuals instead of one repeated image',()=>{
+  const craft=directionVisual('脆皮捏捏','one');
+  const classroom=directionVisual('教室环创素材','two');
+  const geography=directionVisual('初中地理交互课件','three');
+  assert.equal(craft.src,'/starter-covers/paper-craft.webp');
+  assert.equal(classroom.src,'/starter-covers/classroom-decor.webp');
+  assert.notEqual(geography.src,classroom.src);
+  assert.deepEqual(directionVisual('初中地理交互课件','three'),geography);
+  assert.match(craft.tone,/^(sage|blue|peach|sand|lilac|mint)$/);
 });
 
 test('demand chart deduplicates comment references per label and across repeated sources',()=>{

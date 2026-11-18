@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { registerNavigationGuard } from './ConfirmDialog';
 
 export function usePublishingGuard(dirty:boolean,busy:boolean,message:string) {
   const mounted=useRef(true),released=useRef(false);
@@ -6,19 +7,15 @@ export function usePublishingGuard(dirty:boolean,busy:boolean,message:string) {
   state.current={dirty,busy,message};
   useEffect(()=>{
     mounted.current=true;
-    const navigate=(event:Event)=>{
-      if(event.defaultPrevented||released.current)return;
-      if(state.current.busy||(state.current.dirty&&!window.confirm(state.current.message)))event.preventDefault();
-    };
+    const unregister=registerNavigationGuard(()=>released.current?{dirty:false,busy:false,message:state.current.message}:state.current);
     const unload=(event:BeforeUnloadEvent)=>{
       if(released.current||(!state.current.dirty&&!state.current.busy))return;
       event.preventDefault();event.returnValue='';
     };
-    window.addEventListener('radar-before-navigate',navigate);
     window.addEventListener('beforeunload',unload);
     return()=>{
       mounted.current=false;
-      window.removeEventListener('radar-before-navigate',navigate);
+      unregister();
       window.removeEventListener('beforeunload',unload);
     };
   },[]);

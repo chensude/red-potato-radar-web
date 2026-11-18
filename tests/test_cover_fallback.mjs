@@ -24,7 +24,7 @@ function mount(initial){
 }
 const one={url:'https://sns-img.xhscdn.com/first.jpg',kind:'note',source_id:'n1'};
 const two={url:'https://sns-img.xhscdn.com/second.jpg',kind:'note',source_id:'n2'};
-const initial={title:'研究方向',candidates:[one,two],illustration:'/starter-covers/classroom-decor.webp'};
+const initial={title:'研究方向',candidates:[one,two],illustration:'/starter-covers/classroom-decor.webp',illustrationTone:'blue'};
 
 test('failed source image switches to next saved candidate and removes illustration after load',()=>{
   const app=mount(initial);
@@ -42,6 +42,7 @@ test('all failed sources leave a labelled local illustration rather than a grey 
   assert.equal(app.remote(),undefined);
   assert.ok(app.nodes().some(n=>n.type==='img'&&n.props.src===initial.illustration));
   assert.ok(app.nodes().some(n=>n.props?.className==='dw-cover-origin'));
+  assert.ok(app.nodes().some(n=>n.props?.className==='dw-fallback-keyword'&&n.props.children.includes(initial.title)));
   assert.equal(app.nodes().some(n=>n.props?.className==='dw-cover-empty'),false);
 });
 

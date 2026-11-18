@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ArrowRight, ExternalLink, LoaderCircle, PackageCheck, Save, Search, Send } from 'lucide-react';
 import { api, dateTime, num } from './api';
+import { registerNavigationGuard } from './ConfirmDialog';
 import DirectionSources from './DirectionSources';
 import { defaultPlan, stageLabel } from './opportunityTypes';
 import type { OpportunityDetail, OpportunityStage, PreparationPlan } from './opportunityTypes';
@@ -19,10 +20,10 @@ export default function OpportunityDossier({detail,initialTab,admin,busy,notify,
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   useEffect(()=>{
-    const guard=(event:Event)=>{if(saving||(dirty&&!window.confirm('准备清单还没有保存，确定离开吗？')))event.preventDefault();};
     const unload=(event:BeforeUnloadEvent)=>{if(dirty||saving){event.preventDefault();event.returnValue='';}};
-    window.addEventListener('radar-before-navigate',guard);window.addEventListener('beforeunload',unload);
-    return()=>{window.removeEventListener('radar-before-navigate',guard);window.removeEventListener('beforeunload',unload);};
+    const unregister=registerNavigationGuard(()=>({dirty,busy:saving,message:'准备清单还没有保存，离开后这些修改会丢失。'}));
+    window.addEventListener('beforeunload',unload);
+    return()=>{unregister();window.removeEventListener('beforeunload',unload);};
   },[dirty,saving]);
   useEffect(()=>{dirtyChanged(dirty);},[dirty]);
   useEffect(()=>{if(!dirty){setPlan({...defaultPlan(),...detail.plan});setVersion(detail.plan_version);}},[detail.plan_version,detail.id]);

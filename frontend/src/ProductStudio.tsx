@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Check, Download, FileText, FolderOpen, ImagePlus, Layers3, LoaderCircle, Package, Pencil, Plus, Search, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { api, dateTime } from './api';
 import { Modal } from './components';
+import { confirmAction } from './ConfirmDialog';
 import { usePublishingGuard } from './usePublishingGuard';
 import { fileFormat, formatLabel, IMAGE_FILE_ACCEPT, matchesProduct, PRODUCT_FILE_ACCEPT, productFormats, replaceLibraryProduct, validateProductFiles } from './productLibraryData';
 import type { LibraryFilter } from './productLibraryData';
@@ -43,7 +44,7 @@ function ProductEditor({product,close,saved}:{product?:StudioProductDetail;close
   const input=useRef<HTMLInputElement>(null),saving=useRef(false);
   const changed=title!==(product?.title||'')||audience!==(product?.audience||'')||deliverables!==(product?.deliverables||'')||files.length>0;
   const guard=usePublishingGuard(changed,!!busy,'产品资料还没保存，确认离开？');
-  function cancel(){if(!saving.current&&(!changed||window.confirm('产品资料还没保存，确认关闭？')))close();}
+  async function cancel(){if(saving.current)return;if(changed&&!await confirmAction('当前产品资料还没有保存，关闭后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃修改',tone:'danger'}))return;close();}
   function addFiles(incoming:FileList|null){
     if(!incoming||saving.current)return;
     const next=[...files];
@@ -161,8 +162,8 @@ export default function ProductStudio({initialOpportunityId,admin,notify,report,
   }
   async function remove(material:StudioMaterial){
     if(!detail||detail.id!==selectedRef.current||mutating.current)return;
-    const message=detail.materials.length===1?'这是最后一个文件。移除后，此产品将不再显示在产品库，已有笔记与研究记录仍会保留。':'服务器上的这份文件将被删除，请确认本地有备份。';
-    if(!window.confirm('移除“'+material.name+'”？\n'+message))return;
+    const message=detail.materials.length===1?'这是最后一个文件。移除后，此产品将不再显示在产品库，已有笔记与研究记录仍会保留。':'已保存的这份文件将被删除，请确认本地有备份。';
+    if(!await confirmAction(message,{title:'移除“'+material.name+'”？',confirmLabel:'移除文件',tone:'danger'}))return;
     const pid=detail.id;mutating.current=true;++fetchVersion.current;setBusy('正在移除');
     try{
       const result=await api<{product:StudioProductDetail}>('/studio/material-remove',{product_id:pid,id:material.id});

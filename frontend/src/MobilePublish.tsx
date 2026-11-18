@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlignLeft, Check, ChevronDown, ChevronUp, Download, Heading, LogOut, MessageCircle, PenLine, RefreshCw, Share2, Smartphone } from 'lucide-react';
 import { dateTime } from './api';
+import { confirmAction } from './ConfirmDialog';
 import { copyText } from './publishingHelpers';
 import PhoneShareSheet from './PhoneShareSheet';
 import type { PublishNote } from './types';
@@ -74,7 +75,7 @@ export default function MobilePublish(){
     catch(e){fail(e);}finally{setBusy(false);}
   }
   async function complete(note:PublishNote){
-    if(!user||!window.confirm('确认这篇笔记已经在小红书发布？这里只记录发布状态。'))return;
+    if(!user||!await confirmAction('请确认这篇笔记已经在小红书发布。这里只记录发布状态，不会代替实际发布。',{title:'标记为已发布？',confirmLabel:'确认已发布'}))return;
     setBusy(true);setError('');
     try{await request('/complete',{id:note.id,expected_version:note.version,status:'published',confirm:true},user.csrf);const result=await request<{notes:PublishNote[]}>('/notes');setNotes(result.notes);setExpanded(null);setMessage('已标记发布，待发布列表已更新');}
     catch(e){fail(e);}finally{setBusy(false);}

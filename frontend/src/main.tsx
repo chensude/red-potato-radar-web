@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import MobilePublish from './MobilePublish';
+import { ConfirmDialogHost } from './ConfirmDialog';
 import './style.css';
 import './enhancements.css';
 import './selection.css';
@@ -13,4 +14,6 @@ import './dashboard.css';
 import './workflow.css';
 import './opportunities.css';
 import './workbench-v2.css';
-createRoot(document.getElementById('root')!).render(window.location.pathname.replace(/\/$/,'')==='/publish'?<MobilePublish/>:<App/>);
+import './confirm-dialog.css';
+const RootView=window.location.pathname.replace(/\/$/,'')==='/publish'?MobilePublish:App;
+createRoot(document.getElementById('root')!).render(<><RootView/><ConfirmDialogHost/></>);

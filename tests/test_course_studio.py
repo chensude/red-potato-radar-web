@@ -70,12 +70,35 @@ class CourseTests(unittest.TestCase):
         self.finished();self.job('companions');self.job('packaging')
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
-            self.assertIn('商品课件.pptx',z.namelist());self.assertIn('逐页讲稿.docx',z.namelist())
+            self.assertIn('商品课件.pptx',z.namelist());self.assertIn('教学设计.docx',z.namelist());self.assertIn('逐页讲稿.docx',z.namelist())
+            listing=z.read('商品说明.txt').decode();self.assertIn('商品标题',listing);self.assertIn('实际商品说明',listing)
             with zipfile.ZipFile(io.BytesIO(z.read('商品课件.pptx'))) as ppt:
                 self.assertEqual(sum(x.startswith('ppt/media/') for x in ppt.namelist()),2)
                 self.assertEqual(ppt.read('ppt/media/image1.png'),self.s.asset(self.p['pages'][0]['image_id'])['data'])
             self.assertTrue(z.read('商品课件.pdf').startswith(b'%PDF'))
+        word=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'companion','companion':'lesson_plan'})
+        self.assertEqual(word['filename'],'教学设计.docx');self.assertEqual(word['mime'],'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(word['data']))) as doc:
+            self.assertIn('word/document.xml',doc.namelist());self.assertIn('教案',doc.read('word/document.xml').decode())
         self.assertEqual(Client.submits,3)
+    def test_companion_word_download_only_requires_confirmed_outline(self):
+        self.brief();self.job('outline')
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':self.p['pages'],'outline_confirmed':True})
+        self.assertFalse(self.p['master_confirmed'])
+        with patch('radar.course_studio.threading.Thread'):
+            started=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'companions'})
+        self.s.run(started['job']['id']);self.p=self.s.get(self.p['id'])
+        word=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'companion','companion':'lesson_plan'})
+        self.assertEqual(word['filename'],'教学设计.docx')
+        with self.assertRaisesRegex(ValueError,'画风'):
+            self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+    def test_brief_change_invalidates_old_companions_and_listing_copy(self):
+        self.brief();self.job('outline')
+        self.p.update(companions={'lesson_plan':'旧教案','script':'旧讲稿'},packaging={'title':'旧标题','description':'旧详情'})
+        self.p=self.s.write(self.p)
+        brief={**self.p['brief'],'title':'修改后的主题'}
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'brief':brief})
+        self.assertNotIn('companions',self.p);self.assertNotIn('packaging',self.p)
     def test_notes_use_actual_pages_and_scene(self):
         self.finished()
         self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'pages':[1,2],'mode':'classroom'})
@@ -187,8 +210,15 @@ class CourseTests(unittest.TestCase):
         self.assertEqual([p['id'] for p in result['projects']],[newer['id'],older['id']])
         for summary in result['projects']:
             full=expected[summary['id']]
-            expected_summary={k:full.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')}
+            expected_summary={k:full.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','job')}
+            expected_summary['pages']=[{
+                'number':page.get('number',index+1),'title':'','body':'',
+                'scene':'1' if page.get('scene') else '',
+                'composition':'1' if page.get('composition') else '',
+                'image_id':page.get('image_id','')
+            } for index,page in enumerate(full.get('pages',[]))]
             expected_summary['note_count']=len(full.get('notes',[]))
+            expected_summary['note_titles']=[note.get('title','') for note in full.get('notes',[]) if isinstance(note,dict) and note.get('title')]
             self.assertEqual(summary,expected_summary)
         self.assertEqual(result['projects'][1]['job']['message'],'最新任务')
 

@@ -4,16 +4,39 @@ export type ResearchCoverage = {searched:number;selected:number;completed:number
 export const discoveryCategories = ['全部方向','教师教育','亲子手工','职场办公','生活指南'] as const;
 export type DiscoveryCategory = typeof discoveryCategories[number];
 export type CoverCandidate = {url:string;kind:'note'|'product';source_id:string};
+export type DirectionVisual = {src:string;tone:'sage'|'blue'|'peach'|'sand'|'lilac'|'mint'};
 
-/** Reuse local AI art only as clearly labelled illustration, never market evidence. */
-export function directionIllustration(title:string):string {
-  const slug=/研学|自然观察|旅行|旅游|户外|路线/.test(title)?'family-study'
-    :/家长会/.test(title)?'parent-meeting'
-    :/手抄报|立体|手工|折纸/.test(title)?'paper-craft'
-    :/班主任|班级管理|工作手册/.test(title)?'teacher-handbook'
-    :/面试|职场|简历|办公/.test(title)?'interview-cards'
-    :'classroom-decor';
-  return '/starter-covers/'+slug+'.webp';
+const visualTones:DirectionVisual['tone'][]=['sage','blue','peach','sand','lilac','mint'];
+const allVisuals=['parent-meeting','classroom-decor','paper-craft','teacher-handbook','interview-cards','family-study'];
+
+function stableVisualIndex(value:string,length:number):number {
+  let hash=2166136261;
+  for(const character of value){hash^=character.codePointAt(0)||0;hash=Math.imul(hash,16777619);}
+  return (hash>>>0)%length;
+}
+
+/**
+ * Pick a stable local illustration for each direction. Strong topic matches stay
+ * recognisable; broad topics rotate through a relevant pool so a research grid
+ * never looks like several copies of the same product.
+ */
+export function directionVisual(title:string,identity=''):DirectionVisual {
+  const key=(identity||title)+'|'+title;
+  let pool:string[];
+  if(/家长会/.test(title))pool=['parent-meeting'];
+  else if(/研学|自然观察|旅行|旅游|户外|路线/.test(title))pool=['family-study'];
+  else if(/手抄报|立体|手工|折纸|捏捏|黏土|手作/.test(title))pool=['paper-craft'];
+  else if(/教室|环创|布置/.test(title))pool=['classroom-decor'];
+  else if(/面试|职场|简历|办公/.test(title))pool=['interview-cards'];
+  else if(/班主任|班级管理|教师|课件|教学|学生|小学|初中|幼儿园/.test(title))pool=['teacher-handbook','classroom-decor','parent-meeting','family-study'];
+  else pool=allVisuals;
+  const slug=pool[stableVisualIndex(key,pool.length)];
+  return {src:'/starter-covers/'+slug+'.webp',tone:visualTones[stableVisualIndex(key+'|tone',visualTones.length)]};
+}
+
+/** Backwards-compatible path helper used by existing callers and tests. */
+export function directionIllustration(title:string,identity=''):string {
+  return directionVisual(title,identity).src;
 }
 
 export function coverOptions(src?:string|null,candidates:CoverCandidate[]=[]):CoverCandidate[] {

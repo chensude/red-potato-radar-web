@@ -15,16 +15,17 @@ const children=node=>Array.isArray(node)?node.flatMap(children):node&&typeof nod
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.props?.children):typeof node==='string'?node:'';
 
 function mount({opportunities=[]}={}){
-  let cursor=0,pending=true,tree,unmounted=false;const slots=[],effects=[],requests=[],navigations=[];
+  let cursor=0,pending=true,tree,unmounted=false;const slots=[],effects=[],requests=[],navigations=[],guards=new Set();
   const created=deferred(),submitted=deferred(),window=new EventTarget();
-  window.confirm=()=>true;window.setTimeout=()=>1;window.clearTimeout=()=>{};
-  const canNavigate=()=>window.dispatchEvent(new Event('radar-before-navigate',{cancelable:true}));
+  window.setTimeout=()=>1;window.clearTimeout=()=>{};
+  const registerNavigationGuard=read=>{guards.add(read);return()=>guards.delete(read);};
+  const canNavigate=()=>![...guards].some(read=>{const state=read();return state.busy||state.dirty;});
   const useState=initial=>{const index=cursor++;if(!(index in slots))slots[index]=typeof initial==='function'?initial():initial;return[slots[index],value=>{const next=typeof value==='function'?value(slots[index]):value;if(!Object.is(next,slots[index])){slots[index]=next;pending=true;}}];};
   const useRef=initial=>{const index=cursor++;if(!(index in slots))slots[index]={current:initial};return slots[index];};
   const useEffect=(run,deps)=>{const index=cursor++,old=slots[index];if(!old||!deps||deps.some((value,i)=>!Object.is(value,old.deps?.[i])))effects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:run()};});};
   const useMemo=(run,deps)=>{const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))slots[index]={deps,value:run()};return slots[index].value;};
   const icons=Object.fromEntries(source.match(/import \{ (.+) \} from 'lucide-react'/)[1].split(',').map(name=>[name.trim(),name.trim()]));
-  const context=vm.createContext({...helpers,...icons,window,Event,console,useState,useRef,useEffect,useMemo,
+  const context=vm.createContext({...helpers,...icons,window,Event,console,useState,useRef,useEffect,useMemo,registerNavigationGuard,
     React:{createElement:(type,props,...nodes)=>({type,props:{...props,children:nodes}}),Fragment:'fragment'},Modal:'dialog',
     api:(path,body)=>{requests.push({path,body});if(path==='/opportunities/create')return created.promise;if(path==='/opportunities/research')return submitted.promise;return Promise.resolve(path.includes('jobs')?{jobs:[]}:{opportunities:opportunities.filter(item=>item.status===path.split('status=')[1])});},
     dateTime:value=>value,money:value=>value,num:value=>value,

@@ -27,6 +27,7 @@ function render(status){
   const context=vm.createContext({
     React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     LoaderCircle:'LoaderCircle',
+    promptAction:async()=> 'provider-task-1',
   });
   vm.runInContext(compiled,context);
   const tree=context.CourseJobBar({
@@ -51,11 +52,23 @@ test('running jobs show progress and a stop button',async()=>{
   const app=render('running');
   assert.ok(app.status);
   assert.match(text(app.status),/正在生成页面/);
+  assert.match(text(app.status),/已完成 2 张/);
+  assert.doesNotMatch(text(app.status),/制作进度会自动保存/);
+  assert.doesNotMatch(text(app.status),/服务器|Image 2\.5|模型/);
   const stop=app.button('停止后续生成');
   assert.ok(stop);
   stop.props.onClick();
   await new Promise(setImmediate);
   assert.deepEqual(app.calls.map(call=>[call.path,call.data.job_id]),[['cancel','job-1']]);
+});
+
+test('unknown jobs use the in-app task prompt and resume the existing task',async()=>{
+  const app=render('unknown');
+  const fill=app.button('填写原任务编号');
+  assert.ok(fill);
+  fill.props.onClick();
+  await new Promise(setImmediate);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.calls)),[{path:'resume',data:{job_id:'job-1',task_id:'provider-task-1'}}]);
 });
 
 test('paused jobs show resume and stop buttons',async()=>{

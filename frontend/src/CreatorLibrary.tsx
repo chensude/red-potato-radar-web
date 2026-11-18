@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowUpRight, Bookmark, Check, CircleUserRound, ExternalLink, Pencil, Plus, RefreshCw, Search, Smartphone, Star, Store, Trash2, UsersRound } from 'lucide-react';
 import { api, dateTime } from './api';
 import { Empty, Modal } from './components';
+import { confirmAction } from './ConfirmDialog';
 import type { CreatorProfile, Shop } from './types';
 import { PhoneEntry } from './PendingNotes';
 import type { Source } from './NoteCollectionShared';
@@ -44,9 +45,9 @@ function ProfileEditor({kind, profile, accounts, shops, close, saved}: {
     }catch(e){setError(e instanceof Error?e.message:String(e));}
     finally{setIdentifying(false);}
   }
-  function cancel() {
+  async function cancel() {
     if(working)return;
-    if((password||JSON.stringify(draft)!==JSON.stringify(draftOf(profile)))&&!window.confirm('还有未保存的修改，确认关闭？'))return;
+    if((password||JSON.stringify(draft)!==JSON.stringify(draftOf(profile)))&&!await confirmAction('当前资料还有未保存的修改，关闭后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃修改',tone:'danger'}))return;
     close();
   }
   async function submit() {
@@ -138,7 +139,7 @@ export default function CreatorLibrary({kind,admin,report,notify,showProducts,sh
     catch(e){report(e);refresh();}finally{setPending(null);}
   }
   async function remove(profile:CreatorProfile) {
-    if(pending!==null||!window.confirm(`确认删除“${profile.name}”的资料？${owned?'手机登录将失效，该账号的笔记会保留在待发布列表，需要重新分配。':''}`))return;
+    if(pending!==null||!await confirmAction(`“${profile.name}”的资料将被永久删除。${owned?'手机登录将立即失效；已有笔记会保留在待发布列表，需要重新分配账号。':''}`,{title:owned?'删除发布账号？':'删除博主资料？',confirmLabel:'删除资料',tone:'danger'}))return;
     setPending(profile.id);
     try {await api(route(kind)+'-delete',{id:profile.id,expected_version:profile.version,confirm:true});setProfiles(old=>old.filter(p=>p.id!==profile.id));setDetails(null);notify('资料已删除');refresh();changed?.();}
     catch(e){report(e);refresh();}finally{setPending(null);}

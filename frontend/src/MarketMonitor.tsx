@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Activity, ArrowDown, ArrowUp, ArrowUpRight, Bell, BookOpen, ChartNoAxesCombined, Check, ChevronRight, CircleAlert, ExternalLink, Heart, ImageOff, MessageCircle, MoreHorizontal, Pause, Play, Plus, RefreshCw, Search, ShoppingBag, Star, Trash2, UsersRound, X } from 'lucide-react';
 import { api, dateTime, isAbortError, money, num } from './api';
 import { Modal } from './components';
+import { confirmAction, registerNavigationGuard } from './ConfirmDialog';
 import { NoteDetail } from './NoteCollectionShared';
 import type { Note, Source, State } from './NoteCollectionShared';
 import type { CreatorProfile, Point, Product, Series, Status } from './types';
@@ -63,9 +64,9 @@ function BloggerPanel({ admin, state, busy, report, notify, onNotes, onProducts,
   useEffect(() => {
     if (!editing) return;
     const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
-    const beforeNavigate = (event: Event) => { if (saving || !window.confirm('博主资料尚未保存，确认离开？')) event.preventDefault(); };
-    window.addEventListener('beforeunload', beforeUnload); window.addEventListener('radar-before-navigate', beforeNavigate);
-    return () => { window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('radar-before-navigate', beforeNavigate); };
+    const unregister = registerNavigationGuard(() => ({dirty:true,busy:saving,message:'博主资料尚未保存，离开后这些修改会丢失。'}));
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => { window.removeEventListener('beforeunload', beforeUnload); unregister(); };
   }, [editing, saving]);
   useEffect(() => { let alive = true; const controller = new AbortController(); setLoading(true); api<{ profiles: CreatorProfile[] }>('/bloggers', undefined, { signal: controller.signal }).then(result => { if (alive) { setProfiles(result.profiles); setError(''); } }).catch(e => { if (alive && !isAbortError(e)) setError(errorText(e)); }).finally(() => { if (alive) setLoading(false); }); return () => { alive = false; controller.abort(); }; }, [revision]);
   const filtered = profiles.filter(profile => [profile.name, profile.niche, profile.shop_name, profile.notes].join(' ').toLowerCase().includes(search.toLowerCase()));
@@ -78,9 +79,9 @@ function BloggerPanel({ admin, state, busy, report, notify, onNotes, onProducts,
     } catch (e) { setFormError(errorText(e)); } finally { setSaving(false); }
   }
   async function resolve() { if (!editing || saving) return; setSaving(true); setFormError(''); try { const result = await api<{ profile_url: string; name: string }>('/bloggers-resolve', { profile_url: editing.profile_url || '' }); setEditing(previous => previous ? { ...previous, profile_url: result.profile_url, name: previous.name || result.name } : previous); } catch (e) { setFormError(errorText(e)); } finally { setSaving(false); } }
-  async function remove(profile: CreatorProfile) { if (!window.confirm(`删除“${profile.name}”的博主资料？`)) return; try { await api('/bloggers-delete', { id: profile.id, expected_version: profile.version, confirm: true }); setRevision(value => value + 1); changed(); notify('博主资料已删除'); } catch (e) { report(e); } }
+  async function remove(profile: CreatorProfile) { if (!await confirmAction(`“${profile.name}”的博主资料将被永久删除。`,{title:'删除博主资料？',confirmLabel:'删除资料',tone:'danger'})) return; try { await api('/bloggers-delete', { id: profile.id, expected_version: profile.version, confirm: true }); setRevision(value => value + 1); changed(); notify('博主资料已删除'); } catch (e) { report(e); } }
   function edit(profile: Partial<CreatorProfile>) { setFormError(''); setEditing(profile); }
-  function closeEditor() { if (saving) return; if (!window.confirm('关闭编辑？未保存的修改将丢失。')) return; setEditing(null); }
+  async function closeEditor() { if (saving) return; if (!await confirmAction('当前博主资料尚未保存，关闭后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃修改',tone:'danger'})) return; setEditing(null); }
   return <section className="mm-panel mm-bloggers">
     <div className="mm-panel-toolbar"><div><h2>关注的博主 <span>{profiles.length}</span></h2></div><div className="mm-controls"><label className="mm-search"><Search size={16} /><input aria-label="搜索关注的博主" placeholder="搜索博主、赛道或店铺" value={search} onChange={e => setSearch(e.target.value)} /></label>{admin && <button className="mm-primary" onClick={() => edit({})}><Plus size={16} />添加博主</button>}</div></div>
     {error ? <div className="mm-empty mm-error" role="alert">{error}<button onClick={() => setRevision(value => value + 1)}>重试</button></div> : loading ? <div className="mm-empty" role="status">正在读取博主</div> : !filtered.length ? <div className="mm-empty"><UsersRound size={34} /><h3>{profiles.length ? '没有找到这个博主' : '跟踪你真正关心的同行'}</h3><p>{profiles.length ? '试试其他名称或赛道' : '添加主页，集中看新笔记和互动变化。'}</p>{admin && !profiles.length && <button className="mm-primary" onClick={() => edit({})}>添加第一个博主</button>}</div> : <div className="mm-blogger-grid">{filtered.map(profile => { const source = state?.sources.find(item => item.kind === 'blogger' && item.profile_id === profile.id); return <article className="mm-blogger" key={profile.id}><div className="mm-blogger-head"><span className="mm-avatar">{profile.name.slice(0, 1)}</span><div><h3>{profile.name}</h3><span>{profile.niche || '未设置赛道'}</span></div>{!!profile.is_focus && <Star size={17} fill="currentColor" className="mm-star" />}</div>{profile.notes && <p className="mm-blogger-reason">{profile.notes}</p>}<div className="mm-blogger-facts"><span>已保存笔记 <b>{num(source?.note_count)}</b></span><span className={profile.status === 'active' ? 'mm-positive' : 'mm-muted'}>{profile.status === 'active' ? '关注中' : '已暂停'}</span></div>{profile.shop_name && <button className="mm-text mm-shop-link" onClick={() => onProducts(profile.shop_name)}><ShoppingBag size={14} />{profile.shop_name}<ChevronRight size={14} /></button>}<div className="mm-blogger-follow"><label><input type="checkbox" checked={!!source?.enabled && profile.status === 'active'} disabled={!admin || busy || !source || profile.status !== 'active'} onChange={e => source && onToggle(source, e.target.checked)} />参与更新</label>{profile.profile_url && <a href={profile.profile_url} target="_blank" rel="noopener noreferrer" aria-label={'打开 ' + profile.name + ' 的主页'}><ExternalLink size={15} /></a>}</div><div className="mm-blogger-footer"><button className="mm-outline" onClick={() => onNotes(profile)}>查看笔记<ArrowUpRight size={14} /></button>{admin && <details className="mm-more"><summary aria-label={'更多操作：' + profile.name}><MoreHorizontal size={18} /></summary><div><button onClick={() => edit(profile)}>编辑资料</button><button className="mm-danger" onClick={() => void remove(profile)}>删除资料</button></div></details>}</div></article>; })}</div>}
@@ -142,7 +143,7 @@ export default function MarketMonitor(props: Props) {
   async function toggleFocus(product: Product) { if (focusBusy) return; setFocusBusy(product.id); try { await api('/research', { id: product.id, research_status: product.research_status || 'observing', research_note: product.research_note || '', is_focus: !product.is_focus }); refresh(); } catch (e) { report(e); } finally { setFocusBusy(''); } }
   async function updateNotes() {
     if (noteBusy || state?.active) return;
-    if (!window.confirm(`更新已启用博主的笔记，将调用采集接口${state?.config?.request_limit ? `，本轮最多 ${state.config.request_limit} 次请求` : ''}，费用由接口服务商收取。继续？`)) return;
+    if (!await confirmAction(`将调用采集接口更新已启用博主的笔记${state?.config?.request_limit ? `，本轮最多 ${state.config.request_limit} 次请求` : ''}。费用由接口服务商收取。`,{title:'开始付费采集？',confirmLabel:'开始更新',tone:'warning'})) return;
     setNoteBusy(true); try { await api('/xhs/collect', { mode: 'blogger' }); await loadState(); notify('笔记更新已开始'); } catch (e) { report(e); } finally { setNoteBusy(false); }
   }
   async function toggleSource(source: Source, value: boolean) { if (noteBusy || state?.active) return; setNoteBusy(true); try { await api('/xhs/source-save', { id: source.id, enabled: value }); await loadState(); } catch (e) { report(e); } finally { setNoteBusy(false); } }

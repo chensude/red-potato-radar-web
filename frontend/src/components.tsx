@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { NotebookPen, X } from 'lucide-react';
 import type { Point } from './types';
@@ -7,10 +7,11 @@ import { money, num } from './api';
 export function Empty({title='暂无数据', text='数据将在成功采集后显示。', children}: {title?: string; text?: string; children?: ReactNode}) {
   return <div className="empty"><div className="empty-symbol"><NotebookPen size={29}/></div><h3>{title}</h3><p>{text}</p>{children}</div>;
 }
-export function Modal({title, close, children, compact=false}: {title: string; close: () => void; children: ReactNode;compact?:boolean}) {
+export function Modal({title, close, children, compact=false, alert=false, describedBy}: {title: string; close: () => void; children: ReactNode;compact?:boolean;alert?:boolean;describedBy?:string}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog className={compact?'daily-editor-modal':undefined} ref={ref} onCancel={e => { e.preventDefault(); close(); }} onClick={e => {if(e.target===ref.current) close();}}><div className="modal-head"><h2>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭"><X size={20}/></button></div><div id="modal-body">{children}</div></dialog>;
+  const titleId=useId();
+  useEffect(() => { const previous=document.activeElement as HTMLElement|null,dialog=ref.current;dialog?.showModal();requestAnimationFrame(()=>dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus());return()=>{if(dialog?.open)dialog.close();if(previous?.isConnected)previous.focus();}; }, []);
+  return <dialog className={compact?'daily-editor-modal':undefined} ref={ref} role={alert?'alertdialog':undefined} aria-labelledby={titleId} aria-describedby={describedBy} onCancel={e => { e.preventDefault(); close(); }} onClick={e => {if(e.target===ref.current) close();}}><div className="modal-head"><h2 id={titleId}>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭"><X size={20}/></button></div><div className="modal-body">{children}</div></dialog>;
 }
 export function Badge({value}: {value: string}) {
   const cls = value==='正常'||value==='成功' ? 'green' : value==='异常'||value.includes('下架') ? 'red' : value==='超上限' ? 'gold' : '';

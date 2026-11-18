@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, ImagePlus, Pencil, Plus, Search, Smartphone, Trash2, X } from 'lucide-react';
 import { api, dateTime } from './api';
 import { Empty, Modal } from './components';
+import { confirmAction } from './ConfirmDialog';
 import { copyText, phoneUrl } from './publishingHelpers';
 import PublishFeedbackEditor, { FeedbackSummary } from './PublishFeedbackEditor';
 import { usePublishingGuard } from './usePublishingGuard';
@@ -48,7 +49,7 @@ function NoteEditor({note,seed,accounts,directions,directionError,close,saved}:{
   const changed=JSON.stringify({title,body,comment,copyText,account,images,opportunity})!==baseline.current;
   const guard=usePublishingGuard(changed,busy,'笔记还未保存，确认离开？');
   const target=accounts.find(a=>String(a.id)===account);
-  function cancel(){if(busy)return;if(changed&&!window.confirm('还有未保存的笔记，确认关闭？'))return;guard.release();close();}
+  async function cancel(){if(busy)return;if(changed&&!await confirmAction('当前笔记还有未保存的修改，关闭后这些修改会丢失。',{title:'放弃未保存的笔记？',confirmLabel:'放弃修改',tone:'danger'}))return;guard.release();close();}
   async function upload(files:FileList|null){
     if(!files?.length||busy)return;
     const selected=Array.from(files);
@@ -126,7 +127,12 @@ export default function PendingNotes({admin,notify,report,initialOpportunityId,i
   function showDirection(id:string){setDetail(null);openOpportunity?.(id);}
   async function change(note:PublishNote,remove=false){
     const target=note.status==='pending'?'published':'pending';
-    if(!window.confirm(remove?'确认删除这篇笔记和图片？':target==='published'?'确认已经在小红书发布了这篇笔记？':'恢复待发布后，对应手机会再次看到这篇笔记，确认恢复？'))return;
+    const confirmed=remove
+      ?await confirmAction('这篇笔记及其图片将被永久删除。',{title:'删除这篇笔记？',confirmLabel:'删除笔记',tone:'danger'})
+      :target==='published'
+        ?await confirmAction('请确认这篇笔记已经在小红书发布。这里只记录发布状态。',{title:'标记为已发布？',confirmLabel:'确认已发布'})
+        :await confirmAction('恢复后，对应账号的手机发布页会再次显示这篇笔记。',{title:'恢复为待发布？',confirmLabel:'恢复待发布',tone:'warning'});
+    if(!confirmed)return;
     setBusy(true);
     try{
       const result=await api<{note?:PublishNote}>(remove?'/note-delete':'/note-state',{id:note.id,expected_version:note.version,status:target,confirm:true});

@@ -3,6 +3,7 @@ import { Copy, Save, Trash2, UserPlus } from 'lucide-react';
 import { api, dateTime, num } from './api';
 import type { Settings, Shop, Member, Job, Status } from './types';
 import { Modal } from './components';
+import { confirmAction } from './ConfirmDialog';
 import { CollectorSettings } from './NoteCollectionShared';
 import type { Config, State } from './NoteCollectionShared';
 import { AISettings } from './ResearchView';
@@ -21,7 +22,8 @@ export default function SettingsView({report,notify,startJob,userId,admin,status
   async function save(){if(!cfg)return;setBusy(true);try{await api('/settings',{...cfg,wecom_webhook:webhook,clear_webhook:clearWebhook});setWebhook('');setClearWebhook(false);await load();notify('设置已保存');}catch(e){report(e);}finally{setBusy(false);}}
   async function action(path:string,body:object={}){try{startJob(await api<Job>(path,body));}catch(e){report(e);}}
   async function addMember(form:HTMLFormElement){setBusy(true);try{const f=new FormData(form);await api('/users-create',{username:f.get('username'),password:f.get('password'),role:f.get('role')});setNewUser(false);await load();notify('成员已创建');}catch(e){report(e);}finally{setBusy(false);}}
-  async function remove(u:Member){if(!window.confirm(`确认删除成员“${u.username}”？其现有登录将立即失效。`))return;try{await api('/users-delete',{id:u.id,confirm:true});setUsers(all=>all.filter(x=>x.id!==u.id));notify('成员已删除');}catch(e){report(e);}}
+  async function remove(u:Member){if(!await confirmAction(`成员“${u.username}”将被永久删除，其现有登录会立即失效。`,{title:'删除团队成员？',confirmLabel:'删除成员',tone:'danger'}))return;try{await api('/users-delete',{id:u.id,confirm:true});setUsers(all=>all.filter(x=>x.id!==u.id));notify('成员已删除');}catch(e){report(e);}}
+  async function cleanup(){if(!await confirmAction('将清理90天前的快照和30天前的日志；每个商品只保留一条更早基线。操作无法撤销。',{title:'清理历史数据？',confirmLabel:'确认清理',tone:'danger'}))return;await action('/cleanup',{confirm:true});}
   async function copy(){if(!cfg)return;try{await navigator.clipboard.writeText(JSON.stringify(cfg.mcp,null,2));notify('配置已复制');}catch{notify('请选中下方配置手动复制');}}
   return <section className="settings-hub" aria-label="设置">
     {admin&&<div className="settings-section-tabs" role="tablist" aria-label="设置分类">{sections.map(([id,label])=><button role="tab" aria-selected={pane===id} key={id} disabled={busy} onClick={()=>setPane(id)}>{label}</button>)}</div>}
@@ -43,7 +45,7 @@ export default function SettingsView({report,notify,startJob,userId,admin,status
       {pane==='maintenance'&&<div className="card"><h3>运行与数据</h3><dl className="maintenance-stats"><div><dt>已保存快照</dt><dd>{num(status?.usage.snapshots)}</dd></div><div><dt>数据占用</dt><dd>{status?(status.usage.bytes/1048576).toFixed(2)+' MB':'—'}</dd></div><div><dt>下次商品采集</dt><dd>{dateTime(status?.next_run)}</dd></div></dl><button onClick={()=>navigate('logs')}>查看运行日志</button>
         {admin&&<><details><summary>历史商品数据</summary><div className="toolbar"><button onClick={()=>navigate('shops')}>店铺汇总</button><button onClick={()=>navigate('failed')}>失败记录</button><button onClick={()=>navigate('delisted')}>下架档案</button></div></details>
         <details><summary>只读 MCP 配置</summary><pre>{JSON.stringify(cfg?.mcp||{},null,2)}</pre><button onClick={()=>void copy()}><Copy size={14}/>复制配置</button></details>
-        <details><summary>清理历史数据</summary><p>保留最近90天快照及每个商品的一条更早基线，日志保留30天。</p><button className="danger" onClick={()=>{if(window.confirm('确认清理90天前的快照和30天前的日志？每个商品会保留一条较早基线，操作无法撤销。'))void action('/cleanup',{confirm:true});}}>清理历史数据</button></details></>}
+        <details><summary>清理历史数据</summary><p>保留最近90天快照及每个商品的一条更早基线，日志保留30天。</p><button className="danger" onClick={()=>void cleanup()}>清理历史数据</button></details></>}
       </div>}
     </div>
     <details className="card settings-help"><summary>使用帮助</summary><p>商品笔记采用搜索流方法，每篇围绕一个搜索需求匹配真实商品页。课程默认8篇，工作台按使用需要调整为4篇。</p><p>保存时自动校验标题、正文与标签；导出时再次检查，有问题会提示对应篇目。</p><a href="https://scys.com/activity/10226/course/197?chapterId=14081" target="_blank" rel="noreferrer">航海图文制作教程 ↗</a></details>

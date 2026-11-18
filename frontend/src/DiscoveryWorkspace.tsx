@@ -4,7 +4,7 @@ import { api, dateTime, money, num } from './api';
 import { Modal } from './components';
 import { usePublishingGuard } from './usePublishingGuard';
 import type { Opportunity, OpportunityDetail, OpportunityStage } from './opportunityTypes';
-import { coverOptions, directionIllustration, discoveryCategories, discoverySeeds, inferDiscoveryCategory, isActiveResearch, researchCoverageText, safeImageUrl, safeNoteUrl, sourceAuthorCount, summarizeDemand } from './discoveryWorkspaceHelpers';
+import { coverOptions, directionVisual, discoveryCategories, discoverySeeds, inferDiscoveryCategory, isActiveResearch, researchCoverageText, safeImageUrl, safeNoteUrl, sourceAuthorCount, summarizeDemand } from './discoveryWorkspaceHelpers';
 import type { CoverCandidate, DiscoveryCategory, ResearchCoverage } from './discoveryWorkspaceHelpers';
 import './discovery-workspace.css';
 
@@ -24,18 +24,18 @@ type Confirmation={value:string;mode:'keyword'|'link';id?:string};
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
 const statusText:Record<OpportunityStage,string>={candidate:'研究中',approved:'持续关注',archived:'暂不考虑'};
 
-function Cover({src,candidates,title,small=false,illustration}:{
-  src?:string|null;candidates?:CoverCandidate[];title:string;small?:boolean;illustration?:string;
+function Cover({src,candidates,title,small=false,illustration,illustrationTone}:{
+  src?:string|null;candidates?:CoverCandidate[];title:string;small?:boolean;illustration?:string;illustrationTone?:string;
 }){
   const options=coverOptions(src,candidates),signature=JSON.stringify(options);
   const [state,setState]=useState({signature:'',attempt:0,loaded:false}),[artFailed,setArtFailed]=useState(false);
   const {attempt,loaded}=state.signature===signature?state:{attempt:0,loaded:false};
   useEffect(()=>setArtFailed(false),[illustration]);
   const current=options[attempt],showArt=!!illustration&&!artFailed&&!loaded;
-  return <div className={'dw-cover'+(small?' dw-cover-small':'')+(illustration?' dw-direction-cover':'')}>
+  return <div className={'dw-cover'+(small?' dw-cover-small':'')+(illustration?' dw-direction-cover dw-fallback-'+illustrationTone:'')+(showArt?' is-fallback':'')}>
     {!loaded&&(showArt?<>
       <img className="dw-cover-illustration" src={illustration} alt={title+'方向示意，非来源图片'} loading="lazy" onError={()=>setArtFailed(true)}/>
-      {!small&&<span className="dw-cover-origin" title="本地AI场景示意，不代表实际商品、来源笔记或市场证据">方向示意</span>}
+      {!small&&<><span className="dw-cover-origin" title="本地示意图，不代表实际商品或来源笔记">示意图</span><strong className="dw-fallback-keyword">{title}</strong></>}
     </>:<div className="dw-cover-empty"><FileImage size={small?20:32}/>{!small&&<><strong>{title}</strong><span>来源封面待补</span></>}</div>)}
     {current&&<img key={signature+':'+attempt} className={'dw-cover-source'+(loaded?' is-loaded':'')} src={current.url} alt={title} aria-hidden={!loaded} loading="lazy" referrerPolicy="no-referrer" onLoad={()=>setState({signature,attempt,loaded:true})} onError={()=>setState({signature,attempt:attempt+1,loaded:false})}/>}
     {loaded&&current?.kind==='product'&&!small&&<span className="dw-cover-origin">对标商品</span>}
@@ -185,7 +185,7 @@ export default function DiscoveryWorkspace(props:Props){
       {confirmation.mode==='link'&&<div className="dw-confirm-link">{confirmation.value}</div>}
       <p>{confirmation.mode==='link'?'读取笔记和最多 100 条公开评论，整理需求依据。':'搜索最多 20 篇笔记，自动选择最多 4 篇，分析评论并汇总结论。'}</p>
       {confirmation.mode==='keyword'&&<div className="dw-selection-rule"><strong>怎么选样本？</strong><span><Check size={14}/>先看与关键词是否相关</span><span><Check size={14}/>优先不同作者，避免单一来源</span><span><Check size={14}/>再看评论量与互动表现</span></div>}
-      <div className="dw-cost"><span>本轮上限</span><strong>{confirmation.mode==='link'?'4 次数据请求 + 1 次 AI':'18 次数据请求 + 1 次 AI'}</strong><small>使用已配置的 TikHub / APIMart，按服务商计费。</small></div>
+      <div className="dw-cost"><span>研究范围</span><strong>{confirmation.mode==='link'?'这篇笔记与公开评论':'最多 20 篇相关笔记'}</strong><small>开始后可离开页面，完成后会自动保存结果。</small></div>
       {actionError&&<p className="dw-error" role="alert">{actionError}</p>}
       <div className="dw-confirm-actions"><button onClick={()=>setConfirmation(null)} disabled={busy}>暂不开始</button><button className="dw-primary" onClick={()=>void startResearch()} disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>}确认研究</button></div>
     </div>
@@ -228,10 +228,10 @@ export default function DiscoveryWorkspace(props:Props){
       <div className="dw-section-heading"><h2>{view==='starters'?'参考方向':view==='archived'?'暂不考虑':'我的研究'}</h2><span>{view==='starters'?'预设示例 · 尚未验证':visibleDirections.length+' 个方向'}</span></div>
       {loading?<div className="dw-state"><LoaderCircle className="spin" size={25}/><p>正在读取…</p></div>:loadError?<div className="dw-state"><p className="dw-error" role="alert">{loadError}</p><button onClick={()=>setRevision(value=>value+1)}>重试</button></div>:view==='starters'?<div className="dw-card-grid">{starters.map(seed=><article key={seed.title} className="dw-direction-card dw-starter-card">
         <StarterArt title={seed.title} format={seed.format} tone={seed.tone}/><div className="dw-direction-body"><div className="dw-card-title"><h3>{seed.title}</h3><span className="dw-tag">{seed.category}</span></div><p>{seed.scene}</p><div className="dw-card-footer"><span className="dw-tag dw-tag-neutral">预设示例</span><button className="dw-small-button" disabled={!admin||blocked} onClick={()=>{setInput(seed.title);askResearch(seed.title);}}>研究这个<ArrowRight size={13}/></button></div></div>
-      </article>)}</div>:visibleDirections.length?<div className="dw-card-grid">{visibleDirections.map(item=><article key={item.id} className="dw-direction-card">
-        <button className="dw-cover-link" onClick={()=>props.onOpenResearch(item.id)} aria-label={'查看 '+item.title+' 的研究'}><Cover src={item.cover} candidates={item.cover_candidates} illustration={directionIllustration(item.title)} title={item.title}/></button>
+      </article>)}</div>:visibleDirections.length?<div className="dw-card-grid">{visibleDirections.map(item=>{const visual=directionVisual(item.title,item.id);return <article key={item.id} className="dw-direction-card">
+        <button className="dw-cover-link" onClick={()=>props.onOpenResearch(item.id)} aria-label={'查看 '+item.title+' 的研究'}><Cover src={item.cover} candidates={item.cover_candidates} illustration={visual.src} illustrationTone={visual.tone} title={item.title}/></button>
         <div className="dw-direction-body"><div className="dw-card-title"><h3>{item.title}</h3><span className="dw-tag">{inferDiscoveryCategory(item.title)}</span></div><p>{item.plan?.audience||item.target_audience||'待确认使用人群'}</p><div className="dw-card-evidence"><BookOpen size={13}/>{item.source_count} 篇来源<span>·</span><MessageCircle size={13}/>{item.evidence_count} 条评论依据</div><div className="dw-card-footer"><span className={'dw-tag '+(item.status==='approved'?'dw-tag-green':'dw-tag-neutral')}>{statusText[item.status]}</span><button className="dw-small-button" onClick={()=>props.onOpenResearch(item.id)}>继续研究<ArrowRight size={13}/></button></div></div>
-      </article>)}</div>:<div className="dw-state"><Compass size={33}/><h3>{view==='archived'?'暂无记录':category==='全部方向'?'还没有研究记录':'该分类暂无研究'}</h3>{view!=='archived'&&<p>输入产品方向开始，或在「参考方向」里选一个示例。</p>}</div>}
+      </article>})}</div>:<div className="dw-state"><Compass size={33}/><h3>{view==='archived'?'暂无记录':category==='全部方向'?'还没有研究记录':'该分类暂无研究'}</h3>{view!=='archived'&&<p>输入产品方向开始，或在「参考方向」里选一个示例。</p>}</div>}
     </section>{confirmDialog}
   </div>;
 }

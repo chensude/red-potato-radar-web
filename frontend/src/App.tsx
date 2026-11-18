@@ -20,6 +20,7 @@ import DiscoveryWorkspace from './DiscoveryWorkspace';
 import MarketMonitor from './MarketMonitor';
 import { WorkspaceMemory, PagePosition, readRoute, routeHash } from './workspaceMemory';
 import type { WorkspaceRoute } from './workspaceMemory';
+import { confirmAction, confirmNavigation } from './ConfirmDialog';
 
 const ProductNotes = lazy(() => import('./ProductNotes'));
 const ProductProduction = lazy(() => import('./ProductProduction'));
@@ -42,7 +43,7 @@ export default function App(){
   const [user,setUser]=useState<User|null>(null);const [booted,setBooted]=useState(false);const [setup,setSetup]=useState(false);
   const [initialToken]=useState(()=>{const p=new URLSearchParams(location.hash.slice(1));const t=p.get('setup')||'';if(t)history.replaceState(null,'',location.pathname);return t;});
   const [route,setRoute]=useState<WorkspaceRoute>(readRoute);const tab=route.page;const [state,setState]=useState('active');const [products,setProducts]=useState<Product[]>([]);const [shops,setShops]=useState<Shop[]>([]);
-  const currentRoute=useRef(route);currentRoute.current=route;
+  const currentRoute=useRef(route),navigationSequence=useRef(0),historyIndex=useRef(typeof history.state?.__radarIndex==='number'?history.state.__radarIndex:0),restoringHistory=useRef(false);currentRoute.current=route;
   const [noteProfile,setNoteProfile]=useState<CreatorProfile|null>(null);
   const discoveryIntent=route.page==='discovery'&&route.word?{keyword:route.word,action:route.view==='products'?'products' as const:'trend' as const,opportunityId:route.opportunity}:null;
   const [settingsSection,setSettingsSection]=useState<SettingsSection>('notes');
@@ -91,18 +92,38 @@ export default function App(){
     const run=async(initial=false)=>{try{await load();if(alive)setLoadError('');}catch(e){if(alive&&!isAbortError(e)){setLoadError(e instanceof Error?e.message:String(e));report(e);}}finally{if(alive&&initial)setLoading(false);if(alive&&tab==='home')timer=window.setTimeout(()=>void run(),30000);}};
     void run(true);return()=>{alive=false;if(timer!==undefined)window.clearTimeout(timer);controller.abort();};
   },[user?.id,tab,state,revision,level]);
-  useEffect(()=>{const changed=()=>{const next=readRoute();if(routeHash(next)===routeHash(currentRoute.current))return;if(!window.dispatchEvent(new Event('radar-before-navigate',{cancelable:true}))){history.pushState(null,'',routeHash(currentRoute.current));return;}currentRoute.current=next;setRoute(next);setDialog(null);setSelected(new Set());};window.addEventListener('hashchange',changed);window.addEventListener('popstate',changed);return()=>{window.removeEventListener('hashchange',changed);window.removeEventListener('popstate',changed);};},[]);
+  useEffect(()=>{
+    const state=history.state&&typeof history.state==='object'?history.state:{};
+    if(typeof state.__radarIndex!=='number')history.replaceState({...state,__radarIndex:historyIndex.current},'',location.href);
+    const changed=()=>{
+      const next=readRoute(),nextHash=routeHash(next),currentHash=routeHash(currentRoute.current);
+      if(restoringHistory.current){restoringHistory.current=false;return;}
+      const request=++navigationSequence.current;
+      if(nextHash===currentHash)return;
+      const nextIndex=typeof history.state?.__radarIndex==='number'?history.state.__radarIndex:null,currentIndex=historyIndex.current;
+      void confirmNavigation().then(allowed=>{
+        if(request!==navigationSequence.current)return;
+        if(!allowed){const delta=nextIndex===null?-1:currentIndex-nextIndex;if(!delta){const oldState=history.state&&typeof history.state==='object'?history.state:{};history.replaceState({...oldState,__radarIndex:currentIndex},'',currentHash);}else{restoringHistory.current=true;history.go(delta);}return;}
+        if(nextIndex===null){const nextState=history.state&&typeof history.state==='object'?history.state:{};historyIndex.current=currentIndex+1;history.replaceState({...nextState,__radarIndex:historyIndex.current},'',nextHash);}else historyIndex.current=nextIndex;
+        currentRoute.current=next;setRoute(next);setDialog(null);setSelected(new Set());
+      });
+    };
+    window.addEventListener('hashchange',changed);window.addEventListener('popstate',changed);
+    return()=>{window.removeEventListener('hashchange',changed);window.removeEventListener('popstate',changed);};
+  },[]);
   function navigate(t:string,context:Partial<WorkspaceRoute>={}){
-    if(!window.dispatchEvent(new Event('radar-before-navigate',{cancelable:true})))return;
-    if(t!=='collection')setNoteProfile(null);
-    let next:WorkspaceRoute={page:t,...context};
-    if(!Object.keys(context).length){
-      if(t==='assets'||t==='content')next={page:t};
-      else if(t===tab){setDialog(null);return;}
-      else try{const stored=JSON.parse(sessionStorage.getItem('radar-last-route:'+user?.id+':'+t)||'null');if(stored?.page===t)next={page:t,word:typeof stored.word==='string'?stored.word.slice(0,80):undefined,view:typeof stored.view==='string'&&stored.view!=='create'?stored.view:undefined,opportunity:typeof stored.opportunity==='string'?stored.opportunity:undefined,product:typeof stored.product==='string'?stored.product:undefined,note:Number.isSafeInteger(stored.note)&&stored.note>0?stored.note:undefined};}catch{}
-    }
-    const hash=routeHash(next);if(location.hash!==hash)history.pushState(null,'',hash);
-    setRoute(next);setDialog(null);setSelected(new Set());
+    const request=++navigationSequence.current;
+    void confirmNavigation().then(allowed=>{if(!allowed||request!==navigationSequence.current)return;
+      if(t!=='collection')setNoteProfile(null);
+      let next:WorkspaceRoute={page:t,...context};
+      if(!Object.keys(context).length){
+        if(t==='assets'||t==='content')next={page:t};
+        else if(t===currentRoute.current.page){setDialog(null);return;}
+        else try{const stored=JSON.parse(sessionStorage.getItem('radar-last-route:'+user?.id+':'+t)||'null');if(stored?.page===t)next={page:t,word:typeof stored.word==='string'?stored.word.slice(0,80):undefined,view:typeof stored.view==='string'&&stored.view!=='create'?stored.view:undefined,opportunity:typeof stored.opportunity==='string'?stored.opportunity:undefined,product:typeof stored.product==='string'?stored.product:undefined,note:Number.isSafeInteger(stored.note)&&stored.note>0?stored.note:undefined};}catch{}
+      }
+      const hash=routeHash(next);if(location.hash!==hash){const nextIndex=historyIndex.current+1;history.pushState({__radarIndex:nextIndex},'',hash);historyIndex.current=nextIndex;}
+      currentRoute.current=next;setRoute(next);setDialog(null);setSelected(new Set());
+    });
   }
   useEffect(()=>{if(user)try{sessionStorage.setItem('radar-last-route:'+user.id+':'+tab,JSON.stringify(route));}catch{}},[user?.id,route]);
   const setTab=(t:string)=>navigate(t);
@@ -111,17 +132,19 @@ export default function App(){
   function rememberDraft(id?:number){
     const next={...currentRoute.current,note:id};
     if(next.page!=='content')return;
-    history.replaceState(null,'',routeHash(next));currentRoute.current=next;setRoute(next);
+    const currentState=history.state&&typeof history.state==='object'?history.state:{};
+    history.replaceState({...currentState,__radarIndex:historyIndex.current},'',routeHash(next));currentRoute.current=next;setRoute(next);
   }
 
   function openSettings(section:SettingsSection){setSettingsSection(section);navigate('settings');}
   function startJob(j:Job){tracked.current=j.id;sessionStorage.setItem('radar-job',j.id);setJob(j);setHiddenJob('');if(j.kind==='preview')setPreview(j);}
   async function action(path:string,body:object={}){try{const j=await api<Job>(path,body);startJob(j);}catch(e){report(e);}}
   async function monitor(){try{setStatus(s=>s?{...s,monitoring:!s.monitoring}:s);const s=await api<Status>('/monitor',{enabled:!status?.monitoring});setStatus(old=>old?{...old,...s}:s);notify(s.monitoring?'监控已启动，将从下一个自然时间边界采集':'定时监控已停止');}catch(e){report(e);refresh();}}
-  async function remove(ids:string[]){if(!ids.length){notify('请先选择商品');return;}if(!window.confirm(`确认删除 ${ids.length} 个商品及全部历史快照？删除后不再采集，此操作无法撤销。`))return;try{await api('/delete',{ids,confirm:true});setDialog(null);notify('商品与历史数据已删除');refresh();}catch(e){report(e);}}
+  async function remove(ids:string[]){if(!ids.length){notify('请先选择商品');return;}if(!await confirmAction(`将删除 ${ids.length} 个商品及全部历史快照。删除后不再采集，且无法恢复。`,{title:'删除商品与历史？',confirmLabel:'删除',tone:'danger'}))return;try{await api('/delete',{ids,confirm:true});setDialog(null);notify('商品与历史数据已删除');refresh();}catch(e){report(e);}}
   async function ignore(){if(!selected.size){notify('请先选择商品');return;}try{await api('/ignore',{ids:[...selected]});notify('已清除失败提示，下一轮继续采集');refresh();}catch(e){report(e);}}
   async function deduplicate(){try{const r=await api<{groups:DuplicateGroup[]}>('/duplicates');setDialog({kind:'duplicates',groups:r.groups});}catch(e){report(e);}}
-  async function confirmDuplicates(groups:DuplicateGroup[]){const ids=groups.flatMap(g=>g.remove.map(p=>p.id));if(!window.confirm(`确认删除预览中的 ${ids.length} 个重复商品及历史数据？每组保留价格最高的商品。`))return;try{await api('/deduplicate',{ids,confirm:true});notify(`已删除${ids.length}个重复商品`);setDialog(null);refresh();}catch(e){report(e);}}
+  async function confirmDuplicates(groups:DuplicateGroup[]){const ids=groups.flatMap(g=>g.remove.map(p=>p.id));if(!await confirmAction(`将删除预览中的 ${ids.length} 个重复商品及历史数据，每组保留价格最高的商品。`,{title:'删除重复商品？',confirmLabel:'删除重复项',tone:'danger'}))return;try{await api('/deduplicate',{ids,confirm:true});notify(`已删除${ids.length}个重复商品`);setDialog(null);refresh();}catch(e){report(e);}}
+  async function clearLogs(){if(!await confirmAction('全部运行日志将被永久清空，操作无法恢复。',{title:'清空运行日志？',confirmLabel:'清空日志',tone:'danger'}))return;try{await api('/logs-clear',{confirm:true});notify('日志已清空');refresh();}catch(e){report(e);}}
   async function logout(){try{await api('/logout',{});setDialog(null);setUser(null);setCsrf('');}catch(e){report(e);}}
   async function password(form:HTMLFormElement){const f=new FormData(form);try{await api('/password',{old_password:f.get('old_password'),password:f.get('password')});setDialog(null);setUser(null);notify('密码已修改，请重新登录');}catch(e){report(e);}}
   const admin=user?.role==='admin';const filtered=products.filter(p=>`${p.title} ${p.shop_name||''} ${p.id}`.toLowerCase().includes(query.toLowerCase()));
@@ -146,7 +169,7 @@ export default function App(){
     {tab==='add'&&admin&&<AddProducts job={preview} startJob={startJob} report={report} notify={notify} onImported={refresh}/>}
     {tab==='shops'&&<SalesView shops={shops} openProduct={p=>setDialog({kind:'product',product:p})} report={report}/>}
     {tab==='settings'&&<SettingsView userId={user.id} admin={!!admin} status={status} section={settingsSection} navigate={navigate} report={report} notify={notify} startJob={startJob}/>}
-    {tab==='logs'&&<div className="panel"><div className="table-tools"><div className="toolbar"><Filter size={14}/><select aria-label="日志级别" value={level} onChange={e=>setLevel(e.target.value)}><option value="">全部日志</option><option value="success">成功</option><option value="error">失败</option><option value="info">信息</option></select><button className="small" onClick={refresh}><RefreshCw size={13}/>刷新</button><a className="button-link small" href={'/api/logs.csv?level='+level}><Download size={13}/>导出 CSV</a>{admin&&<button className="small danger" onClick={()=>{if(window.confirm('确认永久清空全部运行日志？'))api('/logs-clear',{confirm:true}).then(()=>{notify('日志已清空');refresh();}).catch(report);}}>清空日志</button>}</div><span>最近500条 · 双击查看完整详情</span></div>{logs.length?<div className="table-wrap"><table><thead><tr><th>时间</th><th>级别</th><th>来源</th><th>商品</th><th>摘要</th><th/></tr></thead><tbody>{logs.map(l=><tr key={l.id} onDoubleClick={()=>setDialog({kind:'log',log:l})}><td className="num muted">{dateTime(l.time,true)}</td><td><Badge value={l.level==='success'?'成功':l.level==='error'?'异常':'信息'}/></td><td className="monospace">{l.source}</td><td className="title-cell">{l.product_name||l.product_id||'—'}</td><td className="log-message" title={l.message}>{l.message}</td><td><button className="icon-button" aria-label="查看日志详情" onClick={()=>setDialog({kind:'log',log:l})}><ChevronRight size={15}/></button></td></tr>)}</tbody></table></div>:<Empty title="还没有运行日志" text="添加商品、采集和设置操作后，会在这里留下记录。"/>}</div>}
+    {tab==='logs'&&<div className="panel"><div className="table-tools"><div className="toolbar"><Filter size={14}/><select aria-label="日志级别" value={level} onChange={e=>setLevel(e.target.value)}><option value="">全部日志</option><option value="success">成功</option><option value="error">失败</option><option value="info">信息</option></select><button className="small" onClick={refresh}><RefreshCw size={13}/>刷新</button><a className="button-link small" href={'/api/logs.csv?level='+level}><Download size={13}/>导出 CSV</a>{admin&&<button className="small danger" onClick={()=>void clearLogs()}>清空日志</button>}</div><span>最近500条 · 双击查看完整详情</span></div>{logs.length?<div className="table-wrap"><table><thead><tr><th>时间</th><th>级别</th><th>来源</th><th>商品</th><th>摘要</th><th/></tr></thead><tbody>{logs.map(l=><tr key={l.id} onDoubleClick={()=>setDialog({kind:'log',log:l})}><td className="num muted">{dateTime(l.time,true)}</td><td><Badge value={l.level==='success'?'成功':l.level==='error'?'异常':'信息'}/></td><td className="monospace">{l.source}</td><td className="title-cell">{l.product_name||l.product_id||'—'}</td><td className="log-message" title={l.message}>{l.message}</td><td><button className="icon-button" aria-label="查看日志详情" onClick={()=>setDialog({kind:'log',log:l})}><ChevronRight size={15}/></button></td></tr>)}</tbody></table></div>:<Empty title="还没有运行日志" text="添加商品、采集和设置操作后，会在这里留下记录。"/>}</div>}
     {tab==='settings'&&<details className="workspace-legacy"><summary>历史记录与旧版入口</summary><div><button onClick={()=>navigate('pending')}>历史发布记录</button><button onClick={()=>navigate('accounts')}>旧版发布账号</button><button onClick={()=>navigate('keywords')}>已保存关键词</button></div></details>}
     </main>{tab==='board'&&<footer className="workspace-footer"><span>仅汇总已监控样本</span><span>{status?.monitoring?'下次采集 '+dateTime(status?.next_run):'定时监控未启动'}{status?.queued?` · 队列 ${status.queued}`:''}</span></footer>}
     {dialog?.kind==='product'&&<Modal title="单品销量档案" close={()=>setDialog(null)}><ProductResearchLinks id={dialog.product.id} study={researchWord}/><SalesView product={dialog.product} report={report} admin={admin} saved={()=>{setDialog(null);refresh();notify('今日增量已更新');}}/></Modal>}
