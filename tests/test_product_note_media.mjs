@@ -40,16 +40,25 @@ test('four cards show four own covers; switching updates previews and compose ta
 });
 test('single export sends only current index and batch export leaves index selection to server',async()=>{
   const app=mount();app.button('意图3').props.onClick();app.render();
-  app.button('导出当前笔记').props.onClick();await app.settle();
+  app.button('导出本篇').props.onClick();await app.settle();
   assert.deepEqual(Array.from(app.calls[0].export),[2]);
-  app.button('批量导出').props.onClick();await app.settle();assert.equal(app.calls[1].export,undefined);
+  app.button('全部导出').props.onClick();await app.settle();assert.equal(app.calls[1].export,undefined);
 });
 test('legacy eight drafts stay visible instead of being silently sliced to four',()=>{
   const app=mount({...p,notes:[...p.notes,...p.notes]});
   assert.equal(app.nodes().filter(n=>n.type==='img'&&/篇首图$/.test(n.props.alt)).length,8);
-  assert.match(text(app.button('批量导出')),/8/);
+  assert.equal(text(app.button('全部导出')),'全部导出');
 });
 test('new notes do not need a prebuilt shared image set; regeneration requests four-note job',async()=>{
   const app=mount({...p,notes:[],note_images:[]});assert.equal(app.button('生成4篇图文').props.disabled,false);
   app.button('生成4篇图文').props.onClick();await app.settle();assert.equal(app.calls[0].data.kind,'notes');
+});
+test('note actions use short labels and course explanations are absent from the work area',async()=>{
+  const app=mount();assert.ok(app.button('全部导出'));assert.ok(app.button('导出本篇'));
+  assert.equal(app.button('保存并校验'),undefined);
+  assert.equal(app.nodes().some(n=>n.props?.className?.includes('cp-course-reference')),false);
+  const save=app.nodes().find(n=>n.type==='button'&&text(n)==='保存');save.props.onClick();await app.settle();
+  assert.equal(app.calls[0].path,'save');assert.equal(app.calls[0].data.notes.length,4);
+  const dirty=mount(p,{dirty:true});assert.equal(dirty.button('保存笔记'),undefined);
+  assert.ok(dirty.nodes().some(n=>n.type==='small'&&text(n)==='未保存'));
 });

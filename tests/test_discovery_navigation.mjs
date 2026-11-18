@@ -14,7 +14,7 @@ const deferred=()=>{let resolve;const promise=new Promise(value=>{resolve=value;
 const children=node=>Array.isArray(node)?node.flatMap(children):node&&typeof node==='object'?[node,...children(node.props?.children)]:[];
 const textOf=node=>Array.isArray(node)?node.map(textOf).join(''):node&&typeof node==='object'?textOf(node.props?.children):typeof node==='string'?node:'';
 
-function mount(){
+function mount({opportunities=[]}={}){
   let cursor=0,pending=true,tree,unmounted=false;const slots=[],effects=[],requests=[],navigations=[];
   const created=deferred(),submitted=deferred(),window=new EventTarget();
   window.confirm=()=>true;window.setTimeout=()=>1;window.clearTimeout=()=>{};
@@ -26,7 +26,7 @@ function mount(){
   const icons=Object.fromEntries(source.match(/import \{ (.+) \} from 'lucide-react'/)[1].split(',').map(name=>[name.trim(),name.trim()]));
   const context=vm.createContext({...helpers,...icons,window,Event,console,useState,useRef,useEffect,useMemo,
     React:{createElement:(type,props,...nodes)=>({type,props:{...props,children:nodes}}),Fragment:'fragment'},Modal:'dialog',
-    api:(path,body)=>{requests.push({path,body});if(path==='/opportunities/create')return created.promise;if(path==='/opportunities/research')return submitted.promise;return Promise.resolve(path.includes('jobs')?{jobs:[]}:{opportunities:[]});},
+    api:(path,body)=>{requests.push({path,body});if(path==='/opportunities/create')return created.promise;if(path==='/opportunities/research')return submitted.promise;return Promise.resolve(path.includes('jobs')?{jobs:[]}:{opportunities:opportunities.filter(item=>item.status===path.split('status=')[1])});},
     dateTime:value=>value,money:value=>value,num:value=>value,
   });
   vm.runInContext(compiled,context);
@@ -35,7 +35,7 @@ function mount(){
   async function settle(){for(let i=0;i<12;i++){await Promise.resolve();render();}}
   async function confirm(){await settle();children(tree).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});render();children(tree).find(node=>node.type==='button'&&textOf(node)==='确认研究').props.onClick();await settle();}
   render();
-  return{created,submitted,requests,navigations,canNavigate,confirm,settle,window,unmount(){unmounted=true;for(const slot of slots)slot?.cleanup?.();}};
+  return{created,submitted,requests,navigations,canNavigate,confirm,settle,window,nodes:()=>children(tree),button:label=>children(tree).find(node=>node.type==='button'&&textOf(node)===label),render,unmount(){unmounted=true;for(const slot of slots)slot?.cleanup?.();}};
 }
 
 test('submission blocks navigation and unload, then allows the persisted background job to leave',async()=>{
@@ -56,4 +56,32 @@ test('forced unmount after create does not submit a new paid research request',a
   app.created.resolve({opportunity:{id:'b'.repeat(24)}});await app.settle();
   assert.equal(app.requests.filter(request=>request.path==='/opportunities/research').length,0);
   assert.equal(app.navigations.length,0);
+});
+
+const direction=(id,title,status)=>({id,title,status,updated_at:'2026-11-18',source_count:4,evidence_count:12,plan:{},target_audience:'班主任'});
+test('discovery has one research entry, three plain view tabs before categories, and no duplicate rail',async()=>{
+  const app=mount({opportunities:[direction('a','家长会PPT','candidate')]});await app.settle();
+  const nodes=app.nodes(),views=nodes.find(n=>n.props?.['aria-label']==='研究视图'),categories=nodes.find(n=>n.props?.['aria-label']==='方向分类');
+  assert.equal(nodes.filter(n=>n.type==='form').length,1);
+  assert.ok(nodes.indexOf(views)<nodes.indexOf(categories));
+  for(const name of ['我的研究','参考方向','暂不考虑'])assert.ok(app.button(name));
+  assert.equal(app.button('我的研究').props['aria-pressed'],true);
+  for(const name of ['发现新方向','市场搜索','课程与经验','场景起点','我的线索'])assert.equal(app.button(name),undefined);
+  assert.equal(nodes.some(n=>n.type==='aside'),false);app.unmount();
+});
+test('approved-only research remains the default and archive/category switches still filter records',async()=>{
+  const app=mount({opportunities:[direction('a','家长会PPT','approved'),direction('b','亲子研学手册','archived')]});await app.settle();
+  assert.equal(app.button('我的研究').props['aria-pressed'],true);
+  assert.equal(app.nodes().filter(n=>n.type==='article').length,1);
+  app.button('暂不考虑').props.onClick();app.render();
+  assert.ok(app.nodes().some(n=>n.type==='h3'&&textOf(n)==='亲子研学手册'));
+  app.button('教师教育').props.onClick();app.render();assert.equal(app.nodes().filter(n=>n.type==='article').length,0);
+  app.button('我的研究').props.onClick();app.render();assert.equal(app.nodes().filter(n=>n.type==='article').length,1);
+  assert.ok(app.requests.every(r=>r.body===undefined),'view changes must not collect or call AI');app.unmount();
+});
+test('reference directions stay labelled as unverified examples and require confirmation to research',async()=>{
+  const app=mount();await app.settle();assert.equal(app.button('参考方向').props['aria-pressed'],true);
+  assert.ok(app.nodes().some(n=>n.type==='span'&&textOf(n)==='预设示例'));
+  app.button('研究这个').props.onClick();app.render();
+  assert.ok(app.button('确认研究'));assert.equal(app.requests.some(r=>r.body),false);app.unmount();
 });

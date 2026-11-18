@@ -28,17 +28,17 @@ export default function ProductNotes(props:CourseProps){
   return <section className="course-studio">
     <div className="cp-page-title"><div><button className="cp-back" onClick={()=>{if(!s.dirty||confirm('尚有未保存修改，确定返回？')){s.guard.release();props.onSelect('');}}}><ArrowLeft size={14}/>换一件商品</button><h1>{p.brief.title}<small>商品笔记</small></h1></div><div className="cp-actions">
       <button disabled={s.busy} onClick={()=>{if(!s.dirty||confirm('尚有未保存修改，确定返回制作？')){s.guard.release();props.onNext(p.id);}}}>返回商品制作</button>
-      <button className="cp-primary" disabled={locked||!p.notes.length||!p.notes.every(n=>canExportNote(p,n))} onClick={()=>void exportNotes()}><Download size={16}/>批量导出 {p.notes.length||4} 篇</button>
+      <button className="cp-primary" disabled={locked||!p.notes.length||!p.notes.every(n=>canExportNote(p,n))} onClick={()=>void exportNotes()}><Download size={16}/>全部导出</button>
     </div></div>
     <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}
-    {p.notes.length>4&&<p className="cp-warning">旧版 {p.notes.length} 篇稿件已保留，重新生成才会替换为4篇。旧稿原来共用图片，可逐篇调整。</p>}
+    {p.notes.length>4&&<p className="cp-warning">已保留原有 {p.notes.length} 篇，重新生成将替换为4篇。</p>}
     <div className="cp-panel cp-note-generate">
-      <div><h2>{p.notes.length?'准备下一批笔记':'先生成4篇独立图文'}</h2><p>按实际内容选页，分别配教室、电脑、拼图与原页展示。</p></div>
+      <div><h2>生成笔记</h2></div>
       <label>想覆盖的搜索词<textarea rows={2} value={p.keywords} maxLength={2000} disabled={locked} placeholder="例如：一年级家长会PPT、新生家长会课件。未验证的词只作为拟覆盖词。" onChange={e=>s.edit({...p,keywords:e.target.value})}/></label>
       <div><button className="cp-primary" disabled={locked||!p.keywords.trim()||!p.brief.grade||!p.brief.subject||!p.outline_confirmed||!p.master_confirmed} onClick={()=>void generate()}><Sparkles size={16}/>{p.notes.length?'重新生成4篇图文':'生成4篇图文'}</button><small>文字 AI 按服务商计费；配图本地合成。</small></div>
     </div>
     {(!p.brief.grade||!p.brief.subject)&&<p className="cp-warning">先在商品制作的简报中补全年级 / 适用阶段和学科 / 品类。</p>}
-    {!p.notes.length?<div className="cp-panel cp-empty"><ImagePlus size={38}/><h3>不用先给4篇准备同一套图片</h3><p>生成后，每篇都有自己的文案、首图和图片列表，再逐篇检查。</p></div>:<>
+    {!p.notes.length?<div className="cp-panel cp-empty"><ImagePlus size={38}/><p>生成后可逐篇编辑文案和配图。</p></div>:<>
       <div className="cp-note-cards" aria-label="独立笔记与配图">{p.notes.map((n,i)=>{const media=noteMedia(p,n);return <button key={i} aria-pressed={noteIndex===i} className={'cp-note-card'+(noteIndex===i?' chosen':'')} onClick={()=>setNoteIndex(i)}>
         {media.images[0]?<img src={imageUrl(media.images[0])} alt={'第'+(i+1)+'篇首图'}/>:<div className="cp-note-card-empty"><ImagePlus size={25}/></div>}
         <div><small>第 {i+1} 篇 · {noteModes.find(([key])=>key===media.mode)?.[1]||'待配图'}</small><strong>{n.search_intent||n.title}</strong><span>商品第 {media.pages.join('、')||'—'} 页 · {media.images.length} 张图</span></div>
@@ -61,18 +61,18 @@ export default function ProductNotes(props:CourseProps){
           </>}
           <button className="cp-primary" disabled={locked||!selected.length||(mode==='custom'&&(!p.background_id||corners.length!==4))} onClick={()=>void compose()}>应用到第 {noteIndex+1} 篇配图</button>
           <small className="cp-muted">保留真实商品内容，本地合成，不调用生图接口。拼图会将所选页合为一张。</small>
-        </div><details className="cp-panel cp-course-reference"><summary>采用的航海方法</summary><a href="https://scys.com/activity/10226/course/197?chapterId=14081" target="_blank" rel="noreferrer">图文制作教程 ↗</a><p>沿用搜索流方法，批量数量由课程默认8篇按你的需要改为4篇；每篇独立匹配商品页与展示图。</p></details></div>
+        </div></div>
         <div className="cp-note-work">
           <div className="cp-panel"><div className="cp-panel-title"><h2>第 {noteIndex+1} 篇 · 展示图片</h2><small>{currentMedia.images.length} 张</small></div>
             {currentMedia.images.length?<div className="cp-note-previews">{currentMedia.images.map((id,i)=><div key={id+':'+i}><img src={imageUrl(id)} alt={'第'+(noteIndex+1)+'篇展示图'+(i+1)} onClick={()=>setPreview(imageUrl(id))}/><small>{i===0?'首图':'图'+(i+1)}</small></div>)}</div>:<div className="cp-empty"><ImagePlus size={35}/><p>请为这一篇应用配图。</p></div>}
           </div>
-          <div className="cp-panel"><div className="cp-panel-title"><h2>第 {noteIndex+1} 篇 · 笔记内容</h2>{s.dirty&&<button disabled={locked} onClick={()=>void save()}>保存笔记</button>}</div>
+          <div className="cp-panel"><div className="cp-panel-title"><h2>第 {noteIndex+1} 篇 · 笔记内容</h2>{s.dirty&&<small>未保存</small>}</div>
             <div className="cp-note-editor">
               <label>标题<input value={note.title} maxLength={100} disabled={locked} onChange={e=>s.edit({...p,notes:p.notes.map((n,i)=>i===noteIndex?{...n,title:e.target.value}:n)})}/></label>
               <label>正文<textarea rows={6} value={note.body} maxLength={3000} disabled={locked} onChange={e=>s.edit({...p,notes:p.notes.map((n,i)=>i===noteIndex?{...n,body:e.target.value}:n)})}/></label>
               <label>标签（空格分隔）<textarea rows={2} value={note.tags.join(' ')} disabled={locked} onChange={e=>s.edit({...p,notes:p.notes.map((n,i)=>i===noteIndex?{...n,tags:e.target.value.split(/\s+/).filter(Boolean)}:n)})}/></label>
               <span className="cp-muted">内容依据：第 {note.page_refs.join('、')} 页</span>{note.issues.length>0&&<p className="cp-warning">需检查：{note.issues.join('；')}（保存后重新校验）</p>}
-              <div className="cp-actions"><button disabled={locked} onClick={()=>void save()}>保存并校验</button><button disabled={locked||!canExportNote(p,note)} onClick={()=>void exportNotes([noteIndex])}><Download size={15}/>导出当前笔记</button></div>
+              <div className="cp-actions"><button disabled={locked} onClick={()=>void save()}>保存</button><button disabled={locked||!canExportNote(p,note)} onClick={()=>void exportNotes([noteIndex])}><Download size={15}/>导出本篇</button></div>
             </div>
           </div>
         </div>

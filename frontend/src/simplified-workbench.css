@@ -55,6 +55,7 @@
 .research-history[open]>div{margin-top:15px}
 .research-history>summary>span{font-size:11px;color:#a1a7b2}
 .settings-hub{display:grid;gap:20px}
+.settings-help{margin-top:20px}.settings-help summary{cursor:pointer;font-size:13px;color:#536075}.settings-help p{font-size:12px;color:#7b879a;line-height:1.9;max-width:720px}.settings-help a{font-size:12px;color:#db365e}
 .settings-section-tabs{display:flex;flex-wrap:wrap;gap:6px;border-bottom:1px solid #e7eaf0;padding-bottom:14px}
 .settings-section-tabs button{border:0;background:none;color:#748094;font-size:13px;padding:10px 15px}
 .settings-section-tabs button[aria-selected=true]{background:#fff0f4;color:#c5244b;font-weight:600}
