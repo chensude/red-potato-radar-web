@@ -1,19 +1,30 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Download, ImagePlus, Layers, LoaderCircle, Plus, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, Download, ImagePlus, Layers, LoaderCircle, NotebookPen, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { api, dateTime } from './api';
 import CourseJobBar from './CourseJobBar';
 import PageDesigns from './PageDesigns';
 import { downloadPack, fileData, imageUrl, stage, useCourse, working } from './courseStudio';
-import type { CourseProps } from './courseStudio';
+import type { CourseProject, CourseProps } from './courseStudio';
 import './course-studio.css';
 const steps=['逐页页纲','主画面风格','逐页画面','制作页面','导出商品'];
 export default function ProductProduction(props:CourseProps){
   const s=useCourse(props.initialProductId,props.report),p=s.project;
-  const [tab,setTab]=useState(0),[selected,setSelected]=useState(0),[preview,setPreview]=useState('');
+  const [tab,setTab]=useState(0),[selected,setSelected]=useState(0),[preview,setPreview]=useState(''),[deleting,setDeleting]=useState('');
   const locked=s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   useEffect(()=>{if(p)setTab(stage(p));},[p?.id]);
   useEffect(()=>setSelected(0),[p?.pages.length]);
   async function create(){const next=await s.action('save');if(!next)return;if(props.initialOpportunityId){try{const r=await api<{opportunity:{title:string;analysis?:{summary?:string}}}>('/opportunities/detail?id='+props.initialOpportunityId);const title=r.opportunity.title;const saved=await s.action('save',{id:next.id,version:next.version,brief:{...next.brief,title,reference_text:r.opportunity.analysis?.summary||''}});if(saved){s.guard.release();props.onSelect(saved.id);return;}}catch(e){props.report((e as Error).message);}}s.guard.release();props.onSelect(next.id);}
+  async function removeProject(item:CourseProject){
+    if(deleting)return;
+    const title=item.brief.title||'未命名商品';
+    if(!confirm(`删除“${title}”？商品页面和关联笔记会一起删除，且无法恢复。`))return;
+    setDeleting(item.id);s.setError('');
+    try{
+      await api<{deleted:true;id:string}>('/production/delete-project',{id:item.id,version:item.version});
+      s.setProjects(items=>items.filter(x=>x.id!==item.id));props.notify('商品已删除');
+    }catch(e){s.setError((e as Error).message);props.report((e as Error).message);}
+    finally{setDeleting('');}
+  }
   async function save(extra:object={}){if(!p)return null;return s.action('save',{brief:p.brief,style:p.style,pages:p.pages,outline_confirmed:p.outline_confirmed,...extra});}
   async function start(kind:string,index?:number,adjustment?:string){if(!p)return false;if(kind==='storyboard'&&p.pages.some(x=>x.scene||x.image_id)&&!window.confirm('重新设计会替换整套画面方案，已有样张需要重新生成。页纲文字保留，确定继续？'))return false;if(kind==='page_design'&&p.pages[index??0]?.image_id&&!window.confirm('调整设计后，这一页的样张需要重新生成。其他页面不变，确定？'))return false;let current=p;if(s.dirty){const saved=await save();if(!saved)return false;current=saved;}if(['master','sample','pages'].includes(kind)){const count=kind==='pages'?current.pages.filter(x=>!x.image_id).length:1;if(!window.confirm(`使用 APIMart Image2.5 生成 ${count} 张图片，按服务商计费。确认开始？`))return false;}return !!await s.action('start',{id:current.id,version:current.version,kind,index,adjustment});}
   async function confirmStyle(){if(!p)return;const complete=p.pages.length>0&&p.pages.every(x=>x.scene.trim()&&x.composition.trim());if(!complete&&p.pages.some(x=>x.scene||x.image_id)&&!window.confirm('继续会重新设计整套方案，已有样张需要重新生成，确定？'))return;const saved=await save({master_confirmed:true});if(!saved)return;setTab(2);if(!complete)await s.action('start',{id:saved.id,version:saved.version,kind:'storyboard'});}
@@ -21,7 +32,25 @@ export default function ProductProduction(props:CourseProps){
   async function reference(file:File){try{const data=await fileData(file);let current=p;if(s.dirty)current=await save();if(current)await s.action('reference',{id:current.id,version:current.version,data,name:file.name});}catch(e){s.setError((e as Error).message);}}
   function editPage(index:number,key:string,value:string){if(p)s.edit({...p,outline_confirmed:tab===0?false:p.outline_confirmed,pages:p.pages.map((page,i)=>i===index?{...page,[key]:value}:page)});}
   if(s.loading)return <section className="course-studio"><p>正在打开制作工作室…</p></section>;
-  if(!p)return <section className="course-studio"><div className="cp-page-title"><div><small>CREATE A PRODUCT</small><h1>制作商品</h1></div><button className="cp-primary" disabled={s.busy||!props.admin} onClick={()=>void create()}><Plus size={18}/>新建商品</button></div>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}<div className="cp-welcome"><div><span>从一套真正能交付的课件开始</span><h2>把选品方向，做成你的商品。</h2><p>页纲 → 定风格 → 逐页制作 → 商品交付包</p><button className="cp-primary" disabled={s.busy||!props.admin} onClick={()=>void create()}>开始制作 <ArrowRight size={17}/></button></div><img src="/starter-covers/parent-meeting.webp" alt="家长会课件场景参考"/></div><h2 className="cp-section-title">继续制作 <small>{s.projects.length} 个项目</small></h2><div className="cp-project-grid">{s.projects.map(item=><button className="cp-project" key={item.id} onClick={()=>props.onSelect(item.id)}>{item.pages.find(x=>x.image_id)?.image_id||item.master_id?<img src={imageUrl(item.pages.find(x=>x.image_id)?.image_id||item.master_id,480)} alt="商品预览" loading="lazy" decoding="async" width={480} height={270}/>:<div className="cp-project-placeholder"><Layers size={34}/><span>页纲创作中</span></div>}<div><strong>{item.brief.title||'未命名商品'}</strong><p>{item.pages.filter(x=>x.image_id).length}/{item.pages.length||item.brief.page_count} 页 · {dateTime(item.updated_at)}</p><span>{steps[stage(item)]} <ArrowRight size={13}/></span></div></button>)}</div></section>;
+  if(!p)return <section className="course-studio">
+    <div className="cp-page-title"><div><small>CREATE A PRODUCT</small><h1>制作商品</h1></div><button className="cp-primary" disabled={s.busy||!!deleting||!props.admin} onClick={()=>void create()}><Plus size={18}/>新建商品</button></div>
+    {s.error&&<p role="alert" className="cp-error">{s.error}</p>}
+    {!s.projects.length&&<div className="cp-welcome"><div><span>从一套真正能交付的课件开始</span><h2>把选品方向，做成你的商品。</h2><p>页纲 → 定风格 → 逐页制作 → 商品交付包</p></div><img src="/starter-covers/parent-meeting.webp" alt="家长会课件场景参考"/></div>}
+    {!!s.projects.length&&<><h2 className="cp-section-title">我的商品 <small>{s.projects.length} 个</small></h2><div className="cp-project-grid">{s.projects.map((item,index)=>{
+      const ready=stage(item)===4,title=item.brief.title||'未命名商品',blocked=!!item.job&&['queued','running','paused','unknown'].includes(item.job.status);
+      const cover=item.pages.find(x=>x.image_id)?.image_id||item.master_id;
+      return <article className="cp-project-card" key={item.id}>
+        <button className="cp-project-main" onClick={()=>props.onSelect(item.id)}>
+          {cover?<img src={imageUrl(cover,480)} alt={title} loading={index<3?'eager':'lazy'} decoding="async" fetchPriority={index===0?'high':'auto'} width={480} height={270}/>:<span className="cp-project-placeholder"><Layers size={34}/><span>页纲创作中</span></span>}
+          <span className="cp-project-copy"><strong>{title}</strong><small>{item.pages.filter(x=>x.image_id).length}/{item.pages.length||item.brief.page_count} 页 · {dateTime(item.updated_at)}</small><span>{ready?'查看商品':steps[stage(item)]}<ArrowRight size={13}/></span></span>
+        </button>
+        <div className="cp-project-actions">
+          {ready&&<button className="cp-note-action" onClick={()=>props.onNext(item.id)}><NotebookPen size={15}/>{item.note_count?`管理笔记（${item.note_count}）`:'创建笔记'}</button>}
+          <button className="cp-danger-icon" aria-label={`删除${title}`} title={blocked?'请先处理未完成的制作任务':'删除商品'} disabled={!props.admin||blocked||!!deleting} onClick={()=>void removeProject(item)}><Trash2 size={15}/></button>
+        </div>
+      </article>;
+    })}</div></>}
+  </section>;
   const page=p.pages[selected]||p.pages[0];
   return <section className="course-studio"><div className="cp-page-title"><div><button className="cp-back" onClick={()=>{if(!s.dirty||confirm('修改尚未保存，确定返回？')){s.guard.release();props.onSelect('');}}}><ArrowLeft size={14}/>全部制作项目</button><h1>{p.brief.title||'新建商品'}</h1></div>{s.dirty&&<div className="cp-actions"><span className="cp-save-state">有未保存修改</span><button disabled={locked} onClick={()=>void save()}>保存</button></div>}</div>
     <nav className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label} className={tab===i?'current':''} onClick={()=>setTab(i)}><i>{i<stage(p)?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>

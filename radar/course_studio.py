@@ -127,8 +127,93 @@ class CourseStudio:
                 'id':row['job_id'],'project_id':row['job_project_id'],'kind':row['job_kind'],
                 'status':row['job_status'],'data':json.loads(row['job_data']),
                 'message':row['job_message'],'updated_at':row['job_updated_at']}
-            projects.append({k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')})
+            summary={k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')}
+            summary['note_count']=len(p.get('notes',[]))
+            projects.append(summary)
         return {'projects':projects,'model':MODEL,'key_saved':bool(self.studio.key()),'prompt_version':prompts.VERSION}
+
+    def delete_project(self,b):
+        """Delete one project and its owned rows atomically.
+
+        Course projects predate per-user ownership. Mutations are therefore restricted
+        to admins in ``route``; project-scoped foreign keys are the ownership boundary
+        for assets and jobs.
+        """
+        pid=b.get('id')
+        if not isinstance(pid,str) or not re.fullmatch(r'[a-f0-9]{24}',pid): raise ValueError('请选择要删除的有效商品')
+        with self.lock:
+            with self.db.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                row=c.execute('SELECT version FROM course_projects WHERE id=?',(pid,)).fetchone()
+                if not row: raise PublishError(404,'商品制作项目不存在')
+                if type(b.get('version'))!=int or b.get('version')!=row['version']: raise PublishError(409,'项目已更新，请刷新后再删除')
+                blocking=c.execute(
+                    'SELECT 1 FROM course_jobs WHERE project_id=? AND status IN (?,?,?,?) LIMIT 1',
+                    (pid,*BLOCKING)).fetchone()
+                if blocking: raise PublishError(409,'请先处理未完成的制作任务，再删除项目')
+                # These tables intentionally have no ON DELETE CASCADE in existing
+                # installations, so keep the dependency order explicit.
+                c.execute('DELETE FROM course_jobs WHERE project_id=?',(pid,))
+                c.execute('DELETE FROM course_assets WHERE project_id=?',(pid,))
+                c.execute('DELETE FROM course_projects WHERE id=?',(pid,))
+            self.thumbnail.cache_clear()
+        return {'deleted':True,'id':pid}
+
+    @staticmethod
+    def _asset_references(p):
+        """Return every asset ID still owned by project content after a mutation."""
+        result=set()
+        for key in ('reference_id','master_id','background_id'):
+            value=p.get(key)
+            if isinstance(value,str) and value: result.add(value)
+        for page in p.get('pages',[]):
+            value=page.get('image_id') if isinstance(page,dict) else None
+            if isinstance(value,str) and value: result.add(value)
+        for value in p.get('note_images',[]):
+            if isinstance(value,str) and value: result.add(value)
+        for note in p.get('notes',[]):
+            if not isinstance(note,dict): continue
+            for value in note.get('images',[]):
+                if isinstance(value,str) and value: result.add(value)
+        return result
+
+    def delete_note(self,b):
+        """Delete one note and only media no longer referenced by its project."""
+        pid=b.get('id');index=b.get('note_index')
+        if not isinstance(pid,str) or not re.fullmatch(r'[a-f0-9]{24}',pid): raise ValueError('请选择笔记所属的有效商品')
+        with self.lock:
+            with self.db.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                row=c.execute('SELECT data,version FROM course_projects WHERE id=?',(pid,)).fetchone()
+                if not row: raise PublishError(404,'商品制作项目不存在')
+                if type(b.get('version'))!=int or b.get('version')!=row['version']: raise PublishError(409,'项目已更新，请刷新后再删除')
+                blocking=c.execute(
+                    'SELECT 1 FROM course_jobs WHERE project_id=? AND status IN (?,?,?,?) LIMIT 1',
+                    (pid,*BLOCKING)).fetchone()
+                if blocking: raise PublishError(409,'请先处理未完成的制作任务，再删除笔记')
+                p=json.loads(row['data']);notes=p.get('notes',[])
+                if type(index)!=int or not isinstance(notes,list) or not 0<=index<len(notes):
+                    raise ValueError('请选择要删除的有效笔记')
+                removed=notes.pop(index)
+                owned=self.note_media(p,removed) if isinstance(removed,dict) else {'images':[]}
+                candidates={value for value in owned.get('images',[]) if isinstance(value,str) and value}
+                p['notes']=notes
+                if not notes:
+                    # Legacy drafts store shared note media at project level. Once the
+                    # final note is gone those fields must not keep the media alive.
+                    candidates.update(value for value in p.get('note_images',[]) if isinstance(value,str) and value)
+                    p['note_images']=[]
+                    p.pop('note_image_pages',None);p.pop('note_mode',None)
+                retained=self._asset_references(p)
+                cur=c.execute(
+                    'UPDATE course_projects SET data=?,version=version+1,updated_at=? WHERE id=? AND version=?',
+                    (dump(p),stamp(),pid,row['version']))
+                if cur.rowcount!=1: raise PublishError(409,'项目已更新，请刷新后再删除')
+                for aid in candidates-retained:
+                    # A malformed legacy note must never delete another project's asset.
+                    c.execute('DELETE FROM course_assets WHERE id=? AND project_id=?',(aid,pid))
+            self.thumbnail.cache_clear()
+            return self.get(pid)
 
     def save(self,b):
         with self.lock:
@@ -449,7 +534,8 @@ class CourseStudio:
 
     def validate_notes(self,notes,p,strict):
         expected=4 if strict else len(p.get('notes',[]))
-        if not isinstance(notes,list) or expected not in (4,8) or len(notes)!=expected: raise ValueError('应生成4篇不同搜索意图的笔记；编辑旧稿时请保留原有篇数')
+        valid_count=expected==4 if strict else 1<=expected<=8
+        if not isinstance(notes,list) or not valid_count or len(notes)!=expected: raise ValueError('应生成4篇不同搜索意图的笔记；编辑旧稿时请保留原有篇数')
         result=[];allowed={x['number'] for x in p['pages'] if x.get('image_id')}
         for index,n in enumerate(notes):
             if not isinstance(n,dict): raise ValueError('笔记格式不正确')
@@ -560,7 +646,8 @@ def route(store,user,method,path,q,b):
             return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),('Cache-Control','private, max-age=31536000, immutable')]
     if method=='POST':
         if user.get('role')!='admin': raise PublishError(403,'只有管理员可以制作和修改商品')
-        handlers={'save':store.save,'upload':store.upload,'reference':store.reference,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export}
+        handlers={'save':store.save,'upload':store.upload,'reference':store.reference,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export,
+                  'delete-project':store.delete_project,'delete-note':store.delete_note}
         action=path.rsplit('/',1)[-1]
         if action in handlers: return 200,handlers[action](b),[]
     raise PublishError(404,'未找到商品制作接口')

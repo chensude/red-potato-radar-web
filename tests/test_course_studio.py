@@ -187,8 +187,91 @@ class CourseTests(unittest.TestCase):
         self.assertEqual([p['id'] for p in result['projects']],[newer['id'],older['id']])
         for summary in result['projects']:
             full=expected[summary['id']]
-            self.assertEqual(summary,{k:full.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')})
+            expected_summary={k:full.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','pages','job')}
+            expected_summary['note_count']=len(full.get('notes',[]))
+            self.assertEqual(summary,expected_summary)
         self.assertEqual(result['projects'][1]['job']['message'],'最新任务')
+
+    def test_delete_project_is_admin_only_atomic_and_project_scoped(self):
+        aid=self.s.add_asset(self.p['id'],png())
+        jid=uid();self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',
+            (jid,self.p['id'],'outline','done',dump({'tasks':{},'done':[]}),'',stamp()))
+        other=self.s.save({});other_aid=self.s.add_asset(other['id'],png('red'))
+        body={'id':self.p['id'],'version':self.p['version']}
+        with self.assertRaises(PublishError) as denied:
+            route(self.s,{'role':'member'},'POST','/api/production/delete-project',{},body)
+        self.assertEqual(denied.exception.status,403)
+        result=route(self.s,{'role':'admin'},'POST','/api/production/delete-project',{},body)[1]
+        self.assertEqual(result,{'deleted':True,'id':self.p['id']})
+        for table in ('course_projects','course_jobs','course_assets'):
+            self.assertEqual(self.db.rows(f'SELECT COUNT(*) n FROM {table} WHERE '+('id=?' if table=='course_projects' else 'project_id=?'),(self.p['id'],))[0]['n'],0)
+        self.assertEqual(self.s.asset(other_aid)['project_id'],other['id'])
+        with self.assertRaises(PublishError) as missing: self.s.get(self.p['id'])
+        self.assertEqual(missing.exception.status,404)
+        with self.assertRaises(PublishError) as missing_delete: self.s.delete_project(body)
+        self.assertEqual(missing_delete.exception.status,404)
+
+    def test_delete_project_rejects_stale_version_and_blocking_job(self):
+        for version in (self.p['version']-1,True,None):
+            with self.assertRaises(PublishError) as stale:
+                self.s.delete_project({'id':self.p['id'],'version':version})
+            self.assertEqual(stale.exception.status,409)
+        with self.assertRaises(ValueError): self.s.delete_project({'id':[],'version':self.p['version']})
+        jid=uid();self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',
+            (jid,self.p['id'],'master','paused',dump({'tasks':{},'done':[]}),'',stamp()))
+        with self.assertRaises(PublishError) as blocked:
+            self.s.delete_project({'id':self.p['id'],'version':self.p['version']})
+        self.assertEqual(blocked.exception.status,409)
+        self.assertEqual(self.s.get(self.p['id'])['id'],self.p['id'])
+
+    def test_delete_note_reindexes_and_deletes_only_unreferenced_owned_media(self):
+        page=self.s.add_asset(self.p['id'],png('white'))
+        unique=self.s.add_asset(self.p['id'],png('green'))
+        shared=self.s.add_asset(self.p['id'],png('blue'))
+        legacy=self.s.add_asset(self.p['id'],png('yellow'))
+        other=self.s.save({});foreign=self.s.add_asset(other['id'],png('red'))
+        self.p['pages']=[{'number':1,'title':'商品页','body':'正文','scene':'','composition':'','image_id':page}]
+        self.p['notes']=[
+            {'title':'第一篇','body':'正文','tags':['标签'],'page_refs':[1],'search_intent':'词1','images':[unique,shared,foreign],'image_pages':[1],'image_mode':'direct'},
+            {'title':'第二篇','body':'正文','tags':['标签'],'page_refs':[1],'search_intent':'词2','images':[shared],'image_pages':[1],'image_mode':'direct'},
+        ]
+        self.p['note_images']=[legacy];self.p['note_image_pages']=[1];self.p['note_mode']='direct'
+        self.p=self.s.write(self.p)
+        old_version=self.p['version']
+        result=route(self.s,{'role':'admin'},'POST','/api/production/delete-note',{},
+                     {'id':self.p['id'],'version':old_version,'note_index':0})[1]
+        self.assertEqual(result['version'],old_version+1)
+        self.assertEqual([n['title'] for n in result['notes']],['第二篇'])
+        with self.assertRaises(PublishError): self.s.asset(unique)
+        self.assertEqual(self.s.asset(shared)['project_id'],self.p['id'])
+        self.assertEqual(self.s.asset(page)['project_id'],self.p['id'])
+        self.assertEqual(self.s.asset(foreign)['project_id'],other['id'])
+        with self.assertRaises(PublishError) as stale:
+            self.s.delete_note({'id':self.p['id'],'version':old_version,'note_index':0})
+        self.assertEqual(stale.exception.status,409)
+        # The shifted note remains editable even though the batch now has fewer than four.
+        edited=deepcopy(result['notes']);edited[0]['body']='修改后的正文'
+        result=self.s.save({'id':self.p['id'],'version':result['version'],'notes':edited})
+        self.assertEqual(result['notes'][0]['body'],'修改后的正文')
+        result=self.s.delete_note({'id':self.p['id'],'version':result['version'],'note_index':0})
+        self.assertEqual(result['notes'],[])
+        with self.assertRaises(PublishError): self.s.asset(shared)
+        with self.assertRaises(PublishError): self.s.asset(legacy)
+
+    def test_delete_note_validates_index_version_permission_and_blocking_job(self):
+        self.p['notes']=[{'title':'一','body':'正文','tags':['标签'],'page_refs':[1],'search_intent':'词','images':[],'image_pages':[],'image_mode':''}]
+        self.p=self.s.write(self.p)
+        body={'id':self.p['id'],'version':self.p['version'],'note_index':0}
+        with self.assertRaises(PublishError) as denied:
+            route(self.s,{'role':'member'},'POST','/api/production/delete-note',{},body)
+        self.assertEqual(denied.exception.status,403)
+        for bad in (None,-1,True,1):
+            with self.assertRaises(ValueError): self.s.delete_note({**body,'note_index':bad})
+        jid=uid();self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',
+            (jid,self.p['id'],'notes','unknown',dump({'tasks':{},'done':[]}),'',stamp()))
+        with self.assertRaises(PublishError) as blocked: self.s.delete_note(body)
+        self.assertEqual(blocked.exception.status,409)
+        self.assertEqual(len(self.s.get(self.p['id'])['notes']),1)
     def test_asset_cache_header_overrides_no_store_and_auth_is_still_required(self):
         aid=self.s.add_asset(self.p['id'],png(size=(960,540)))
         self.db.execute("INSERT INTO users(username,password_hash,role,created_at) VALUES ('viewer','unused','viewer',?)",(stamp(),))

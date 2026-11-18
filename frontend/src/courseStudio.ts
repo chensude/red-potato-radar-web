@@ -4,7 +4,7 @@ import { usePublishingGuard } from './usePublishingGuard';
 export type CoursePage={number:number;title:string;body:string;scene:string;composition:string;image_id?:string};
 export type CourseNote={title:string;body:string;tags:string[];page_refs:number[];search_intent:string;issues:string[];images?:string[];image_pages?:number[];image_mode?:string};
 export type CourseJob={id:string;kind:string;status:string;message:string;data:{tasks:Record<string,string>;done:string[];model:string;submitting?:number}};
-export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;companions?:{lesson_plan:string;script:string};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
+export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;companions?:{lesson_plan:string;script:string};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_count?:number;note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
 export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
 export type AssetWidth=320|480;
 const THUMBNAIL_VERSION=2;
@@ -35,5 +35,5 @@ export function useCourse(id:string|undefined,report:(s:string)=>void){
   },[id,project?.job?.status]);
   async function action(path:string,data:object={}){if(requesting.current)return null;requesting.current=true;setBusy(true);setError('');try{const timeoutMs=['upload','reference'].includes(path)?120_000:undefined;const p=await api<CourseProject>('/production/'+path,{id:project?.id,version:project?.version,...data},{timeoutMs});if(mounted.current){setProject(p);setDirty(false);}return p;}catch(e){const message=(e as Error).message;if(mounted.current)setError(message);report(message);return null;}finally{requesting.current=false;if(mounted.current)setBusy(false);}}
   function edit(p:CourseProject){setProject(p);setDirty(true);}
-  return {projects,project,setProject,loading,error,setError,busy,dirty,action,edit,guard};
+  return {projects,setProjects,project,setProject,loading,error,setError,busy,dirty,action,edit,guard};
 }

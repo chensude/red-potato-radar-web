@@ -7,20 +7,45 @@ const source=readFileSync(new URL('../frontend/src/ProductProduction.tsx',import
 const compiled=transformSync('ProductProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
-function mount(p,{failedSave=false,dirty=false,confirmResult=true}={}){
-  const calls=[],confirmations=[],slots=[];let cursor=0,tree,current=p;
+function mount(p,{failedSave=false,dirty=false,confirmResult=true,projects=[],admin=true}={}){
+  const calls=[],confirmations=[],navigations=[],slots=[];let cursor=0,tree,current=p;
   const confirm=message=>{confirmations.push(message);return confirmResult;};
-  const s={project:p,dirty,loading:false,busy:false,projects:[],guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;current={...current,...data,version:current.version+1};return current;}};
+  const s={project:p,dirty,loading:false,busy:false,projects,setProjects:update=>calls.push({setProjects:typeof update==='function'?update(projects):update}),guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;if(!current)current={...baseProject,id:'created',version:0};current={...current,...data,version:current.version+1};return current;}};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=v];},useEffect:()=>{},
-    useCourse:()=>s,working:()=>false,stage:()=>0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),
+    useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.scene&&page.composition&&page.image_id)?4:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
     downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),
-    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Sparkles:'Sparkles',confirm,window:{confirm}});
+    api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
+    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',confirm,window:{confirm}});
   vm.runInContext(compiled,context);
-  const render=()=>{cursor=0;tree=context.ProductProduction({admin:true,report(){}});};render();
-  return {calls,confirmations,nodes:()=>walk(tree),render,button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label))};
+  const render=()=>{cursor=0;tree=context.ProductProduction({admin,report(){},notify(){},onSelect:id=>navigations.push({kind:'product',id}),onNext:id=>navigations.push({kind:'notes',id})});};render();
+  return {calls,confirmations,navigations,nodes:()=>walk(tree),render,button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label)),buttons:label=>walk(tree).filter(n=>n.type==='button'&&text(n).includes(label))};
 }
-const p={id:'p',version:3,brief:{title:'家长会',audience:'班主任'},pages:[{number:1,title:'家长会',body:'同心陪伴',scene:'',composition:''}],master_id:'master',style:'温暖',master_confirmed:false,outline_confirmed:true,job:null};
+const baseProject={id:'p',version:3,updated_at:'2026-11-18T12:00:00Z',brief:{title:'家长会',audience:'班主任',grade:'一年级',subject:'班级管理',scenario:'家长会',page_count:1,reference_text:''},pages:[{number:1,title:'家长会',body:'同心陪伴',scene:'',composition:''}],master_id:'master',style:'温暖',master_confirmed:false,outline_confirmed:true,keywords:'',notes:[],note_images:[],job:null};
+const p=baseProject;
+
+test('product list has one create entry and finished cards own note and delete actions',()=>{
+  const draft={...baseProject,id:'draft',brief:{...baseProject.brief,title:'未完成商品'},master_id:'',pages:[{...baseProject.pages[0],image_id:undefined}]};
+  const ready={...baseProject,id:'ready',brief:{...baseProject.brief,title:'已完成商品'},master_confirmed:true,pages:[{...baseProject.pages[0],scene:'课堂',composition:'左文右图',image_id:'ready-page'}]};
+  const app=mount(null,{projects:[draft,ready]});
+  assert.equal(app.buttons('新建商品').length,1,'列表页只能有一个新建入口');
+  assert.equal(app.buttons('开始制作').length,0,'不要用第二套文案重复新建入口');
+  assert.equal(app.buttons('创建笔记').length,1,'只有已完成商品可以创建笔记');
+  assert.equal(app.nodes().filter(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('删除')).length,2,'每个商品都应能从自己的卡片删除');
+  assert.ok(app.nodes().find(n=>n.type==='button'&&text(n).includes('未完成商品')),'未完成商品卡本身是继续编辑入口');
+});
+
+test('existing notes are managed from their product card and project deletion uses the versioned endpoint',async()=>{
+  const ready={...baseProject,id:'ready',note_count:3,brief:{...baseProject.brief,title:'已有笔记商品'},master_confirmed:true,pages:[{...baseProject.pages[0],scene:'课堂',composition:'左文右图',image_id:'ready-page'}]};
+  const app=mount(null,{projects:[ready]});
+  assert.ok(app.button('管理笔记（3）'));
+  app.button('管理笔记（3）').props.onClick();
+  assert.deepEqual(app.navigations,[{kind:'notes',id:'ready'}]);
+  app.nodes().find(n=>n.type==='button'&&n.props['aria-label']==='删除已有笔记商品').props.onClick();
+  await new Promise(setImmediate);
+  assert.match(app.confirmations[0],/关联笔记会一起删除/);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.calls.find(call=>call.apiPath))),{apiPath:'/production/delete-project',data:{id:'ready',version:3}});
+});
 test('confirming a style explicitly saves then starts AI design using the returned version',async()=>{
   const app=mount(p);assert.equal(app.calls.length,0);
   app.button('主画面风格').props.onClick();app.render();
