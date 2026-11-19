@@ -125,7 +125,9 @@ def execute(runtime,task):
             elif job['kind']=='wecom_test':
                 from . import wecom
                 wecom.send(worker.db,'小红书工作台测试通知',test=True)
-            elif job['kind']=='verification':raise ValueError('Linux后台不支持可见验证窗口，请使用数据接口采集')
+            elif job['kind']=='verification':
+                if os.name!='nt':raise ValueError('Linux后台不支持可见验证窗口，请使用数据接口采集')
+                worker.verification(job)
             else:raise ValueError('未知任务')
             job.update(status='done',message='任务完成',finished_at=stamp())
         except Exception:
@@ -156,7 +158,7 @@ def interrupt_task(runtime,task):
     if not found:return
     app=runtime.get(found[0]);db=app.db;target=task['target']
     if task['kind']=='course':
-        db.execute("UPDATE course_jobs SET status='paused',message='服务中断，请继续查询已有任务' WHERE id=? AND status IN ('queued','running')",(target,))
+        db.execute("UPDATE course_jobs SET status=CASE WHEN json_extract(data,'$.submitting') IS NOT NULL THEN 'unknown' ELSE 'paused' END,message='服务中断，请核对已有任务后继续' WHERE id=? AND status IN ('queued','running')",(target,))
     elif task['kind']=='cover':
         db.execute("UPDATE research_covers SET status=CASE WHEN status='submitting' THEN 'unknown' ELSE 'paused' END,message='任务已中断，请核对已有任务后继续' WHERE opportunity_id=? AND status NOT IN ('done','unknown','error')",(target,))
     elif task['kind']=='opportunity':

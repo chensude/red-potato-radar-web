@@ -103,15 +103,15 @@ class WindowsHTTPSTests(unittest.TestCase):
     def test_failing_backend_does_not_start_proxy_or_save_enabled_state(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            child = Mock()
-            child.poll.return_value = 1
+            service = Mock();service.start.side_effect=RuntimeError('后端启动失败')
             with patch.object(https.os, 'name', 'nt'), patch.object(https, 'check_ports'), \
                     patch.object(https, 'executable', return_value=root / 'tools/caddy.exe'), \
                     patch.object(https, 'allow_firewall'), patch.object(https.subprocess, 'run'), \
-                    patch.object(https.subprocess, 'Popen', return_value=child) as popen:
+                    patch.object(https, 'Services') as managed:
+                managed.return_value.__enter__.return_value=service
                 with self.assertRaisesRegex(RuntimeError, '后端启动失败'):
                     https.serve_https(root, ['python'], ['--https'])
-                self.assertEqual(popen.call_count, 1)
+                service.start_worker.assert_not_called();service.spawn.assert_not_called()
                 self.assertFalse((root / 'data/https/settings.json').exists())
 
     def test_stop_only_terminates_owned_process_and_waits(self):
@@ -125,17 +125,16 @@ class WindowsHTTPSTests(unittest.TestCase):
     def test_proxy_failure_stops_backend_without_enabling_https(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            backend, proxy = Mock(), Mock()
-            backend.poll.return_value = None
+            service, proxy = Mock(), Mock()
             proxy.poll.return_value = 1
+            service.spawn.return_value=proxy
             with patch.object(https, 'check_ports'), patch.object(https, 'executable', return_value=root / 'caddy.exe'), \
                     patch.object(https, 'allow_firewall'), patch.object(https.subprocess, 'run'), \
-                    patch.object(https.subprocess, 'Popen', side_effect=[backend, proxy]), \
-                    patch.object(https.socket, 'create_connection'), patch.object(https.time, 'sleep'):
+                    patch.object(https, 'Services') as managed, patch.object(https.time, 'sleep'):
+                managed.return_value.__enter__.return_value=service
                 with self.assertRaisesRegex(RuntimeError, 'HTTPS 组件启动失败'):
                     https.serve_https(root, ['python'], ['--https'])
-            backend.terminate.assert_called_once()
-            backend.wait.assert_called_once()
+            service.start_worker.assert_called_once();managed.return_value.__exit__.assert_called_once()
             self.assertFalse((root / 'data/https/settings.json').exists())
 
     def test_proxy_config_uses_private_persistent_storage_and_no_admin_listener(self):

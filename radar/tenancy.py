@@ -43,6 +43,7 @@ class ScopedApplication(Application):
 class WorkspaceRuntime:
     def __init__(self,root_app):
         self.root=root_app;self.db=root_app.db;self.guard=threading.RLock();self.apps=OrderedDict()
+        self.stopping=threading.Event()
         self.db.external_tasks=True
 
     def workspace(self,user):
@@ -148,6 +149,11 @@ class WorkspaceRuntime:
 class MeteredAI(research.APIMart):
     def __init__(self,runtime,workspace,*args,**kwargs):self.runtime,self.workspace=runtime,workspace;super().__init__(*args,**kwargs)
     def request(self,path,body=None):
+        from .service_state import stop_requested
+        if self.runtime.stopping.is_set() or stop_requested():
+            stopped=research.nt.TrackingError('服务正在停止，已提交任务保留，请重新启动后继续')
+            stopped.http_status=499;stopped.definite_no_submission=True
+            raise stopped
         if body is not None and path in ('/images/generations','/responses','/chat/completions'):
             try:self.runtime.charge(self.workspace,'image' if path=='/images/generations' else 'text')
             except ValueError as error:

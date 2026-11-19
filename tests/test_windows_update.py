@@ -19,7 +19,7 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(safe_name(name), name)
 
     def test_required_code_paths_accepted(self):
-        for name in ['app.py', 'radar/analytics.py', 'radar/windows_https.py', 'frontend/dist/assets/app.js', 'update.bat']:
+        for name in ['app.py', 'radar/analytics.py', 'radar/windows_https.py', 'radar/windows_services.py', 'radar/service_state.py', 'frontend/dist/assets/app.js', 'update.bat']:
             self.assertTrue(safe_name(name))
 
     def test_same_version_with_complete_files_does_not_reinstall(self):

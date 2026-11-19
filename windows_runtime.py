@@ -210,9 +210,8 @@ def main():
         if '--https' in args or (ROOT / 'data/https/settings.json').is_file():
             from radar.windows_https import serve_https
             return serve_https(ROOT, runtime, args)
-        print('正在启动小红书工作台，关闭此窗口会停止服务。', flush=True)
-        return subprocess.call([*runtime, '-u', str(ROOT / 'app.py'),
-                                '--host', '0.0.0.0', '--port', '8765', '--open', *args], cwd=ROOT)
+        from radar.windows_services import serve_http
+        return serve_http(ROOT,runtime,args)
 
 
 if __name__ == '__main__':

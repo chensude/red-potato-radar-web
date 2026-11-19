@@ -11,6 +11,7 @@ import subprocess
 import time
 from urllib.error import URLError
 from urllib.request import urlopen
+from .windows_services import Services
 
 DEFAULT_DOMAIN = 'publish.xinghuocut.com'
 CADDY_SHA256 = '7aa12e0cd12615459ac0d57ff6a06bc7e291a92413ecdab37e13b6ed89814e4e'
@@ -155,21 +156,10 @@ def serve_https(root, runtime, args):
     subprocess.run([str(binary), 'adapt', '--config', str(config), '--adapter', 'caddyfile'],
                    stdout=subprocess.DEVNULL, check=True, cwd=root, timeout=30)
     allow_firewall(binary)
-    application = proxy = None
-    try:
-        application = subprocess.Popen(command, cwd=root)
-        deadline = time.monotonic() + 30
-        while True:
-            if application.poll() is not None:
-                raise RuntimeError('工作台后端启动失败，请查看上方报错。')
-            try:
-                with socket.create_connection(('127.0.0.1', 8765), timeout=1):
-                    break
-            except OSError:
-                if time.monotonic() >= deadline:
-                    raise RuntimeError('工作台后端启动超时，尚未启动 HTTPS。')
-                time.sleep(0.25)
-        proxy = subprocess.Popen([str(binary), 'run', '--config', str(config), '--adapter', 'caddyfile'], cwd=root)
+    with Services(root,runtime,root/'data') as services:
+        services.start('web',command,8765)
+        services.start_worker()
+        proxy = services.spawn([str(binary), 'run', '--config', str(config), '--adapter', 'caddyfile'])
         # Do not claim a successful certificate here; Caddy reports issuance errors below.
         time.sleep(1)
         if proxy.poll() is not None:
@@ -181,9 +171,4 @@ def serve_https(root, runtime, args):
         print(f'\nHTTPS 正在运行并申请/续期证书：https://{domain}/publish\n'
               '云服务器安全组需要允许入方向 TCP 80、443。证书成功后才可正常使用 HTTPS。\n'
               '保留此窗口；关闭会停止工作台和 HTTPS。以后 start.bat / update.bat 自动沿用 HTTPS。', flush=True)
-        while application.poll() is None and proxy.poll() is None:
-            time.sleep(0.5)
-        raise RuntimeError('工作台或 HTTPS 进程已退出，请查看上方日志。')
-    finally:
-        stop(proxy)
-        stop(application)
+        return services.wait()

@@ -11,6 +11,8 @@
 
 首次成功启动进程后会保存 `data/https/settings.json`。此后 `start.bat` 和更新完成后的自动启动均沿用 HTTPS；普通本地开发（不存在该文件）继续使用 HTTP。关闭窗口会停止整个工作台；本入口没有安装开机服务。Caddy 运行期间自动续期，重启服务器后需要重新运行启动文件。
 
+Windows 入口同时启动多人网页服务、持久后台 Worker 和 Caddy，只需保留这一个窗口。默认使用 SQLite，提供与 Linux 多人版相同的邀请码、角色、个人工作区和 AI 功能，无需安装 MySQL。首次启用会快照原数据库，原共享数据保留给首位管理员，其他账号拥有各自工作区；详情和备份注意事项见 [Windows更新说明.md](Windows更新说明.md)。关闭或重启不会自动重提已经执行中的付费图片请求，需核对已有任务后继续。
+
 证书及私钥保存在 `data/https/certificates`，随原 data 一起保留，禁止上传 GitHub。若需要恢复原 HTTP 启动，停止窗口，将 `data/https/settings.json` 改名备份，再运行 `start.bat`。
 
 首次 HTTPS 启动会自动从 Caddy 官方站点下载 v2.11.8 Windows amd64 组件并检查固定 SHA256，仅需一次。代码继续通过原 GitHub 仓库更新，无需手动覆盖文件。若将来官方默认下载版本变化导致校验失败，需要更新组件版本和校验值，不要关闭校验。

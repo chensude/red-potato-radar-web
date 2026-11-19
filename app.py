@@ -51,7 +51,7 @@ def main():
     if not (ROOT / "frontend" / "dist" / "index.html").exists():
         raise SystemExit("缺少前端构建文件。请运行 构建前端.bat，或在 frontend 中 npm ci && npm run build。")
     try:
-        from waitress import serve
+        from waitress import create_server
     except ImportError:
         raise SystemExit("请先运行 安装依赖.bat，或 python -m pip install -r requirements.txt。")
     from radar.mysql_database import open_database
@@ -80,12 +80,20 @@ def main():
             url += "/#setup=" + app.setup_path.read_text(encoding="utf-8").strip()
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     if not multiuser:worker.start()
+    server=None
     try:
         # Only image-package export accepts 40 MiB; Application applies per-route
         # limits (12 MiB uploads, 256 KB ordinary JSON) before parsing.
-        serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=40 * 1024 * 1024,
-              channel_timeout=30, clear_untrusted_proxy_headers=True)
+        server=create_server(app, host=args.host, port=args.port, threads=12, max_request_body_size=40 * 1024 * 1024,
+                             channel_timeout=30, clear_untrusted_proxy_headers=True)
+        from radar import service_state
+        service_state.ready('RADAR_WEB_READY_FILE',multiuser=multiuser)
+        if os.environ.get('RADAR_SERVICE_STOP_FILE'):
+            runner=threading.Thread(target=server.run,daemon=True,name='web-listener');runner.start()
+            while runner.is_alive() and not service_state.stop_requested():runner.join(timeout=.2)
+        else:server.run()
     finally:
+        if server:server.close()
         if not multiuser:worker.shutdown()
         lock.close()
 
