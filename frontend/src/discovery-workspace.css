@@ -198,7 +198,10 @@
 .dw-research-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:16px;font-size:10px;color:#a1a9b7}
 
 .dw-confirm{--dw-red:#f1264d;padding:2px 3px;color:#354055}
-.dw-confirm-icon{width:47px;height:47px;border-radius:13px;background:#fff0f4;display:grid;place-items:center;color:#f1264d;margin-bottom:16px}
+.dw-confirm-summary{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;align-items:start;margin-bottom:20px}
+.dw-confirm-icon{width:44px;height:44px;border-radius:12px;background:#fff0f4;display:grid;place-items:center;color:#f1264d}
+.dw-confirm-summary>div{min-width:0}
+.dw-confirm-summary p{font-size:13px;line-height:1.9;color:#7d879a;margin:0}
 .dw-confirm h3{font-size:21px;line-height:1.5;margin:0 0 10px;color:#252f40;overflow-wrap:anywhere}
 .dw-confirm>p{font-size:13px;line-height:1.9;color:#7d879a;margin-bottom:17px}
 .dw-confirm-link{font-size:11px;line-height:1.8;color:#9ba3b1;background:#f8f9fc;border-radius:7px;padding:10px 12px;margin-bottom:14px;max-height:110px;overflow:auto;overflow-wrap:anywhere}

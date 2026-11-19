@@ -197,9 +197,8 @@ export default function DiscoveryWorkspace(props:Props){
 
   const confirmDialog=confirmation&&<Modal title={confirmation.mode==='link'?'分析这条笔记':'开始一轮研究'} close={()=>{if(!busy)setConfirmation(null);}} compact>
     <div className="dw-confirm">
-      <div className="dw-confirm-icon"><Sparkles size={25}/></div><h3>{confirmation.mode==='link'?'从笔记中寻找需求':confirmation.value}</h3>
+      <div className="dw-confirm-summary"><div className="dw-confirm-icon" aria-hidden="true"><Sparkles size={23}/></div><div><h3>{confirmation.mode==='link'?'从笔记中寻找需求':confirmation.value}</h3><p>{confirmation.mode==='link'?'读取笔记和最多 100 条公开评论，整理需求依据。':'搜索最多 20 篇笔记，自动选择最多 4 篇，分析评论并汇总结论。'}</p></div></div>
       {confirmation.mode==='link'&&<div className="dw-confirm-link">{confirmation.value}</div>}
-      <p>{confirmation.mode==='link'?'读取笔记和最多 100 条公开评论，整理需求依据。':'搜索最多 20 篇笔记，自动选择最多 4 篇，分析评论并汇总结论。'}</p>
       {confirmation.mode==='keyword'&&<div className="dw-selection-rule"><strong>怎么选样本？</strong><span><Check size={14}/>先看与关键词是否相关</span><span><Check size={14}/>优先不同作者，避免单一来源</span><span><Check size={14}/>再看评论量与互动表现</span></div>}
       <div className="dw-cost"><span>研究范围</span><strong>{confirmation.mode==='link'?'这篇笔记与公开评论':'最多 20 篇相关笔记'}</strong><small>开始后可离开页面，完成后会自动保存结果。</small></div>
       <p>采集、文字分析与新封面按接口计费，已有封面复用。</p>

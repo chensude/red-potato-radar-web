@@ -56,8 +56,7 @@ export function ConfirmDialogHost(){
   const submit=()=>{if(prompt){const next=value.trim();if(request.options.required&&!next)return;closeRequest(request,next);}else closeRequest(request,true);};
   const Icon=prompt?KeyRound:tone==='danger'?Trash2:tone==='warning'?TriangleAlert:CircleHelp;
   return <Modal key={request.id} title={title} close={cancel} compact alert={!prompt&&tone!=='default'} describedBy={messageId}><div className={'app-confirm app-confirm-'+tone}>
-    <div className="app-confirm-icon" aria-hidden="true"><Icon size={24}/></div>
-    <p id={messageId} className="app-confirm-message">{request.message}</p>
+    <div className="app-confirm-summary"><div className="app-confirm-icon" aria-hidden="true"><Icon size={21}/></div><p id={messageId} className="app-confirm-message">{request.message}</p></div>
     {prompt&&<label className="app-confirm-input">任务编号<input data-autofocus required={!!request.options.required} value={value} maxLength={request.options.maxLength||200} placeholder={request.options.placeholder||'请输入'} onChange={event=>setValue(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();submit();}}}/></label>}
     <div className="app-confirm-actions"><button data-autofocus={!prompt||undefined} onClick={cancel}>{options.cancelLabel||'取消'}</button><button className={tone==='danger'?'app-confirm-submit app-confirm-danger':'app-confirm-submit primary'} disabled={prompt&&!!request.options.required&&!value.trim()} onClick={submit}>{options.confirmLabel||(prompt?'确认使用':'确定')}</button></div>
   </div></Modal>;

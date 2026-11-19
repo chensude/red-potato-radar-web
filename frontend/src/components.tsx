@@ -11,7 +11,7 @@ export function Modal({title, close, children, compact=false, alert=false, descr
   const ref = useRef<HTMLDialogElement>(null);
   const titleId=useId();
   useEffect(() => { const previous=document.activeElement as HTMLElement|null,dialog=ref.current;dialog?.showModal();requestAnimationFrame(()=>dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus());return()=>{if(dialog?.open)dialog.close();if(previous?.isConnected)previous.focus();}; }, []);
-  return <dialog className={compact?'daily-editor-modal':undefined} ref={ref} role={alert?'alertdialog':undefined} aria-labelledby={titleId} aria-describedby={describedBy} onCancel={e => { e.preventDefault(); close(); }} onClick={e => {if(e.target===ref.current) close();}}><div className="modal-head"><h2 id={titleId}>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭"><X size={20}/></button></div><div className="modal-body">{children}</div></dialog>;
+  return <dialog className={compact?'app-modal daily-editor-modal':'app-modal'} ref={ref} role={alert?'alertdialog':undefined} aria-labelledby={titleId} aria-describedby={describedBy} onCancel={e => { e.preventDefault(); close(); }} onClick={e => {if(e.target===ref.current) close();}}><div className="modal-head"><h2 id={titleId}>{title}</h2><button className="icon-button" onClick={close} aria-label="关闭"><X size={20}/></button></div><div className="modal-body">{children}</div></dialog>;
 }
 export function Badge({value}: {value: string}) {
   const cls = value==='正常'||value==='成功' ? 'green' : value==='异常'||value.includes('下架') ? 'red' : value==='超上限' ? 'gold' : '';

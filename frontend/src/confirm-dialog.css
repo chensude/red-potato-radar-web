@@ -1,15 +1,21 @@
 .modal-body{padding:24px;overflow:auto}
+dialog.app-modal>.modal-head{display:flex;align-items:center;gap:16px}
+dialog.app-modal>.modal-head>h2{flex:1;min-width:0;margin:0;line-height:1.5;overflow-wrap:anywhere}
+dialog.app-modal>.modal-head>.icon-button{display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px;height:32px;padding:0;line-height:1;border-radius:8px}
+dialog.app-modal button>svg{display:block;flex-shrink:0}
 dialog.daily-editor-modal{width:min(460px,calc(100vw - 32px))}
-.app-confirm{padding:2px 3px 0}
-.app-confirm-icon{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;margin-bottom:17px;background:#eef5f0;color:var(--green)}
+.app-confirm{--confirm-icon-size:40px;--confirm-gap:14px;padding:0}
+.app-confirm-summary{display:grid;grid-template-columns:var(--confirm-icon-size) minmax(0,1fr);align-items:start;gap:var(--confirm-gap)}
+.app-confirm-icon{width:var(--confirm-icon-size);height:var(--confirm-icon-size);border-radius:11px;display:grid;place-items:center;background:#fff0f4;color:#ef2855}
+.app-confirm-icon>svg{display:block}
 .app-confirm-warning .app-confirm-icon{background:#fff7e8;color:#b67919}
 .app-confirm-danger .app-confirm-icon{background:#fff0f3;color:#df2d56}
-.app-confirm-message{margin:0;color:#5f6d66;font-size:13px;line-height:1.9;white-space:pre-line}
-.app-confirm-input{margin-top:18px;font-size:12px}
-.app-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:25px}
-.app-confirm-actions button{min-width:92px}
+.app-confirm-message{display:flex;align-items:center;min-width:0;min-height:var(--confirm-icon-size);margin:0;color:#657187;font-size:13px;line-height:1.8;white-space:pre-line;overflow-wrap:anywhere}
+.app-confirm-input{margin:18px 0 0 calc(var(--confirm-icon-size) + var(--confirm-gap));font-size:12px}
+.app-confirm-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:24px}
+.app-confirm-actions button{display:inline-flex;align-items:center;justify-content:center;min-width:92px;min-height:40px;line-height:1.4}
 .app-confirm-actions .app-confirm-submit{font-weight:600}
 .app-confirm-actions .app-confirm-danger{background:#e52855;border-color:#e52855;color:#fff}
 .app-confirm-actions .app-confirm-danger:hover{background:#cf1845;border-color:#cf1845}
 @media(max-width:720px){.modal-body{padding:16px}}
-@media(max-width:520px){.app-confirm-actions{flex-direction:column}.app-confirm-actions button{width:100%}}
+@media(max-width:520px){.app-confirm{--confirm-icon-size:36px;--confirm-gap:12px}.app-confirm-actions button{flex:1;min-width:0;overflow-wrap:anywhere}}
