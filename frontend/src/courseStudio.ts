@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, isAbortError } from './api';
+import { api, downloadFile, isAbortError } from './api';
 import { usePublishingGuard } from './usePublishingGuard';
 export type CoursePage={number:number;title:string;body:string;scene:string;composition:string;image_id?:string};
 export type CourseNoteBackground={asset_id:string;mode:'classroom'|'laptop';corners:number[][];prompt:string};
@@ -8,15 +8,14 @@ export type CourseNote={title:string;body:string;tags:string[];page_refs:number[
 export type CourseJob={id:string;kind:string;status:string;message:string;data:{tasks:Record<string,string>;done:string[];model:string;submitting?:number}};
 export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;companions?:{lesson_plan:string;script:string};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_count?:number;note_titles?:string[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
 export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
-export type AssetWidth=320|480;
+export type AssetWidth=320|480|960;
 const THUMBNAIL_VERSION=2;
 export const imageUrl=(id:string,width?:AssetWidth)=>'/api/production/assets/'+id+(width?'?w='+width+'&v='+THUMBNAIL_VERSION:'');
 export const working=(p:CourseProject|null)=>!!p?.job&&['queued','running'].includes(p.job.status);
-export function stage(p:CourseProject){return !p.outline_confirmed||!p.pages.length?0:!p.master_confirmed?1:!p.pages.every(x=>x.scene.trim()&&x.composition.trim())?2:!p.pages.every(x=>x.image_id)?3:4;}
+export function stage(p:CourseProject){return !p.outline_confirmed||!p.pages.length?0:!p.master_confirmed?1:!p.pages.every(x=>x.image_id)?2:3;}
 export async function fileData(file:File){if(file.size>8*1024*1024)throw new Error('图片最大8MB');return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('图片读取失败'));r.readAsDataURL(file);});}
-async function downloadResult(body:object,fallbackMime:string){const result=await api<{data:string;filename:string;mime?:string}>('/production/export',body,{timeoutMs:120_000});const raw=atob(result.data),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:result.mime||fallbackMime}));const a=document.createElement('a');a.href=url;a.download=result.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);}
-export async function downloadPack(p:CourseProject,kind:string,indexes?:number[]){await downloadResult({id:p.id,version:p.version,kind,indexes,reviewed:true},'application/zip');}
-export async function downloadCompanion(p:CourseProject,companion:'lesson_plan'|'script'){await downloadResult({id:p.id,version:p.version,kind:'companion',companion},'application/vnd.openxmlformats-officedocument.wordprocessingml.document');}
+export async function downloadPack(p:CourseProject,kind:string,indexes?:number[]){await downloadFile('/production/download',{id:p.id,version:p.version,kind,indexes,reviewed:true},{filename:kind==='notes'?'商品笔记.zip':'商品交付包.zip'});}
+export async function downloadCompanion(p:CourseProject,companion:'lesson_plan'|'script'){await downloadFile('/production/download',{id:p.id,version:p.version,kind:'companion',companion},{filename:(companion==='lesson_plan'?'教学设计':'逐页讲稿')+'.docx'});}
 export function useCourse(id:string|undefined,report:(s:string)=>void){
   const [projects,setProjects]=useState<CourseProject[]>([]),[project,setProject]=useState<CourseProject|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
   const mounted=useRef(true),requesting=useRef(false),current=useRef(id);current.current=id;

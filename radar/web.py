@@ -72,7 +72,9 @@ class Application:
             body = b'{"error":"Internal server error; see server logs"}'
             headers.append(("Content-Type", "application/json; charset=utf-8"))
         labels = {200: "OK", 201: "Created", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 413: "Payload Too Large", 429: "Too Many Requests", 500: "Internal Server Error"}
-        headers.append(("Content-Length", str(len(body))))
+        if status==304: body=b''
+        else: headers.append(("Content-Length", str(len(body))))
+        labels[304]='Not Modified'
         start_response(f"{status} {labels.get(status, 'Error')}", headers)
         return [body]
 
@@ -176,7 +178,7 @@ class Application:
             return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
         if path.startswith('/api/production/'):
-            return course_studio.route(self.production, user, method, path, q, body)
+            return course_studio.route(self.production, user, method, path, q, body, env)
         if path.startswith(('/api/studio/image-', '/api/studio/images/')):
             return studio_images.route(self.studio_images, user, method, path, q, body)
         if path == '/api/studio' or path.startswith('/api/studio/'):

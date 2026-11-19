@@ -215,8 +215,11 @@ class MultiUserApplication(Application):
         if path=='/api/workspace/usage':
             uid=workspace['owner_id'];day=stamp()[:10]
             return 200,{'policy':self.runtime.policy(uid),'usage':self.db.rows('SELECT kind,source,COUNT(*) count FROM service_usage WHERE user_id=? AND day=? GROUP BY kind,source',(uid,day))},[]
-        app=self.runtime.get(workspace);self.runtime.refresh_active(app)
+        app=self.runtime.get(workspace)
         env['radar.user']=user
+        if method=='GET' and path.startswith('/api/production/assets/'):
+            return app.route(env)
+        self.runtime.refresh_active(app)
         if path=='/api/opportunities/cover':
             from urllib.parse import parse_qs
             oid=parse_qs(env.get('QUERY_STRING','')).get('id',[''])[0]

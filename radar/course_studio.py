@@ -7,10 +7,12 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
 import secrets
 import threading
 import time
+import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
 from functools import lru_cache
@@ -279,7 +281,27 @@ class CourseStudio:
 
     @lru_cache(maxsize=64)
     def thumbnail(self,aid,width):
-        return media.thumbnail(self.asset(aid)['data'],width)
+        # Private workspace-local derivatives survive worker restarts. Never
+        # expose this directory as static files; routes still authenticate.
+        if not re.fullmatch('[a-f0-9]{24}',aid): raise PublishError(404,'图片不存在')
+        cache=self.studio.data_dir/'cache'/'course-previews-v2'
+        target=cache/f'{aid}-{width}.webp'
+        try:
+            if target.is_file(): return target.read_bytes()
+        except OSError: pass
+        data=media.thumbnail(self.asset(aid)['data'],width)
+        name=None
+        try:
+            cache.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=cache,delete=False) as file:
+                name=file.name;file.write(data)
+            os.replace(name,target)
+        except OSError: pass  # A full/read-only cache must not break previews.
+        finally:
+            if name:
+                try: os.unlink(name)
+                except OSError: pass
+        return data
 
     def add_asset(self,pid,raw):
         # Decode and normalize every provider/user image before storage.
@@ -664,7 +686,7 @@ class CourseStudio:
                 p['note_images']=rendered['images'];p['note_image_pages']=numbers;p['note_mode']=mode
             return self.write(p)
 
-    def export(self,b):
+    def export(self,b,binary=False):
         p=self.get(b.get('id'))
         if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新后导出')
         if p['job'] and p['job']['status'] in ACTIVE: raise PublishError(409,'正在制作，请完成后再导出')
@@ -674,7 +696,8 @@ class CourseStudio:
             labels={'lesson_plan':'教学设计','script':'逐页讲稿'}
             if key not in labels or not p.get('companions',{}).get(key): raise ValueError('请先生成对应的配套 Word')
             label=labels[key]
-            return {'filename':label+'.docx','mime':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','data':base64.b64encode(media.docx(label,p['companions'][key])).decode()}
+            data=media.docx(label,p['companions'][key])
+            return {'filename':label+'.docx','mime':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','data':data if binary else base64.b64encode(data).decode()}
         if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认')
         out=io.BytesIO()
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
@@ -695,34 +718,48 @@ class CourseStudio:
                 if not p['pages'] or any(not x.get('image_id') for x in p['pages']): raise ValueError('请先完成全部商品页面再导出')
                 if b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')
                 images=[self.asset(x['image_id'],p['id'])['data'] for x in p['pages']]
-                z.writestr('商品课件.pptx',course_pptx.export_pptx(p['pages'],images,p['brief']['title']))
-                z.writestr('商品课件.pdf',media.pdf(images))
-                for i,raw in enumerate(images,1): z.writestr(f'页面/{i:02d}.png',raw)
-                z.writestr('商品展示拼图.png',media.collage(images))
+                # PNG/PPTX/PDF are already compressed. Recompressing them here
+                # burns CPU for little gain on small Windows/Linux servers.
+                z.writestr('商品课件.pptx',course_pptx.export_pptx(p['pages'],images,p['brief']['title']),compress_type=zipfile.ZIP_STORED)
+                z.writestr('商品课件.pdf',media.pdf(images),compress_type=zipfile.ZIP_STORED)
+                for i,raw in enumerate(images,1): z.writestr(f'页面/{i:02d}.png',raw,compress_type=zipfile.ZIP_STORED)
+                z.writestr('商品展示拼图.png',media.collage(images),compress_type=zipfile.ZIP_STORED)
                 for key,label in [('lesson_plan','教学设计'),('script','逐页讲稿')]:
                     if p.get('companions',{}).get(key): z.writestr(label+'.docx',media.docx(label,p['companions'][key]))
                 packaging=p.get('packaging',{})
                 listing=('商品标题：'+packaging.get('title','')+'\n\n商品详情：\n'+packaging.get('description','')+'\n\n') if packaging else ''
                 z.writestr('商品说明.txt',listing+'PPT每页为整页图片，文字暂不可直接编辑。可在WPS/Canva另行转换并人工校对。')
             z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
-        return {'filename':'商品笔记.zip' if b.get('kind')=='notes' else '商品交付包.zip','data':base64.b64encode(out.getvalue()).decode()}
+        data=out.getvalue()
+        return {'filename':'商品笔记.zip' if b.get('kind')=='notes' else '商品交付包.zip','mime':'application/zip','data':data if binary else base64.b64encode(data).decode()}
 
 
-def route(store,user,method,path,q,b):
+def route(store,user,method,path,q,b,env=None):
     if method=='GET':
         if path=='/api/production/scenes': return 200,note_scenes.public_catalog(store.root),[]
         if path=='/api/production/projects': return 200,store.listing(),[]
         if path=='/api/production/project': return 200,store.get(q.get('id')),[]
         if path.startswith('/api/production/assets/'):
             aid=path.rsplit('/',1)[-1];size=q.get('w')
+            if size is not None and size not in ('320','480','960'): raise ValueError('预览宽度仅支持320、480或960')
+            # Authorize against the selected workspace before serving any cache
+            # hit or 304. Metadata query avoids reading the full private blob.
+            if not store.db.rows('SELECT id FROM course_assets WHERE id=?',(aid,)): raise PublishError(404,'图片不存在')
+            scope=str(store.studio.data_dir.resolve())
+            etag='"'+hashlib.sha256(f'{scope}:{aid}:{size or "original"}:v2'.encode()).hexdigest()+'"'
+            headers=[('ETag',etag),('Cache-Control','private, max-age=0, must-revalidate'),('Vary','Cookie')]
+            tags=(env or {}).get('HTTP_IF_NONE_MATCH','').split(',')
+            if any(tag.strip().removeprefix('W/') in (etag,'*') for tag in tags): return 304,b'',headers
             if size is not None:
-                if size not in ('320','480'): raise ValueError('缩略图宽度仅支持320或480')
                 data,mime=store.thumbnail(aid,int(size)),'image/webp'
             else:
                 asset=store.asset(aid);data,mime=asset['data'],asset['mime']
-            return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),('Cache-Control','private, max-age=31536000, immutable')]
+            return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),*headers]
     if method=='POST':
         if user.get('role')!='admin': raise PublishError(403,'只有管理员可以制作和修改商品')
+        if path=='/api/production/download':
+            result=store.export(b,binary=True)
+            return 200,result['data'],[('Content-Type',result['mime']),('Content-Disposition',"attachment; filename*=UTF-8''"+quote(result['filename'])),('Cache-Control','no-store')]
         handlers={'save':store.save,'upload':store.upload,'reference':store.reference,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export,
                   'delete-project':store.delete_project,'delete-note':store.delete_note}
         action=path.rsplit('/',1)[-1]

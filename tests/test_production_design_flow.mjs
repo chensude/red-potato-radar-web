@@ -13,11 +13,11 @@ function mount(p,{failedSave=false,dirty=false,confirmResult=true,copyResult=tru
   const s={project:p,dirty,loading:false,busy:false,projects,setProjects:update=>calls.push({setProjects:typeof update==='function'?update(projects):update}),guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;if(!current)current={...baseProject,id:'created',version:0};current={...current,...data,version:current.version+1};return current;}};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},
-    useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.scene&&page.composition&&page.image_id)?4:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
+    useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.image_id)?3:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
     downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
     api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
     copyText:async value=>{calls.push({copied:value});return copyResult;},
-    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',OutlineWorkspace:'OutlineWorkspace',ProductStyle:'ProductStyle',ProductDelivery:'ProductDelivery',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
+    CourseJobBar:'CourseJobBar',PageProduction:'PageProduction',OutlineWorkspace:'OutlineWorkspace',ProductStyle:'ProductStyle',ProductDelivery:'ProductDelivery',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;tree=context.ProductProduction({admin,report(){},notify:value=>notifications.push(value),onSelect:id=>navigations.push({kind:'product',id}),onNext:id=>navigations.push({kind:'notes',id})});};render();
   return {calls,confirmations,navigations,notifications,nodes:()=>walk(tree),render,component:name=>walk(tree).find(node=>node.type===name),button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label)),buttons:label=>walk(tree).filter(n=>n.type==='button'&&text(n).includes(label))};
@@ -66,7 +66,7 @@ test('confirming a style explicitly saves then starts AI design using the return
   assert.deepEqual(app.calls.map(x=>x.path),['save','start']);
   assert.equal(app.calls[0].data.master_confirmed,true);
   assert.equal(app.calls[1].data.kind,'storyboard');assert.equal(app.calls[1].data.version,4);
-  assert.ok(app.nodes().some(n=>n.type==='PageDesigns'));
+  assert.ok(app.nodes().some(n=>n.type==='PageProduction'));
 });
 test('failed save does not start design or submit a paid image',async()=>{
   const app=mount(p,{failedSave:true});app.button('主画面风格').props.onClick();app.render();

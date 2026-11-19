@@ -309,10 +309,10 @@ class CourseTests(unittest.TestCase):
         user_id=self.db.rows("SELECT id FROM users WHERE username='viewer'")[0]['id']
         token,_=security.create_session(self.db,user_id)
         app=Application(self.db,Worker(self.db,Path(self.tmp.name)),self.root,Path(self.tmp.name))
-        def request(cookie='',query=''):
+        def request(cookie='',query='',etag=''):
             result={}
             env={'REQUEST_METHOD':'GET','PATH_INFO':'/api/production/assets/'+aid,'QUERY_STRING':query,
-                 'wsgi.input':io.BytesIO(), 'HTTP_COOKIE':cookie}
+                 'wsgi.input':io.BytesIO(), 'HTTP_COOKIE':cookie,'HTTP_IF_NONE_MATCH':etag}
             def start(status,headers): result.update(status=int(status.split()[0]),headers=headers)
             result['body']=b''.join(app(env,start));return result
         denied=request();self.assertEqual(denied['status'],401)
@@ -320,14 +320,42 @@ class CourseTests(unittest.TestCase):
         response=request('radar_session='+token);self.assertEqual(response['status'],200)
         self.assertEqual(response['body'],self.s.asset(aid)['data'])
         self.assertEqual([v for k,v in response['headers'] if k.lower()=='cache-control'],
-                         ['private, max-age=31536000, immutable'])
+                         ['private, max-age=0, must-revalidate'])
         preview=request('radar_session='+token,'w=320');self.assertEqual(preview['status'],200)
         self.assertEqual([v for k,v in preview['headers'] if k.lower()=='content-type'],['image/webp'])
         with Image.open(io.BytesIO(preview['body'])) as image:
             self.assertEqual(image.size,(320,180));self.assertEqual(image.format,'WEBP')
         self.assertEqual([v for k,v in preview['headers'] if k.lower()=='cache-control'],
-                         ['private, max-age=31536000, immutable'])
+                         ['private, max-age=0, must-revalidate'])
+        etag=dict(preview['headers'])['ETag']
+        with patch.object(app.production,'thumbnail',side_effect=AssertionError('304 must not load image')):
+            cached=request('radar_session='+token,'w=320',etag)
+        self.assertEqual(cached['status'],304);self.assertEqual(cached['body'],b'')
+        self.assertNotIn('Content-Length',dict(cached['headers']))
+        self.assertEqual(request('', 'w=320',etag)['status'],401)
+        large=request('radar_session='+token,'w=960');self.assertEqual(large['status'],200)
+        self.assertNotEqual(dict(large['headers'])['ETag'],etag)
+        self.db.execute('DELETE FROM course_assets WHERE id=?',(aid,))
+        self.assertEqual(request('radar_session='+token,'w=320',etag)['status'],404)
         self.assertEqual(request('radar_session='+token,'w=321')['status'],400)
+    def test_binary_download_keeps_zip_valid_without_base64_and_cache_survives_restart(self):
+        self.finished()
+        status,data,headers=route(self.s,{'role':'admin'},'POST','/api/production/download',{},
+                                {'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+        self.assertEqual(status,200);self.assertTrue(data.startswith(b'PK'))
+        self.assertEqual(dict(headers)['Content-Type'],'application/zip')
+        self.assertIn('attachment;',dict(headers)['Content-Disposition'])
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertIsNone(archive.testzip());self.assertIn('商品课件.pdf',archive.namelist())
+            self.assertIn('商品课件.pptx',archive.namelist())
+            self.assertEqual(archive.getinfo('页面/01.png').compress_type,zipfile.ZIP_STORED)
+        with self.assertRaises(PublishError):
+            route(self.s,{'role':'viewer'},'POST','/api/production/download',{},
+                  {'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+        aid=self.p['pages'][0]['image_id'];preview=self.s.thumbnail(aid,960)
+        self.s.thumbnail.cache_clear()
+        with patch('radar.course_studio.media.thumbnail',side_effect=AssertionError('disk cache must avoid decoding')):
+            self.assertEqual(self.s.thumbnail(aid,960),preview)
     def test_first_ui_save_accepts_empty_outline(self):
         self.brief()
         self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'brief':self.p['brief'],'pages':[],'style':'','outline_confirmed':False})

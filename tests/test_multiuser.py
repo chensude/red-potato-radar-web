@@ -23,12 +23,12 @@ class MultiUserTest(unittest.TestCase):
         self.app=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
         self.owner,self.csrf=create_session(self.db,1)
     def tearDown(self):self.tmp.cleanup()
-    def request(self,path,body=None,token=None,csrf=None,method=None):
+    def request(self,path,body=None,token=None,csrf=None,method=None,etag=''):
         raw=json.dumps(body).encode() if body is not None else b''
         route,_,query=path.partition('?')
         env={'REQUEST_METHOD':method or ('POST' if body is not None else 'GET'),'PATH_INFO':route,'QUERY_STRING':query,
              'HTTP_HOST':'localhost','wsgi.url_scheme':'http','wsgi.input':io.BytesIO(raw),'CONTENT_TYPE':'application/json',
-             'CONTENT_LENGTH':str(len(raw)),'HTTP_COOKIE':'radar_session='+(token or self.owner),'HTTP_X_CSRF_TOKEN':csrf or self.csrf,'REMOTE_ADDR':'127.0.0.1'}
+             'CONTENT_LENGTH':str(len(raw)),'HTTP_COOKIE':'radar_session='+(token or self.owner),'HTTP_X_CSRF_TOKEN':csrf or self.csrf,'REMOTE_ADDR':'127.0.0.1','HTTP_IF_NONE_MATCH':etag}
         result={}
         def response(status,headers):result.update(status=int(status.split()[0]),headers=headers)
         value=b''.join(self.app(env,response));result['data']=json.loads(value) if value.startswith(b'{') else value
@@ -119,6 +119,15 @@ class MultiUserTest(unittest.TestCase):
         self.assertEqual(uploaded['status'],200,uploaded);aid=uploaded['data']['master_id']
         self.assertEqual(self.request('/api/production/assets/'+aid,token=token)['status'],200)
         self.assertEqual(self.request('/api/production/assets/'+aid)['status'],404)
+        preview=self.request('/api/production/assets/'+aid+'?w=960',token=token)
+        etag=dict(preview['headers'])['ETag']
+        self.assertEqual(dict(preview['headers'])['Cache-Control'],'private, max-age=0, must-revalidate')
+        from unittest.mock import patch
+        with patch.object(self.app.runtime,'refresh_active',side_effect=AssertionError('image request must skip task scan')):
+            cached=self.request('/api/production/assets/'+aid+'?w=960',token=token,etag=etag)
+        self.assertEqual(cached['status'],304);self.assertEqual(cached['data'],b'')
+        self.assertEqual(self.request('/api/production/assets/'+aid+'?w=960',etag=etag)['status'],404)
+        self.assertEqual(self.request('/api/production/assets/'+aid+'?w=960',token='invalid',etag=etag)['status'],401)
         member=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0];app=self.app.runtime.get(member)
         with app.db.connect() as c:self.assertTrue(c.execute('SELECT data FROM course_assets WHERE id=?',(aid,)).fetchone()[0].startswith(PREFIX))
         self.assertTrue(list((self.data/'files'/member['id']).rglob('*')))
@@ -127,6 +136,18 @@ class MultiUserTest(unittest.TestCase):
         image_id=legacy['data']['image']['id']
         self.assertEqual(self.request('/api/note-images/'+image_id,token=token)['data'],image.getvalue())
         self.assertEqual(self.request('/api/note-images/'+image_id)['status'],404)
+        project=app.production.get(project['id'])
+        project.update(outline_confirmed=True,master_confirmed=True,pages=[{
+            'number':1,'title':'测试','body':'正文','scene':'课堂','composition':'左文右图','image_id':aid}])
+        project=app.production.write(project)
+        body={'id':project['id'],'version':project['version'],'kind':'product','reviewed':True}
+        result=self.request('/api/production/download',body,token,csrf)
+        self.assertEqual(result['status'],200,result);self.assertTrue(result['data'].startswith(b'PK'))
+        self.assertEqual(dict(result['headers'])['Cache-Control'],'no-store')
+        self.assertEqual(self.request('/api/production/download',body,token,'wrong')['status'],403)
+        self.assertEqual(self.request('/api/production/download',body)['status'],404)
+        self.request('/api/admin/members/update',{'id':uid,'disabled':True})
+        self.assertEqual(self.request('/api/production/assets/'+aid+'?w=960',token=token,etag=etag)['status'],401)
     def test_own_key_requests_ignore_legacy_quotas_and_queue_remains_persistent(self):
         uid,token,csrf,_=self.member()
         member=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0]

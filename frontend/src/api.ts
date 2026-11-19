@@ -2,7 +2,33 @@ let csrf = '';
 export const setCsrf = (value: string) => { csrf = value; };
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 export type ApiOptions = { signal?: AbortSignal; timeoutMs?: number };
+type DownloadOptions={filename:string;timeoutMs?:number};
 export const isAbortError = (error: unknown) => error instanceof Error && error.name === 'AbortError';
+
+// Keep large exports binary: base64 + Uint8Array.from materializes millions of
+// JS characters and can freeze the tab even after the server finishes packing.
+export async function downloadFile(path:string,body:object,options:DownloadOptions){
+  const controller=new AbortController();
+  const timer=window.setTimeout(()=>controller.abort(),options.timeoutMs??120_000);
+  try{
+    const response=await fetch('/api'+path,{method:'POST',credentials:'same-origin',signal:controller.signal,
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
+    if(!response.ok){
+      if(response.status===401)window.dispatchEvent(new Event('session-expired'));
+      const error=await response.json().catch(()=>({error:`下载失败 (${response.status})`}));
+      throw new ApiError(error.error||'下载失败',response.status);
+    }
+    const blob=await response.blob();
+    if(!blob.size)throw new Error('下载文件为空，请重试');
+    const url=URL.createObjectURL(blob),anchor=document.createElement('a');
+    anchor.href=url;anchor.download=options.filename;anchor.hidden=true;
+    document.body.appendChild(anchor);anchor.click();anchor.remove();
+    window.setTimeout(()=>URL.revokeObjectURL(url),60_000);
+  }catch(error){
+    if(controller.signal.aborted)throw new ApiError('打包超时，请重试；若再次超时，请联系管理员检查服务日志',408);
+    throw error;
+  }finally{window.clearTimeout(timer);}
+}
 
 function cancelledError() { const error = new Error('请求已取消'); error.name = 'AbortError'; return error; }
 
