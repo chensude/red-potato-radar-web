@@ -7,8 +7,8 @@ const source=readFileSync(new URL('../frontend/src/ProductProduction.tsx',import
 const compiled=transformSync('ProductProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
-function mount(p,{failedSave=false,dirty=false,confirmResult=true,projects=[],admin=true}={}){
-  const calls=[],confirmations=[],navigations=[],slots=[];let cursor=0,tree,current=p;
+function mount(p,{failedSave=false,dirty=false,confirmResult=true,copyResult=true,projects=[],admin=true}={}){
+  const calls=[],confirmations=[],navigations=[],notifications=[],slots=[];let cursor=0,tree,current=p;
   const confirmAction=async message=>{confirmations.push(message);return confirmResult;};
   const s={project:p,dirty,loading:false,busy:false,projects,setProjects:update=>calls.push({setProjects:typeof update==='function'?update(projects):update}),guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;if(!current)current={...baseProject,id:'created',version:0};current={...current,...data,version:current.version+1};return current;}};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
@@ -16,10 +16,11 @@ function mount(p,{failedSave=false,dirty=false,confirmResult=true,projects=[],ad
     useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.scene&&page.composition&&page.image_id)?4:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
     downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
     api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
-    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',OutlineWorkspace:'OutlineWorkspace',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
+    copyText:async value=>{calls.push({copied:value});return copyResult;},
+    CourseJobBar:'CourseJobBar',PageDesigns:'PageDesigns',OutlineWorkspace:'OutlineWorkspace',ProductStyle:'ProductStyle',ProductDelivery:'ProductDelivery',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
   vm.runInContext(compiled,context);
-  const render=()=>{cursor=0;tree=context.ProductProduction({admin,report(){},notify(){},onSelect:id=>navigations.push({kind:'product',id}),onNext:id=>navigations.push({kind:'notes',id})});};render();
-  return {calls,confirmations,navigations,nodes:()=>walk(tree),render,button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label)),buttons:label=>walk(tree).filter(n=>n.type==='button'&&text(n).includes(label))};
+  const render=()=>{cursor=0;tree=context.ProductProduction({admin,report(){},notify:value=>notifications.push(value),onSelect:id=>navigations.push({kind:'product',id}),onNext:id=>navigations.push({kind:'notes',id})});};render();
+  return {calls,confirmations,navigations,notifications,nodes:()=>walk(tree),render,component:name=>walk(tree).find(node=>node.type===name),button:label=>walk(tree).find(n=>n.type==='button'&&text(n).includes(label)),buttons:label=>walk(tree).filter(n=>n.type==='button'&&text(n).includes(label))};
 }
 const baseProject={id:'p',version:3,updated_at:'2026-11-18T12:00:00Z',brief:{title:'家长会',audience:'班主任',grade:'一年级',subject:'班级管理',scenario:'家长会',page_count:1,reference_text:''},pages:[{number:1,title:'家长会',body:'同心陪伴',scene:'',composition:''}],master_id:'master',style:'温暖',master_confirmed:false,outline_confirmed:true,keywords:'',notes:[],note_images:[],job:null};
 const p=baseProject;
@@ -61,7 +62,7 @@ test('existing notes are managed from their product card and project deletion us
 test('confirming a style explicitly saves then starts AI design using the returned version',async()=>{
   const app=mount(p);assert.equal(app.calls.length,0);
   app.button('主画面风格').props.onClick();app.render();
-  app.button('使用风格并让 AI').props.onClick();await new Promise(setImmediate);app.render();
+  app.component('ProductStyle').props.onConfirm();await new Promise(setImmediate);app.render();
   assert.deepEqual(app.calls.map(x=>x.path),['save','start']);
   assert.equal(app.calls[0].data.master_confirmed,true);
   assert.equal(app.calls[1].data.kind,'storyboard');assert.equal(app.calls[1].data.version,4);
@@ -69,7 +70,7 @@ test('confirming a style explicitly saves then starts AI design using the return
 });
 test('failed save does not start design or submit a paid image',async()=>{
   const app=mount(p,{failedSave:true});app.button('主画面风格').props.onClick();app.render();
-  app.button('使用风格并让 AI').props.onClick();await new Promise(setImmediate);
+  app.component('ProductStyle').props.onConfirm();await new Promise(setImmediate);
   assert.deepEqual(app.calls.map(x=>x.path),['save']);
 });
 
@@ -80,7 +81,7 @@ test('outline confirmation uses the existing save flow without starting a provid
   await workspace.props.onConfirm();app.render();
   assert.deepEqual(app.calls.map(call=>call.path),['save']);
   assert.equal(app.calls[0].data.outline_confirmed,true);
-  assert.ok(app.button('使用风格并让 AI'));
+  assert.ok(app.component('ProductStyle'));
   const failed=mount(p,{failedSave:true});
   await failed.nodes().find(node=>node.type==='OutlineWorkspace').props.onConfirm();failed.render();
   assert.ok(failed.nodes().find(node=>node.type==='OutlineWorkspace'),'save failure must stay on the outline step');
@@ -88,7 +89,7 @@ test('outline confirmation uses the existing save flow without starting a provid
 test('existing complete designs are not automatically regenerated by confirming style',async()=>{
   const app=mount({...p,pages:[{...p.pages[0],scene:'校园',composition:'左侧文字'}]});
   app.button('主画面风格').props.onClick();app.render();
-  app.button('使用这个风格').props.onClick();await new Promise(setImmediate);
+  app.component('ProductStyle').props.onConfirm();await new Promise(setImmediate);
   assert.deepEqual(app.calls.map(x=>x.path),['save']);
 });
 test('saved projects stay quiet while dirty projects show one concise save action',()=>{
@@ -101,25 +102,19 @@ test('saved projects stay quiet while dirty projects show one concise save actio
   assert.equal(dirty.nodes().some(n=>n.props?.className==='cp-save-state'&&text(n)==='已保存'),false);
   assert.equal(dirty.nodes().some(n=>n.type==='button'&&text(n)==='保存修改'),false);
 });
-test('export is thumbnail-first, opens originals, removes guidance copy, and confirms downloads',async()=>{
+test('delivery opens originals and confirms full pack downloads',async()=>{
   const ready={...p,master_confirmed:true,pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
   const app=mount(ready);
   app.button('导出商品').props.onClick();app.render();
-  const pageImage=app.nodes().find(n=>n.type==='img'&&n.props.alt==='家长会');
-  assert.match(pageImage.props.src,/^\/api\/production\/assets\/page1\?w=\d+$/);
-  assert.equal(pageImage.props.decoding,'async');
-  assert.ok(pageImage.props.width>0);assert.ok(pageImage.props.height>0);
-  pageImage.props.onClick();app.render();
+  app.component('ProductDelivery').props.onPreview('/api/production/assets/page1');app.render();
   assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='页面完整预览').props.src,'/api/production/assets/page1');
-  const allText=text(app.nodes());
-  for(const copy of ['课件 PPTX + PDF','真实页面商品展示拼图','PPT 为整页图片','我已检查页面文字','商品做好了，去做商品笔记','制作商品笔记'])assert.equal(allText.includes(copy),false,copy);
-  app.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
+  app.component('ProductDelivery').props.onDownload();await new Promise(setImmediate);
   assert.deepEqual(app.confirmations,['请先确认已检查所有页面文字、事实与画面。']);
   assert.equal(app.calls.at(-1).download.kind,'product');
 
   const cancelled=mount(ready,{confirmResult:false});
   cancelled.button('导出商品').props.onClick();cancelled.render();
-  cancelled.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
+  cancelled.component('ProductDelivery').props.onDownload();await new Promise(setImmediate);
   assert.equal(cancelled.confirmations.length,1);
   assert.equal(cancelled.calls.some(call=>call.download),false);
 });
@@ -128,7 +123,30 @@ test('dirty export saves first and downloads the saved project version',async()=
   const ready={...p,master_confirmed:true,pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
   const app=mount(ready,{dirty:true});
   app.button('导出商品').props.onClick();app.render();
-  app.button('下载完整商品交付包').props.onClick();await new Promise(setImmediate);
+  app.component('ProductDelivery').props.onDownload();await new Promise(setImmediate);
   assert.equal(app.calls[0].path,'save');
   assert.equal(app.calls.at(-1).download.project.version,4);
+});
+
+test('regenerating companion documents or listing explicitly confirms replacement',async()=>{
+  const ready={...p,companions:{lesson_plan:'教案',script:'讲稿'},packaging:{title:'标题',description:'详情'}};
+  const app=mount(ready);app.button('导出商品').props.onClick();app.render();
+  app.component('ProductDelivery').props.onGenerate('companions');await new Promise(setImmediate);
+  app.component('ProductDelivery').props.onGenerate('packaging');await new Promise(setImmediate);
+  assert.deepEqual(app.calls.map(call=>call.data?.kind),['companions','packaging']);
+  assert.equal(app.confirmations.length,2);
+  const cancelled=mount(ready,{confirmResult:false});cancelled.button('导出商品').props.onClick();cancelled.render();
+  cancelled.component('ProductDelivery').props.onGenerate('companions');await new Promise(setImmediate);
+  cancelled.component('ProductDelivery').props.onGenerate('packaging');await new Promise(setImmediate);
+  assert.equal(cancelled.calls.length,0);
+});
+
+test('delivery copy uses the shared secure-context fallback and reports failure honestly',async()=>{
+  const app=mount(p);app.button('导出商品').props.onClick();app.render();
+  app.component('ProductDelivery').props.onCopy('只有标题','商品标题');await new Promise(setImmediate);
+  assert.deepEqual(app.calls,[{copied:'只有标题'}]);
+  assert.deepEqual(app.notifications,['商品标题已复制']);
+  const failed=mount(p,{copyResult:false});failed.button('导出商品').props.onClick();failed.render();
+  failed.component('ProductDelivery').props.onCopy('详情','商品详情');await new Promise(setImmediate);
+  assert.deepEqual(failed.notifications,['复制失败，请选择内容手动复制']);
 });
