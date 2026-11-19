@@ -335,6 +335,9 @@ def save_note(db, note, source_id, run_id, detail_ok=False, detail_error=''):
 def public_note(row):
     for field in ('images', 'tags'):
         row[field] = json.loads(row[field])
+    if not row.get('cover'):
+        covers = note_cover_urls(row)
+        row['cover'] = covers[0] if covers else ''
     row['url'] = 'https://www.xiaohongshu.com/explore/' + row['id']
     for field in ('likes', 'collects', 'comments'):
         previous = row.get('previous_' + field)

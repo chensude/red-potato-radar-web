@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, dateTime, num } from './api';
 import { Modal } from './components';
+import { BLOGGER_MONITORING_ENABLED } from './features';
 import './note-collection.css';
 
 export type Config = {enabled:boolean;interval_hours:number;limit:number;details:boolean;sort:string;next_at:string|null;key_saved:boolean;request_limit:number};
@@ -17,7 +18,7 @@ export function CollectorSettings({cfg,close,saved,embedded=false}:{cfg:Config;c
 
     <label>TikHub API Key<input aria-label="TikHub API Key" type="password" autoComplete="new-password" value={key} onChange={e=>setKey(e.target.value)} placeholder={cfg.key_saved?'已保存，留空保留原值':'粘贴你的 TikHub API Key'}/></label>
     {cfg.key_saved&&<label className="checkbox-label"><input type="checkbox" checked={clear} onChange={e=>setClear(e.target.checked)}/>清除已保存的 Key</label>}
-    <label className="checkbox-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用定时更新关注的博主</label>
+    {BLOGGER_MONITORING_ENABLED&&<label className="checkbox-label"><input type="checkbox" checked={draft.enabled} onChange={e=>setDraft({...draft,enabled:e.target.checked})}/>启用定时更新关注的博主</label>}
     <div className="form-grid"><label>采集频率<select aria-label="采集频率" value={draft.interval_hours} onChange={e=>setDraft({...draft,interval_hours:Number(e.target.value)})}><option value={24}>每24小时一次</option><option value={12}>每12小时一次</option></select></label><label>每个来源每轮最多发现<input type="number" min={1} max={50} value={draft.limit} onChange={e=>setDraft({...draft,limit:Number(e.target.value)})}/></label></div>
     <details><summary>高级选项</summary><label>关键词搜索排序<select value={draft.sort} onChange={e=>setDraft({...draft,sort:e.target.value})}><option value="time_descending">最新发布</option><option value="popularity_descending">最多点赞</option><option value="collect_descending">最多收藏</option><option value="comment_descending">最多评论</option><option value="general">综合排序</option></select></label>
     <label className="checkbox-label"><input type="checkbox" checked={draft.details} onChange={e=>setDraft({...draft,details:e.target.checked})}/>获取完整正文、图片和互动数据，并跟踪近期笔记</label>

@@ -215,6 +215,32 @@ class TrackingTests(unittest.TestCase):
         self.assertEqual(nt.image_urls(value),[])
         self.assertLessEqual(len(nt.image_urls([f'https://sns-img.xhscdn.com/{i}.jpg' for i in range(100)])),12)
 
+    def test_saved_note_cover_falls_back_to_images_without_writes_or_requests(self):
+        image = 'https://sns-img.xhscdn.com/saved-image.jpg'
+        cover = 'https://sns-img.xhscdn.com/original-cover.jpg'
+        cases = [
+            (N1, 'normal', '', [image], image),
+            (N2, 'video', '', [{'urlDefault': image}], image),
+            ('d' * 24, 'normal', '', [], ''),
+            ('e' * 24, 'normal', cover, [image], cover),
+            ('f' * 24, 'normal', '', ['https://evil.example/image.jpg'], ''),
+        ]
+        for nid, kind, stored_cover, images, expected in cases:
+            self.db.execute('''INSERT INTO xhs_notes(id,note_type,cover,images,first_seen,last_seen)
+                VALUES (?,?,?,?,?,?)''', (nid, kind, stored_cover, json.dumps(images), stamp(), stamp()))
+        stored = self.db.rows('SELECT * FROM xhs_notes ORDER BY id')
+        with patch.object(nt.TikHub, 'get') as network:
+            listed = {row['id']: row for row in nt.list_notes(self.db, {})['notes']}
+            for nid, kind, stored_cover, images, expected in cases:
+                with self.subTest(note_type=kind, cover=stored_cover, images=images):
+                    direct = nt.public_note({'id': nid, 'cover': stored_cover,
+                                            'images': json.dumps(images), 'tags': '[]'})
+                    self.assertEqual(direct['cover'], expected)
+                    self.assertEqual(listed[nid]['cover'], expected)
+                    self.assertEqual(nt.note_detail(self.db, nid)['note']['cover'], expected)
+            network.assert_not_called()
+        self.assertEqual(self.db.rows('SELECT * FROM xhs_notes ORDER BY id'), stored)
+
     def test_api_adapter_preserves_sessions_cursors_and_rejects_success_wrapped_errors(self):
         client = nt.TikHub('fixture-private-key', lambda: None, lambda n: None)
         response = {'notes': [{'note_id': N1, 'cursor': 'next-one'}], 'has_more': True}
