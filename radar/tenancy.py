@@ -63,7 +63,9 @@ class WorkspaceRuntime:
 
     def policy(self,uid):
         rows=self.db.rows('SELECT * FROM member_policies WHERE user_id=?',(uid,))
-        return rows[0] if rows else {'user_id':uid,'disabled':0,'shared_ai':0,'ai_daily_limit':100,'image_daily_limit':20}
+        # Keep legacy quota columns in storage for safe upgrades, but roles only
+        # control application access. Members bring and pay for their own keys.
+        return {'user_id':uid,'disabled':rows[0]['disabled'] if rows else 0}
 
     def get(self,workspace):
         wid=workspace['id']
@@ -96,12 +98,8 @@ class WorkspaceRuntime:
                 value=local.read_text(encoding='utf-8').strip() if local.exists() else ''
                 if value:return value
                 if wid=='main':return os.environ.get('APIMART_API_KEY','').strip()
-                if self.policy(workspace['owner_id'])['shared_ai']:
-                    shared=self.root.data_dir/'secrets'/'apimart.key'
-                    return shared.read_text(encoding='utf-8').strip() if shared.exists() else self.root.studio.key()
                 return ''
             app.studio.key=key;worker.notes.research.key=key
-            original_tikhub=worker.notes.key
             if wid!='main':
                 worker.notes.key=lambda:(folder/'secrets'/'tikhub.key').read_text(encoding='utf-8').strip() if (folder/'secrets'/'tikhub.key').exists() else ''
             factory=lambda *args,**kwargs:MeteredAI(self,workspace,*args,**kwargs)
@@ -127,10 +125,8 @@ class WorkspaceRuntime:
         app.worker.discovery.active=rows[0]['id'] if rows else None
 
     def charge(self,workspace,kind):
-        uid=workspace['owner_id'];policy=self.policy(uid)
-        if policy['disabled']:raise ValueError('账号已停用')
-        # A row lock serializes the allowance check and reservation, across all
-        # processes. Failed/unknown submissions conservatively retain a slot.
+        """Audit own-key requests, without imposing a platform daily allowance."""
+        uid=workspace['owner_id']
         self.db.execute('INSERT OR IGNORE INTO member_policies(user_id,updated_at) VALUES(?,?)',(uid,stamp()))
         day=stamp()[:10]
         with self.db.connect() as c:
@@ -138,12 +134,7 @@ class WorkspaceRuntime:
             suffix=' FOR UPDATE' if isinstance(self.db,MySQLDatabase) else ''
             current=c.execute('SELECT * FROM member_policies WHERE user_id=?'+suffix,(uid,)).fetchone()
             if current['disabled']:raise ValueError('账号已停用')
-            limit=current['image_daily_limit' if kind=='image' else 'ai_daily_limit']
-            used=c.execute('SELECT COUNT(*) n FROM service_usage WHERE user_id=? AND day=? AND kind=?',(uid,day,kind)).fetchone()['n']
-            if used>=limit:raise ValueError('今日'+('绘图' if kind=='image' else '文字生成')+'额度已用完，请联系管理员')
-            local=(self.root.data_dir if workspace['id']=='main' else self.root.data_dir/'workspaces'/workspace['id'])/'secrets'/'apimart.key'
-            source='own' if local.exists() or workspace['id']=='main' else 'shared'
-            c.execute('INSERT INTO service_usage(id,user_id,workspace_id,kind,source,day,created_at) VALUES(?,?,?,?,?,?,?)',(secrets.token_hex(12),uid,workspace['id'],kind,source,day,stamp()))
+            c.execute('INSERT INTO service_usage(id,user_id,workspace_id,kind,source,day,created_at) VALUES(?,?,?,?,?,?,?)',(secrets.token_hex(12),uid,workspace['id'],kind,'own',day,stamp()))
 
 
 class MeteredAI(research.APIMart):
@@ -157,7 +148,7 @@ class MeteredAI(research.APIMart):
         if body is not None and path in ('/images/generations','/responses','/chat/completions'):
             try:self.runtime.charge(self.workspace,'image' if path=='/images/generations' else 'text')
             except ValueError as error:
-                rejected=research.nt.TrackingError(str(error));rejected.http_status=429;rejected.definite_no_submission=True
+                rejected=research.nt.TrackingError(str(error));rejected.http_status=403;rejected.definite_no_submission=True
                 raise rejected from None
         return super().request(path,body)
 
@@ -264,12 +255,9 @@ class MultiUserApplication(Application):
         if method=='GET':
             if path in ('/api/users','/api/admin/members'):
                 users=self.db.rows('SELECT id,username,role,created_at FROM users ORDER BY id')
-                policies={p['user_id']:p for p in self.db.rows('SELECT * FROM member_policies')}
+                policies={p['user_id']:{'disabled':p['disabled']} for p in self.db.rows('SELECT * FROM member_policies')}
                 workspaces={w['owner_id']:w for w in self.db.rows('SELECT * FROM workspaces')}
-                usage={}
-                for row in self.db.rows('SELECT user_id,kind,COUNT(*) n FROM service_usage WHERE day=? GROUP BY user_id,kind',(stamp()[:10],)):
-                    usage.setdefault(row['user_id'],{})[row['kind']]=row['n']
-                return 200,{'users':[{**u,**policies.get(u['id'],{'disabled':0,'shared_ai':0,'ai_daily_limit':100,'image_daily_limit':20}),'workspace':workspaces.get(u['id']) or self.runtime.workspace(u),'usage_today':usage.get(u['id'],{})} for u in users]},[]
+                return 200,{'users':[{**u,**policies.get(u['id'],{'disabled':0}),'workspace':workspaces.get(u['id']) or self.runtime.workspace(u)} for u in users]},[]
             if path=='/api/admin/invitations':return 200,{'invitations':self.db.rows('SELECT id,created_at,expires_at,used_by,revoked FROM invitations ORDER BY created_at DESC LIMIT 100')},[]
             if path=='/api/admin/usage':return 200,{'usage':self.db.rows('SELECT u.username,s.user_id,s.day,s.kind,s.source,COUNT(*) count FROM service_usage s JOIN users u ON u.id=s.user_id GROUP BY u.username,s.user_id,s.day,s.kind,s.source ORDER BY s.day DESC LIMIT 1000')},[]
             raise HTTPError(404,'未找到接口')
@@ -296,16 +284,12 @@ class MultiUserApplication(Application):
         if path in ('/api/users-delete','/api/admin/members/update'):
             if uid==user['id'] and (body.get('disabled') or body.get('role') not in (None,'admin') or path=='/api/users-delete'):raise ValueError('不能停用或降级自己的管理员账号')
             policy=self.runtime.policy(uid)
-            for key in ('disabled','shared_ai'):
+            for key in ('disabled',):
                 if key in body:
                     if type(body[key]) is not bool:raise ValueError('成员设置格式不正确')
                     policy[key]=int(body[key])
             if path=='/api/users-delete':policy['disabled']=1
-            for key in ('ai_daily_limit','image_daily_limit'):
-                if key in body:
-                    if type(body[key]) is not int or not 0<=body[key]<=100000:raise ValueError('额度须为0—100000')
-                    policy[key]=body[key]
-            self.db.execute('INSERT OR REPLACE INTO member_policies VALUES(?,?,?,?,?,?)',(uid,policy['disabled'],policy['shared_ai'],policy['ai_daily_limit'],policy['image_daily_limit'],stamp()))
+            self.db.execute('INSERT OR REPLACE INTO member_policies(user_id,disabled,updated_at) VALUES(?,?,?)',(uid,policy['disabled'],stamp()))
             role=body.get('role')
             if role is not None:
                 if role not in ('member','viewer','admin'):raise ValueError('角色不正确')

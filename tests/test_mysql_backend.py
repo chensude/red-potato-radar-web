@@ -14,6 +14,7 @@ class MySQLCompilerTest(unittest.TestCase):
             'SELECT * FROM opportunities WHERE title=? COLLATE NOCASE',
             'INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',
             'INSERT OR REPLACE INTO settings VALUES (?,?)',
+            'INSERT OR REPLACE INTO member_policies(user_id,disabled,updated_at) VALUES(?,?,?)',
             'INSERT OR IGNORE INTO settings VALUES (?,?)',
             "SELECT json_extract(data,'$.title') title FROM discovery_products",
             "SELECT 'x'||id FROM opportunities",

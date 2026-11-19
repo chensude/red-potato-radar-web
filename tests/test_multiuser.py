@@ -77,16 +77,73 @@ class MultiUserTest(unittest.TestCase):
         image_id=legacy['data']['image']['id']
         self.assertEqual(self.request('/api/note-images/'+image_id,token=token)['data'],image.getvalue())
         self.assertEqual(self.request('/api/note-images/'+image_id)['status'],404)
-    def test_quota_reservations_and_persistent_queue(self):
+    def test_own_key_requests_ignore_legacy_quotas_and_queue_remains_persistent(self):
         uid,token,csrf,_=self.member()
         member=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0]
-        self.request('/api/admin/members/update',{'id':uid,'image_daily_limit':1})
-        self.app.runtime.charge(member,'image')
-        with self.assertRaises(ValueError):self.app.runtime.charge(member,'image')
+        # Existing installations can retain zero allowances; neither members
+        # nor administrators should be gated when using their own paid token.
+        self.db.execute('INSERT OR REPLACE INTO member_policies VALUES(?,?,?,?,?,?)',(uid,0,1,0,0,'old-config'))
+        for kind in ('image','image','text','text'):self.app.runtime.charge(member,kind)
+        self.assertEqual(len(self.db.rows('SELECT id FROM service_usage WHERE user_id=? AND source=?',(uid,'own'))),4)
+        self.app.runtime.charge(self.db.rows("SELECT * FROM workspaces WHERE id='main'")[0],'image')
+        members=self.request('/api/admin/members')['data']['users']
+        for item in members:
+            for removed in ('shared_ai','ai_daily_limit','image_daily_limit','usage_today'):
+                self.assertNotIn(removed,item)
         from radar.task_queue import enqueue
         enqueue(self.app.runtime,member,'course','some-task',{})
         fresh=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
         self.assertEqual(fresh.db.rows("SELECT status FROM service_tasks WHERE target='some-task'")[0]['status'],'queued')
+
+    def test_member_own_tokens_drive_all_ai_clients_without_admin_approval(self):
+        from unittest.mock import patch
+        from radar.tenancy import MeteredAI
+        uid,token,csrf,_=self.member()
+        ws=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0]
+        scoped=self.app.runtime.get(ws)
+        own_ai='friend-private-apimart-key';own_data='friend-private-tikhub-key'
+        with patch.dict(os.environ,{'APIMART_API_KEY':'admin-environment-key','TIKHUB_API_KEY':'admin-collection-key'}):
+            saved=self.request('/api/xhs/ai-settings',{'api_key':own_ai},token,csrf)
+            self.assertEqual(saved['status'],200,saved)
+            cfg=self.request('/api/xhs/status',token=token)['data']['config']
+            cfg.update(api_key=own_data)
+            saved=self.request('/api/xhs/settings',cfg,token,csrf)
+            self.assertEqual(saved['status'],200,saved)
+            self.assertEqual(scoped.studio.key(),own_ai)
+            self.assertEqual(scoped.worker.notes.research.key(),own_ai)
+            self.assertEqual(scoped.worker.notes.key(),own_data)
+            self.assertEqual(scoped.production.client().key,own_ai)
+            self.db.execute('INSERT OR REPLACE INTO member_policies VALUES(?,?,?,?,?,?)',(uid,0,0,0,0,'old-config'))
+            with patch('radar.research.APIMart.request',return_value={'fixture':True}) as provider:
+                for factory in (scoped.studio.client_factory,scoped.production.client_factory,scoped.studio_images.client_factory,scoped.worker.notes.research.client_factory,scoped.worker.opportunities.ai_factory):
+                    client=factory(own_ai,{})
+                    self.assertIsInstance(client,MeteredAI)
+                    self.assertEqual(client.request('/images/generations',{'prompt':'test only'}),{'fixture':True})
+                self.assertEqual(provider.call_count,5)
+            self.assertEqual(self.request('/api/me',token=token)['data']['role'],'member')
+            self.assertEqual(self.request('/api/admin/members',token=token)['status'],403)
+            public=self.request('/api/xhs/ai-settings',token=token)['data']
+            self.assertNotIn(own_ai,json.dumps(public));self.assertNotIn(own_data,json.dumps(public))
+            # Clearing private credentials must never fall back to an admin key.
+            self.assertEqual(self.request('/api/xhs/ai-settings',{'clear_key':True},token,csrf)['status'],200)
+            cfg.update(api_key='',clear_key=True)
+            self.assertEqual(self.request('/api/xhs/settings',cfg,token,csrf)['status'],200)
+            self.assertEqual(scoped.studio.key(),'');self.assertEqual(scoped.worker.notes.key(),'')
+            rebuilt=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
+            self.assertEqual(rebuilt.runtime.get(ws).studio.key(),'')
+
+    def test_disabled_account_cannot_submit_even_with_own_token(self):
+        from unittest.mock import patch
+        from radar.tenancy import MeteredAI
+        uid,token,csrf,_=self.member()
+        ws=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0]
+        self.request('/api/admin/members/update',{'id':uid,'disabled':True})
+        client=MeteredAI(self.app.runtime,ws,'private-test-key',{})
+        with patch('radar.research.APIMart.request') as provider:
+            with self.assertRaises(Exception) as error:client.request('/responses',{})
+        self.assertTrue(error.exception.definite_no_submission)
+        self.assertEqual(error.exception.http_status,403)
+        provider.assert_not_called()
 
     def test_viewer_csrf_keys_and_monitor_state_cross_process(self):
         from unittest.mock import patch
@@ -94,8 +151,9 @@ class MultiUserTest(unittest.TestCase):
         ws=self.db.rows('SELECT * FROM workspaces WHERE owner_id=?',(uid,))[0];scoped=self.app.runtime.get(ws)
         with patch.dict(os.environ,{'APIMART_API_KEY':'owner-only-key','TIKHUB_API_KEY':'owner-only-collection-key'}):
             self.assertEqual(scoped.studio.key(),'');self.assertEqual(scoped.worker.notes.key(),'')
-            self.request('/api/admin/members/update',{'id':uid,'shared_ai':True})
-            self.assertEqual(scoped.studio.key(),'owner-only-key')
+            # Obsolete saved sharing grants do not expose server credentials.
+            self.db.execute('INSERT OR REPLACE INTO member_policies VALUES(?,?,?,?,?,?)',(uid,0,1,100,20,'old-config'))
+            self.assertEqual(scoped.studio.key(),'');self.assertEqual(scoped.worker.notes.key(),'')
         self.assertEqual(self.request('/api/production/save',{},token,'wrong-csrf')['status'],403)
         job=scoped.worker.submit('cleanup')
         fresh=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
