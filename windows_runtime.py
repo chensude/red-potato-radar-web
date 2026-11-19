@@ -99,17 +99,41 @@ def complete_wheelhouse(wheels):
                for name, version in REQUIRED.items())
 
 
-def install_arguments(info, wheels, offline=True):
+def install_arguments(info, wheels, offline=True, official=False):
     args = ['-m', 'pip', 'install', '--disable-pip-version-check', '--timeout', '60']
     if offline and wheels.is_dir() and info['version'] == [3, 12] and info['bits'] == 64 and complete_wheelhouse(wheels):
         print('使用随包离线依赖，无需从服务器下载。', flush=True)
         args += ['--no-index', '--find-links', str(wheels)]
+    elif official:
+        print('镜像安装未完成，改用 PyPI 官方源补齐依赖。', flush=True)
+        args += ['--index-url', 'https://pypi.org/simple']
     else:
         print('使用阿里云镜像补齐缺少的依赖。', flush=True)
         args += ['--index-url', 'https://mirrors.aliyun.com/pypi/simple/']
     # pip preserves installed matching packages and resolves missing dependencies.
     args += ['-r', str(ROOT / 'requirements.txt')]
     return args
+
+
+def install_dependencies(command, info, wheels):
+    """Pinned dependencies: offline bundle, mirror, then official PyPI.
+
+    Use one index at a time. A mirror may lag new releases; that must not
+    require downgrading packages, disabling TLS or changing global pip config.
+    """
+    install = install_arguments(info, wheels)
+    try:
+        subprocess.run([*command, *install], check=True)
+        return
+    except subprocess.CalledProcessError:
+        if '--no-index' in install:
+            print('离线依赖安装未完成，改用镜像补齐；只安装到项目专用环境。', flush=True)
+            try:
+                subprocess.run([*command, *install_arguments(info, wheels, offline=False)], check=True)
+                return
+            except subprocess.CalledProcessError:
+                pass
+    subprocess.run([*command, *install_arguments(info, wheels, offline=False, official=True)], check=True)
 
 
 def resolve_runtime(check=False):
@@ -138,14 +162,7 @@ def resolve_runtime(check=False):
     if pip.returncode:
         subprocess.run([*command, '-m', 'ensurepip'], check=True)
     wheels = ROOT / 'windows-wheels'
-    install = install_arguments(info, wheels)
-    try:
-        subprocess.run([*command, *install], check=True)
-    except subprocess.CalledProcessError:
-        if '--no-index' not in install:
-            raise
-        print('离线依赖安装失败，改用镜像补齐；只安装到项目专用环境。', flush=True)
-        subprocess.run([*command, *install_arguments(info, wheels, offline=False)], check=True)
+    install_dependencies(command, info, wheels)
     final = inspect_python(command)
     if final is None or final['missing']:
         raise RuntimeError('依赖安装后检查仍失败，请保留此窗口中的错误信息。')

@@ -156,6 +156,51 @@ class WindowsRuntimeTests(unittest.TestCase):
             self.assertEqual(run.call_count, 3)
             self.assertTrue(all(call.args[0][0] == str(runtime.VENV) for call in run.call_args_list))
 
+    def test_mirror_missing_pinned_release_falls_back_to_official_pypi(self):
+        import subprocess
+        info = {'version': [3, 12], 'bits': 64, 'missing': ['boto3']}
+        calls = [Mock(returncode=0), subprocess.CalledProcessError(1, ['pip']), Mock(returncode=0)]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runtime, 'candidates', return_value=iter([([str(runtime.VENV)], info)])), \
+                patch.object(runtime.subprocess, 'run', side_effect=calls) as run, \
+                patch.object(runtime, 'inspect_python', return_value={**info, 'missing': []}):
+            with patch.object(runtime, 'ROOT', Path(directory)):
+                self.assertEqual(runtime.resolve_runtime(), [str(runtime.VENV)])
+            commands = [call.args[0] for call in run.call_args_list]
+            self.assertIn('https://mirrors.aliyun.com/pypi/simple/', commands[1])
+            self.assertIn('https://pypi.org/simple', commands[2])
+            for command in commands[1:]:
+                self.assertEqual(command[0], str(runtime.VENV))
+                self.assertIn('-r', command)
+                self.assertNotIn('--extra-index-url', command)
+                self.assertNotIn('--trusted-host', command)
+
+    def test_failed_offline_and_mirror_try_official_only_once(self):
+        import subprocess
+        info = {'version': [3, 12], 'bits': 64}
+        installs = [['-m','pip','install','--no-index'],
+                    ['-m','pip','install','--index-url','https://mirrors.aliyun.com/pypi/simple/'],
+                    ['-m','pip','install','--index-url','https://pypi.org/simple']]
+        with patch.object(runtime, 'install_arguments', side_effect=installs), \
+                patch.object(runtime.subprocess, 'run', side_effect=[subprocess.CalledProcessError(1, ['pip']), subprocess.CalledProcessError(1, ['pip']), Mock(returncode=0)]) as run:
+            runtime.install_dependencies([str(runtime.VENV)], info, Path('test-wheels'))
+            self.assertEqual(run.call_count, 3)
+            self.assertIn('https://pypi.org/simple', run.call_args.args[0])
+
+    def test_all_indexes_failing_preserves_error_without_starting_application(self):
+        import subprocess
+        info = {'version': [3, 12], 'bits': 64, 'missing': ['boto3']}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(runtime, 'ROOT', Path(directory)), \
+                patch.object(runtime, 'candidates', return_value=iter([([str(runtime.VENV)], info)])), \
+                patch.object(runtime.subprocess, 'run', side_effect=[Mock(returncode=0), subprocess.CalledProcessError(1, ['mirror']), subprocess.CalledProcessError(1, ['official'])]) as run, \
+                patch.object(runtime, 'inspect_python') as inspect, \
+                patch.object(runtime.subprocess, 'call') as launch:
+            with self.assertRaises(subprocess.CalledProcessError):runtime.resolve_runtime()
+            self.assertEqual(run.call_count, 3)
+            inspect.assert_not_called();launch.assert_not_called()
+            self.assertFalse((Path(directory)/'data').exists())
+
     def test_first_update_creates_https_shortcut_without_changing_local_http_start(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
