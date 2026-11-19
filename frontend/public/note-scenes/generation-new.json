@@ -1,0 +1,217 @@
+{
+  "tool": "built-in image_gen",
+  "generatedOn": "2026-11-19",
+  "purpose": "AI-generated illustrative presentation mockup backgrounds. Not photographs of actual products, classrooms, or customer usage.",
+  "processing": "Converted to 900x1200 WebP quality 86 without altering scene content. Screen corner geometry visually inspected and measured against pixel edges.",
+  "cornerOrder": "top-left, top-right, bottom-right, bottom-left",
+  "assets": [
+    {
+      "id": "classroom-modern",
+      "file": "classroom-modern.webp",
+      "sourceFilename": "exec-eb6f53e9-5452-4a15-9801-79ca17812224.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          135,
+          356
+        ],
+        [
+          950,
+          356
+        ],
+        [
+          949,
+          787
+        ],
+        [
+          136,
+          787
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides, not a finished screenshot. A single portrait 3:4 photograph. Photorealistic crisp architectural / editorial interior photograph, natural textures. Empty room, no people, absolutely no logos, watermarks, captions, lettering, graphics, chalk writing, or readable text anywhere. Main display is a large nearly front-facing rectangular 16:9 screen, entirely uniform matte light gray. All four INNER display corners sharply visible and unobstructed, straight edges, no reflections, gradients or objects inside the screen. Screen fills about 80% of image width; do not crop it. Screen upper-middle roughly x=0.10 to0.90, y=0.22 to0.56. The screen is the hero and is usable as a perspective-warp placeholder. Scene/backdrop: a bright contemporary primary-school classroom, white acoustic wall panels, tall clean windows, pale sky-blue chairs at round white group tables along the lower foreground. Large wall-mounted slim black framed screen centered against a clean white wall. Soft cool morning daylight, restrained airy modern architecture, pale terrazzo floor, a simple white open shelf at the far side. It must look distinct from a traditional wood-desk classroom. Natural 35mm interior lens, camera level with screen."
+    },
+    {
+      "id": "classroom-wood",
+      "file": "classroom-wood.webp",
+      "sourceFilename": "exec-0e6ebbb9-30a1-4176-988d-7432d5e86c8f.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          114,
+          308
+        ],
+        [
+          976,
+          307
+        ],
+        [
+          976,
+          761
+        ],
+        [
+          114,
+          762
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides, not a finished screenshot. A single portrait 3:4 photograph. Photorealistic crisp architectural / editorial interior photograph, natural textures. Empty room, no people, absolutely no logos, watermarks, captions, lettering, graphics, chalk writing, or readable text anywhere. Main display is a large nearly front-facing rectangular 16:9 screen, entirely uniform matte light gray. All four INNER display corners sharply visible and unobstructed, straight edges, no reflections, gradients or objects inside the screen. Screen fills about 80% of image width; do not crop it. Screen upper-middle roughly x=0.10 to0.90, y=0.22 to0.56. The screen is the hero and is usable as a perspective-warp placeholder. Scene/backdrop: an intimate warm wood lecture/seminar classroom with vertical walnut acoustic slats on the teaching wall, honey oak floors, a few rust upholstered seminar chairs and long wooden communal desks at lower foreground. Large retractable light gray projection screen centered in the walnut feature wall. Soft warm indirect architectural light balanced with natural daylight, refined university teaching space, tactile wood grain, no writing or branding. Camera level with screen, careful upright perspective."
+    },
+    {
+      "id": "classroom-sage",
+      "file": "classroom-sage.webp",
+      "sourceFilename": "exec-f8905c21-5573-4147-ad2e-dc16fc240d06.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          138,
+          343
+        ],
+        [
+          944,
+          343
+        ],
+        [
+          944,
+          794
+        ],
+        [
+          138,
+          794
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides, not a finished screenshot. A single portrait 3:4 photograph. Photorealistic crisp architectural / editorial interior photograph, natural textures. Empty room, no people, absolutely no logos, watermarks, captions, lettering, graphics, chalk writing, or readable text anywhere. Main display is a large nearly front-facing rectangular 16:9 screen, entirely uniform matte light gray. All four INNER display corners sharply visible and unobstructed, straight edges, no reflections, gradients or objects inside the screen. Screen fills about 80% of image width; do not crop it. Screen upper-middle roughly x=0.10 to0.90, y=0.22 to0.56. The screen is the hero and is usable as a perspective-warp placeholder. Scene/backdrop: a serene sage-green kindergarten learning studio with low pale birch tables, small rounded stools, arched wall niches and tidy simple Montessori wooden materials placed low along the sides. Large blank projection screen on the clean sage wall centered upper middle, framed subtly with pale birch. Soft diffuse daylight, child-scale furniture visible in lower foreground, cream linen rug, playful but uncluttered realistic room. Camera level with screen. No posters or printed words."
+    },
+    {
+      "id": "classroom-science",
+      "file": "classroom-science.webp",
+      "sourceFilename": "exec-941604d6-666f-4433-a36d-bfc713eedbff.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          161,
+          351
+        ],
+        [
+          943,
+          351
+        ],
+        [
+          942,
+          792
+        ],
+        [
+          163,
+          792
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides, not a finished screenshot. A single portrait 3:4 photograph. Photorealistic crisp architectural / editorial interior photograph, natural textures. Empty room, no people, absolutely no logos, watermarks, captions, lettering, graphics, chalk writing, or readable text anywhere. Main display is a large nearly front-facing rectangular 16:9 screen, entirely uniform matte light gray. All four INNER display corners sharply visible and unobstructed, straight edges, no reflections, gradients or objects inside the screen. Screen fills about 80% of image width; do not crop it. Screen upper-middle roughly x=0.10 to0.90, y=0.22 to0.56. The screen is the hero and is usable as a perspective-warp placeholder. Scene/backdrop: a contemporary blue-and-white school science lab classroom with navy lower cabinets, clean white laboratory benches and blue stools in the lower foreground. Large clean projection screen mounted on the pale blue teaching wall, a small blank whiteboard to the side if present. Clear daylight, modern school science room, one modest shelf with glass labware at far side kept below or beside the screen. Realistic cool blue interior, no people, no safety signs or writing. Camera level with screen."
+    },
+    {
+      "id": "laptop-library",
+      "file": "laptop-library.webp",
+      "sourceFilename": "exec-cd43c663-9657-412b-9eb7-e3f4c0e35977.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          138,
+          406
+        ],
+        [
+          948,
+          406
+        ],
+        [
+          948,
+          867
+        ],
+        [
+          138,
+          867
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides. Single portrait 3:4 photograph, photorealistic editorial workspace photography with natural textures. Main subject one unbranded open laptop centered and nearly front-facing on a desk, its display occupying 75-82% image width in upper-middle, x around0.10 to0.90, y around0.25 to0.59; keyboard and trackpad visible below. Actual inner screen is 16:9 landscape, uniform matte light gray, blank no text no graphics no reflections. All four INNER screen corners sharply visible and unobstructed with straight boundaries, thin dark bezel. Camera nearly frontal with very slight downward view, minimal perspective; keep laptop fully within frame. No people, logos, branding, watermark, captions or readable text anywhere, no interface. Scene/backdrop: a quiet book-lined private study, classic dark walnut writing table, brass reading lamp off to the side, softly defocused floor-to-ceiling bookshelves behind with plain unmarked book spines. Laptop is slim dark charcoal, surrounded by only a closed linen notebook and one fountain pen. Gentle afternoon window light, rich scholarly atmosphere but screen remains matte and evenly light gray. Distinct dark wood library architecture, realistic precise photography."
+    },
+    {
+      "id": "laptop-terracotta",
+      "file": "laptop-terracotta.webp",
+      "sourceFilename": "exec-614dd0c9-ef63-4e49-89fb-f318168bd471.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          135,
+          415
+        ],
+        [
+          947,
+          415
+        ],
+        [
+          947,
+          888
+        ],
+        [
+          136,
+          889
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides. Single portrait 3:4 photograph, photorealistic editorial workspace photography with natural textures. Main subject one unbranded open laptop centered and nearly front-facing on a desk, its display occupying 75-82% image width in upper-middle, x around0.10 to0.90, y around0.25 to0.59; keyboard and trackpad visible below. Actual inner screen is 16:9 landscape, uniform matte light gray, blank no text no graphics no reflections. All four INNER screen corners sharply visible and unobstructed with straight boundaries, thin dark bezel. Camera nearly frontal with very slight downward view, minimal perspective; keep laptop fully within frame. No people, logos, branding, watermark, captions or readable text anywhere, no interface. Scene/backdrop: a bright artistic home workspace with warm terracotta plaster wall, cream curved alcove in the background, off-white stone-topped desk. Silver laptop on clean desk; small matte ceramic vase of dry stems and a pale clay cup placed far to the sides without occluding laptop. Warm diffused morning sunlight, tactile Mediterranean plaster and limestone, refined minimal realism, not a classroom."
+    },
+    {
+      "id": "laptop-coastal",
+      "file": "laptop-coastal.webp",
+      "sourceFilename": "exec-b57d7373-a72a-495b-bd05-2371cd217942.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          146,
+          370
+        ],
+        [
+          942,
+          370
+        ],
+        [
+          942,
+          828
+        ],
+        [
+          147,
+          828
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides. Single portrait 3:4 photograph, photorealistic editorial workspace photography with natural textures. Main subject one unbranded open laptop centered and nearly front-facing on a desk, its display occupying 75-82% image width in upper-middle, x around0.10 to0.90, y around0.25 to0.59; keyboard and trackpad visible below. Actual inner screen is 16:9 landscape, uniform matte light gray, blank no text no graphics no reflections. All four INNER screen corners sharply visible and unobstructed with straight boundaries, thin dark bezel. Camera nearly frontal with very slight downward view, minimal perspective; keep laptop fully within frame. No people, logos, branding, watermark, captions or readable text anywhere, no interface. Scene/backdrop: airy coastal-inspired home office with pale ash desk, sheer white curtains near a large window and a softly blurred green garden outdoors. Cool silver laptop, one closed powder-blue notebook and small clear glass water tumbler far to the side, uncluttered. Crisp cool morning light, white and mist-blue palette, soft linen texture, natural editorial photography. Laptop screen large and neutral gray without reflections."
+    },
+    {
+      "id": "laptop-night",
+      "file": "laptop-night.webp",
+      "sourceFilename": "exec-5774f3c3-3ec6-4da6-a54a-eb7b4a2a2200.png",
+      "sourceWidth": 1086,
+      "sourceHeight": 1448,
+      "sourceScreenCorners": [
+        [
+          151,
+          449
+        ],
+        [
+          934,
+          449
+        ],
+        [
+          934,
+          901
+        ],
+        [
+          151,
+          903
+        ]
+      ],
+      "prompt": "Use case: product-mockup. Asset type: reusable realistic blank-screen photo background for compositing a teacher's actual course slides. Single portrait 3:4 photograph, photorealistic editorial workspace photography with natural textures. Main subject one unbranded open laptop centered and nearly front-facing on a desk, its display occupying 75-82% image width in upper-middle, x around0.10 to0.90, y around0.25 to0.59; keyboard and trackpad visible below. Actual inner screen is 16:9 landscape, uniform matte light gray, blank no text no graphics no reflections. All four INNER screen corners sharply visible and unobstructed with straight boundaries, thin dark bezel. Camera nearly frontal with very slight downward view, minimal perspective; keep laptop fully within frame. No people, logos, branding, watermark, captions or readable text anywhere, no interface. Scene/backdrop: a sophisticated evening creator workspace, dark graphite desk on muted midnight-blue wall with warm indirect shelf lighting. A silver laptop is the main subject, desk lamp with cream shade glowing at far side, a neat stack of plain notebooks and one pencil cup at opposite edge. Cozy after-hours lesson-planning mood, balanced warm and blue ambient lighting, realistic cinematic editorial photograph. Main screen itself flat evenly neutral light gray and totally blank, not black or luminous graphic. No RGB gaming accessories."
+    }
+  ]
+}

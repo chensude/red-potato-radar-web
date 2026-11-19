@@ -7,7 +7,7 @@ export default function CourseJobBar({project,disabled,action}:{
   const j=project.job;
   if(!j||j.status==='done')return null;
   const active=['queued','running'].includes(j.status);
-  const imageTask=['master','sample','pages'].includes(j.kind);
+  const imageTask=['master','sample','pages','note_background'].includes(j.kind);
   return <div className={'cp-job '+(active?'active':'warning')} role="status">
     {active&&<LoaderCircle size={18} className="cp-spin"/>}
     <span><strong>{j.message}</strong>{active&&imageTask&&<small>已完成 {j.data.done.length} 张</small>}</span>
@@ -22,7 +22,7 @@ export default function CourseJobBar({project,disabled,action}:{
     }}>填写原任务编号</button></details>}
     {!active&&j.status!=='done'&&j.status!=='unknown'&&Object.keys(j.data.tasks).length>0&&<details>
       <summary>高级任务信息</summary>
-      {Object.entries(j.data.tasks).map(([index,id])=><code key={index}>{index==='-1'?'主画面':'第'+(Number(index)+1)+'页'}：{id}</code>)}
+      {Object.entries(j.data.tasks).map(([index,id])=><code key={index}>{index==='-2'?'笔记背景':index==='-1'?'主画面':'第'+(Number(index)+1)+'页'}：{id}</code>)}
     </details>}
   </div>;
 }

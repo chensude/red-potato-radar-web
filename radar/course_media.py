@@ -74,7 +74,7 @@ def collage(images, compact=False):
     return out.getvalue()
 
 
-def screen_replace(background, slide, corners):
+def validate_corners(corners):
     if not isinstance(corners, list) or len(corners) != 4:
         raise ValueError('请依次设置屏幕左上、右上、右下、左下四点')
     if any(not isinstance(p, list) or len(p) != 2 or any(type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1 for v in p) for p in corners):
@@ -86,6 +86,59 @@ def screen_replace(background, slide, corners):
         crosses.append((b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]))
     if area < .005 or any(v <= 0 for v in crosses):
         raise ValueError('四点必须顺时针组成凸四边形，且不能过小')
+    return corners
+
+
+def detect_screen(raw):
+    """Conservatively find one solid magenta quadrilateral; ambiguity needs manual points."""
+    with Image.open(io.BytesIO(raw)) as im:
+        sample=im.convert('RGB');sample.thumbnail((360,480))
+    width,height=sample.size
+    pixels=sample.tobytes()
+    mask={i//3 for i in range(0,len(pixels),3) if pixels[i]>165 and pixels[i+2]>165 and pixels[i+1]<110
+          and pixels[i]-pixels[i+1]>85 and pixels[i+2]-pixels[i+1]>85}
+    components=[]
+    while mask:
+        seed=mask.pop();stack=[seed];component=[seed]
+        while stack:
+            current=stack.pop();x,y=current%width,current//width
+            for neighbor in ((current-1 if x else -1),(current+1 if x+1<width else -1),
+                             (current-width if y else -1),(current+width if y+1<height else -1)):
+                if neighbor in mask:
+                    mask.remove(neighbor);stack.append(neighbor);component.append(neighbor)
+        if len(component)>width*height*.015: components.append(component)
+    if len(components)!=1: return []
+    points=[(i%width,i//width) for i in components[0]]
+    corners=[min(points,key=lambda p:p[0]+p[1]),max(points,key=lambda p:p[0]-p[1]),
+             max(points,key=lambda p:p[0]+p[1]),min(points,key=lambda p:p[0]-p[1])]
+    normalized=[[round(x/width,6),round(y/height,6)] for x,y in corners]
+    try: validate_corners(normalized)
+    except ValueError: return []
+    area=sum(corners[i][0]*corners[(i+1)%4][1]-corners[(i+1)%4][0]*corners[i][1] for i in range(4))/2
+    if not .06<=area/(width*height)<=.65 or not .90<=len(points)/area<=1.08: return []
+    if any(x<=1 or x>=width-2 or y<=1 or y>=height-2 for x,y in corners): return []
+    # Mask extrema are interior sample pixels, not the original screen boundary.
+    # Offset their center-to-center edges out by one sampling pixel so resize
+    # antialiasing does not leave a magenta rim. Only auto-detected points change;
+    # exact catalog coordinates and manually calibrated corners remain untouched.
+    centers=[(x+.5,y+.5) for x,y in corners];edges=[]
+    for i,(x,y) in enumerate(centers):
+        nx,ny=centers[(i+1)%4];dx,dy=nx-x,ny-y;length=math.hypot(dx,dy)
+        a,b=dy/length,-dx/length
+        edges.append((a,b,a*x+b*y+1))
+    expanded=[]
+    for i in range(4):
+        a,b,c=edges[i-1];d,e,f=edges[i];det=a*e-b*d
+        if abs(det)<1e-6: return []
+        x,y=(c*e-b*f)/det,(a*f-c*d)/det
+        if max(abs(x-centers[i][0]),abs(y-centers[i][1]))>2.5: return []
+        expanded.append([round(x/width,6),round(y/height,6)])
+    try: return validate_corners(expanded)
+    except ValueError: return []
+
+
+def screen_replace(background, slide, corners):
+    validate_corners(corners)
     bg = Image.open(io.BytesIO(background)).convert('RGBA')
     src = Image.open(io.BytesIO(slide)).convert('RGBA')
     targets = [(x*bg.width, y*bg.height) for x,y in corners]
@@ -108,6 +161,13 @@ def screen_replace(background, slide, corners):
     out = io.BytesIO()
     bg.convert('RGB').save(out,'PNG')
     return out.getvalue()
+
+
+def neutral_screen(background,corners):
+    """Replace a confidently detected chroma placeholder for a calm saved preview."""
+    placeholder=io.BytesIO()
+    Image.new('RGB',(160,90),'#e7e5e4').save(placeholder,'PNG')
+    return screen_replace(background,placeholder.getvalue(),corners)
 
 
 def docx(title, text):

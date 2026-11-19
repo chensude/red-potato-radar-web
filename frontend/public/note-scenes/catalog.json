@@ -1,0 +1,254 @@
+{
+  "scenes": [
+    {
+      "id": "classroom-original",
+      "name": "暖阳教室",
+      "mode": "classroom",
+      "file": "classroom.webp",
+      "url": "/note-scenes/classroom.webp",
+      "corners": [
+        [
+          0.147135,
+          0.18457
+        ],
+        [
+          0.890625,
+          0.18457
+        ],
+        [
+          0.890625,
+          0.510742
+        ],
+        [
+          0.147135,
+          0.510742
+        ]
+      ]
+    },
+    {
+      "id": "classroom-modern",
+      "name": "明亮教室",
+      "mode": "classroom",
+      "file": "classroom-modern.webp",
+      "url": "/note-scenes/classroom-modern.webp",
+      "corners": [
+        [
+          0.1243094,
+          0.2458564
+        ],
+        [
+          0.8747698,
+          0.2458564
+        ],
+        [
+          0.873849,
+          0.5435083
+        ],
+        [
+          0.1252302,
+          0.5435083
+        ]
+      ]
+    },
+    {
+      "id": "classroom-wood",
+      "name": "木色讲堂",
+      "mode": "classroom",
+      "file": "classroom-wood.webp",
+      "url": "/note-scenes/classroom-wood.webp",
+      "corners": [
+        [
+          0.1049724,
+          0.2127072
+        ],
+        [
+          0.8987109,
+          0.2120166
+        ],
+        [
+          0.8987109,
+          0.5255525
+        ],
+        [
+          0.1049724,
+          0.5262431
+        ]
+      ]
+    },
+    {
+      "id": "classroom-sage",
+      "name": "森绿幼教",
+      "mode": "classroom",
+      "file": "classroom-sage.webp",
+      "url": "/note-scenes/classroom-sage.webp",
+      "corners": [
+        [
+          0.1270718,
+          0.2368785
+        ],
+        [
+          0.8692449,
+          0.2368785
+        ],
+        [
+          0.8692449,
+          0.5483425
+        ],
+        [
+          0.1270718,
+          0.5483425
+        ]
+      ]
+    },
+    {
+      "id": "classroom-science",
+      "name": "蓝调实验室",
+      "mode": "classroom",
+      "file": "classroom-science.webp",
+      "url": "/note-scenes/classroom-science.webp",
+      "corners": [
+        [
+          0.1482505,
+          0.2424033
+        ],
+        [
+          0.8683241,
+          0.2424033
+        ],
+        [
+          0.8674033,
+          0.5469613
+        ],
+        [
+          0.1500921,
+          0.5469613
+        ]
+      ]
+    },
+    {
+      "id": "laptop-original",
+      "name": "原木书桌",
+      "mode": "laptop",
+      "file": "laptop.webp",
+      "url": "/note-scenes/laptop.webp",
+      "corners": [
+        [
+          0.145833,
+          0.238281
+        ],
+        [
+          0.852865,
+          0.236328
+        ],
+        [
+          0.856771,
+          0.549805
+        ],
+        [
+          0.144531,
+          0.549805
+        ]
+      ]
+    },
+    {
+      "id": "laptop-library",
+      "name": "静谧书房",
+      "mode": "laptop",
+      "file": "laptop-library.webp",
+      "url": "/note-scenes/laptop-library.webp",
+      "corners": [
+        [
+          0.1270718,
+          0.2803867
+        ],
+        [
+          0.8729282,
+          0.2803867
+        ],
+        [
+          0.8729282,
+          0.5987569
+        ],
+        [
+          0.1270718,
+          0.5987569
+        ]
+      ]
+    },
+    {
+      "id": "laptop-terracotta",
+      "name": "陶土工作室",
+      "mode": "laptop",
+      "file": "laptop-terracotta.webp",
+      "url": "/note-scenes/laptop-terracotta.webp",
+      "corners": [
+        [
+          0.1243094,
+          0.2866022
+        ],
+        [
+          0.8720074,
+          0.2866022
+        ],
+        [
+          0.8720074,
+          0.6132597
+        ],
+        [
+          0.1252302,
+          0.6139503
+        ]
+      ]
+    },
+    {
+      "id": "laptop-coastal",
+      "name": "窗边晨光",
+      "mode": "laptop",
+      "file": "laptop-coastal.webp",
+      "url": "/note-scenes/laptop-coastal.webp",
+      "corners": [
+        [
+          0.1344383,
+          0.2555249
+        ],
+        [
+          0.8674033,
+          0.2555249
+        ],
+        [
+          0.8674033,
+          0.5718232
+        ],
+        [
+          0.1353591,
+          0.5718232
+        ]
+      ]
+    },
+    {
+      "id": "laptop-night",
+      "name": "夜间书桌",
+      "mode": "laptop",
+      "file": "laptop-night.webp",
+      "url": "/note-scenes/laptop-night.webp",
+      "corners": [
+        [
+          0.1390424,
+          0.3100829
+        ],
+        [
+          0.8600368,
+          0.3100829
+        ],
+        [
+          0.8600368,
+          0.6222376
+        ],
+        [
+          0.1390424,
+          0.6236188
+        ]
+      ]
+    }
+  ]
+}

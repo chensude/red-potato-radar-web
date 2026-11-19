@@ -120,7 +120,8 @@ class CourseTests(unittest.TestCase):
     def test_four_notes_auto_get_independent_images_without_image_api_calls(self):
         self.create_notes()
         notes=self.p['notes'];self.assertEqual(len(notes),4)
-        self.assertEqual([n['image_mode'] for n in notes],['classroom','laptop','collage','direct'])
+        self.assertEqual([n['image_mode'] for n in notes],['classroom','laptop','classroom','laptop'])
+        self.assertEqual(len({n['image_scene_id'] for n in notes}),4)
         self.assertEqual(len({n['images'][0] for n in notes}),4)
         self.assertEqual(len({self.s.asset(n['images'][0])['data'] for n in notes}),4)
         self.assertTrue(all(set(n['page_refs']).issubset(set(n['image_pages'])) for n in notes))
