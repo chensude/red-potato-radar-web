@@ -1,4 +1,5 @@
 .cp-style-workspace,.cp-delivery-workspace{display:grid;grid-template-columns:minmax(290px,.85fr) minmax(0,1.35fr);gap:22px;align-items:start}
+.cp-delivery-workspace{align-items:stretch}.cp-delivery-overview{display:flex;flex-direction:column}.course-studio .cp-delivery-overview .cp-delivery-download{margin-top:auto}
 .cp-style-workspace{align-items:stretch}.cp-style-controls,.cp-style-result{display:flex;flex-direction:column}.cp-style-controls>div:not(.cp-handoff-switch){display:flex;flex-direction:column;flex:1}.course-studio .cp-style-controls .cp-style-generate{margin-top:auto}.course-studio .cp-style-result footer{margin:auto 0 0;padding:18px 0 0;width:auto;max-width:none;flex-shrink:0}
 .cp-handoff-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
 .cp-handoff-panel-heading>small{font-size:11px}

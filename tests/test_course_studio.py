@@ -67,15 +67,20 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(self.job('storyboard')['status'],'done')
         self.assertEqual(self.job('sample')['status'],'done');self.assertEqual(self.job('pages')['status'],'done')
     def test_full_product_export(self):
-        self.finished();self.job('companions');self.job('packaging')
-        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+        self.finished();self.job('companions')
+        with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
+            self.job('packaging')
+        self.assertEqual(ai.call_args[0][1]['actual_deliverables'],[
+            '整页图片PPTX（文字不可单独编辑）','教学设计DOCX','逐页教师讲稿DOCX'])
+        with patch('radar.course_studio.media.pdf',side_effect=AssertionError('no PDF in lightweight export')), \
+             patch('radar.course_studio.media.collage',side_effect=AssertionError('no collage in lightweight export')):
+            result=self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
-            self.assertIn('商品课件.pptx',z.namelist());self.assertIn('教学设计.docx',z.namelist());self.assertIn('逐页讲稿.docx',z.namelist())
-            listing=z.read('商品说明.txt').decode();self.assertIn('商品标题',listing);self.assertIn('实际商品说明',listing)
+            self.assertEqual(set(z.namelist()),{'商品课件.pptx','教学设计.docx','逐页讲稿.docx'})
+            self.assertIsNone(z.testzip())
             with zipfile.ZipFile(io.BytesIO(z.read('商品课件.pptx'))) as ppt:
                 self.assertEqual(sum(x.startswith('ppt/media/') for x in ppt.namelist()),2)
                 self.assertEqual(ppt.read('ppt/media/image1.png'),self.s.asset(self.p['pages'][0]['image_id'])['data'])
-            self.assertTrue(z.read('商品课件.pdf').startswith(b'%PDF'))
         word=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'companion','companion':'lesson_plan'})
         self.assertEqual(word['filename'],'教学设计.docx');self.assertEqual(word['mime'],'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(word['data']))) as doc:
@@ -346,9 +351,8 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(dict(headers)['Content-Type'],'application/zip')
         self.assertIn('attachment;',dict(headers)['Content-Disposition'])
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            self.assertIsNone(archive.testzip());self.assertIn('商品课件.pdf',archive.namelist())
-            self.assertIn('商品课件.pptx',archive.namelist())
-            self.assertEqual(archive.getinfo('页面/01.png').compress_type,zipfile.ZIP_STORED)
+            self.assertIsNone(archive.testzip());self.assertEqual(archive.namelist(),['商品课件.pptx'])
+            self.assertEqual(archive.getinfo('商品课件.pptx').compress_type,zipfile.ZIP_STORED)
         with self.assertRaises(PublishError):
             route(self.s,{'role':'viewer'},'POST','/api/production/download',{},
                   {'id':self.p['id'],'version':self.p['version'],'reviewed':True})

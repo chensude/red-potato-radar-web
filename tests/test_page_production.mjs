@@ -7,9 +7,9 @@ const source=readFileSync(new URL('../frontend/src/PageProduction.tsx',import.me
 const code=transformSync('PageProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=n=>Array.isArray(n)?n.flatMap(walk):n&&typeof n==='object'?[n,...walk(n.props?.children)]:[];
 const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props.children):String(n??'');
-function mount({images=true,disabled=false,designed=true,confirmed=true}={}){
+function mount({images=true,disabled=false,designed=true,confirmed=true,count=30}={}){
   const slots=[],calls=[];let cursor=0;
-  const p={outline_confirmed:confirmed,master_confirmed:true,pages:Array.from({length:30},(_,i)=>({number:i+1,title:'页面'+(i+1),body:'完整文字',scene:designed?'课堂':'',composition:designed?'左文右图':'',image_id:images?'page'+(i+1):undefined}))};
+  const p={outline_confirmed:confirmed,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'页面'+(i+1),body:'完整文字',scene:designed?'课堂':'',composition:designed?'左文右图':'',image_id:images?'page'+(i+1):undefined}))};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
   vm.runInContext(code,context);
   const nodes=()=>{cursor=0;return walk(context.PageProduction({project:p,disabled,onSample:i=>calls.push(['sample',i]),onBatch:()=>calls.push(['batch']),onContinue:()=>calls.push(['continue']),onPreview:url=>calls.push(['preview',url]),onGenerate:()=>calls.push(['design']),onPrerequisite:i=>calls.push(['step',i]),onEdit:(...args)=>calls.push(['edit',...args]),onAdjust:async(...args)=>{calls.push(['adjust',...args]);return true;}}));};
@@ -53,4 +53,20 @@ test('locked workspace disables generation and incomplete prerequisites return t
   const locked=mount({disabled:true});assert.equal(locked.button('重做本页').props.disabled,true);
   const incomplete=mount({confirmed:false});assert.equal(incomplete.nodes().filter(n=>n.type==='img').length,0);
   incomplete.button('返回完善').props.onClick();assert.deepEqual(incomplete.calls,[['step',0]]);
+});
+test('fifteen-page last group keeps all five remaining pages and preview actions',()=>{
+  const ui=mount({count:15});ui.button('下一组页面').props.onClick();
+  assert.equal(ui.nodes().filter(n=>n.type==='img').length,6);
+  assert.equal(ui.button('下一组页面').props.disabled,true);
+  ui.button('重做本页').props.onClick();assert.deepEqual(ui.calls.at(-1),['sample',10]);
+  ui.button('上一组页面').props.onClick();
+  assert.equal(ui.nodes().filter(n=>n.type==='img').length,11);
+});
+test('page browser stretches with preview; only its directory scrolls, with normal flow on mobile',()=>{
+  const css=readFileSync(new URL('../frontend/src/page-production.css',import.meta.url),'utf8');
+  assert.match(css,/\.cp-page-workspace\{[^}]*align-items:stretch/);
+  assert.match(css,/\.cp-page-workspace>\.cp-panel\{padding:var\(--cp-page-inset\)/);
+  assert.match(css,/\.cp-page-browser-scroll\{position:relative;flex:1;min-height:0/);
+  assert.match(css,/\.cp-page-browser-list\{position:absolute;inset:0;[^}]*overflow:auto/);
+  assert.match(css,/@media\(max-width:800px\)[\s\S]*\.cp-page-browser-list\{position:static/);
 });

@@ -10,7 +10,7 @@ export const isAbortError = (error: unknown) => error instanceof Error && error.
 // JS characters and can freeze the tab even after the server finishes packing.
 export async function downloadFile(path:string,body:object,options:DownloadOptions){
   const controller=new AbortController();
-  const timer=window.setTimeout(()=>controller.abort(),options.timeoutMs??120_000);
+  const timer=window.setTimeout(()=>controller.abort(),options.timeoutMs??300_000);
   options.onProgress?.({phase:'packing',loaded:0});
   try{
     const response=await fetch('/api'+path,{method:'POST',credentials:'same-origin',signal:controller.signal,

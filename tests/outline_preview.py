@@ -1,4 +1,4 @@
-"""Disposable loopback-only 30-page UI fixture. No provider keys or calls."""
+"""Disposable loopback-only UI fixture. No provider keys or calls."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -14,7 +14,7 @@ from radar.web import Application
 from radar.worker import Worker
 
 
-def main(handoff=False,slow_download=False):
+def main(handoff=False,slow_download=False,page_count=30):
     with TemporaryDirectory(prefix='radar-outline-ui-') as folder:
         data = Path(folder)
         db = Database(data / 'monitor.db')
@@ -28,11 +28,11 @@ def main(handoff=False,slow_download=False):
         project = base.production.save({
             'id': project['id'], 'version': project['version'],
             'brief': {'title': '小学一年级第一次家长会', 'audience': '小学班主任', 'grade': '一年级',
-                      'subject': '班级管理', 'scenario': '新生家长会', 'page_count': 30,
+                      'subject': '班级管理', 'scenario': '新生家长会', 'page_count': page_count,
                       'reference_text': '围绕入学适应、生活习惯和家校协作，帮助家长明确本周可以开始的具体行动。'},
             'pages': [{'number': i + 1, 'title': topics[i % len(topics)],
                        'body': '同心陪伴，帮助孩子平稳开启小学生活。\n\n从一个可执行的小习惯开始：\n• 按时作息，保证充足睡眠\n• 共同准备第二天的学习用品\n• 每天留一点时间，听孩子说说学校里的事',
-                       'scene': '', 'composition': ''} for i in range(30)]
+                       'scene': '', 'composition': ''} for i in range(page_count)]
         })
         if handoff:
             asset = base.production.add_asset(project['id'], (ROOT / 'frontend/public/starter-covers/parent-meeting.webp').read_bytes())
@@ -43,14 +43,14 @@ def main(handoff=False,slow_download=False):
                 master_confirmed=True, outline_confirmed=True,
                 companions={
                     'lesson_plan': '【主题】小学一年级第一次家长会\n\n【活动目标】\n1. 了解孩子入学初期的适应表现。\n2. 建立稳定的生活与学习习惯。\n3. 明确家校沟通方式。\n\n' +
-                                   '\n\n'.join(f'【活动 {i + 1}】{topics[i % len(topics)]}\n从一个可以执行的小行动开始，先听孩子说，再和孩子一起找到办法。教师结合班级情况举例，家长记录一项适合本周尝试的行动。' for i in range(30)),
-                    'script': '\n\n'.join(f'第 {i + 1} 页｜{topics[i % len(topics)]}\n各位家长，今天我们一起聊聊孩子进入小学后遇到的新变化。请用一个具体的小例子回应孩子，先肯定努力，再商量下一步。\n互动：邀请家长分享一件本周可以开始的小事。' for i in range(30))
+                                   '\n\n'.join(f'【活动 {i + 1}】{topics[i % len(topics)]}\n从一个可以执行的小行动开始，先听孩子说，再和孩子一起找到办法。教师结合班级情况举例，家长记录一项适合本周尝试的行动。' for i in range(page_count)),
+                    'script': '\n\n'.join(f'第 {i + 1} 页｜{topics[i % len(topics)]}\n各位家长，今天我们一起聊聊孩子进入小学后遇到的新变化。请用一个具体的小例子回应孩子，先肯定努力，再商量下一步。\n互动：邀请家长分享一件本周可以开始的小事。' for i in range(page_count))
                 },
                 packaging={
                     'title': '一年级第一次家长会PPT｜入学适应与家校沟通',
                     'description': '适合小学一年级班主任的新生家长会课件，围绕入学适应、生活与学习习惯、家校协作展开。\n\n页面内容：\n' +
-                                   '\n'.join(f'{i + 1}. {topics[i % len(topics)]}' for i in range(30)) +
-                                   '\n\n交付文件：课件 PPTX、PDF、逐页 PNG、展示拼图、教学设计.docx 与逐页讲稿.docx。'
+                                   '\n'.join(f'{i + 1}. {topics[i % len(topics)]}' for i in range(page_count)) +
+                                   '\n\n交付文件：课件 PPTX、教学设计.docx 与逐页讲稿.docx。'
                 }
             )
             project = base.production.write(project)
@@ -88,4 +88,9 @@ def main(handoff=False,slow_download=False):
 
 
 if __name__ == '__main__':
-    main(handoff='--handoff' in sys.argv,slow_download='--slow-download' in sys.argv)
+    import argparse
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--handoff',action='store_true')
+    parser.add_argument('--slow-download',action='store_true')
+    parser.add_argument('--pages',dest='page_count',type=int,choices=range(1,41),default=30)
+    main(**vars(parser.parse_args()))

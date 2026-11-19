@@ -447,7 +447,7 @@ class CourseStudio:
                     context['keywords']=p.get('keywords') or ' '.join(filter(None,(p['brief'].get('title'),p['brief'].get('subject'))))
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
-                    context['actual_deliverables']=['整页图片PPTX（文字不可单独编辑）','PDF','逐页PNG','商品展示拼图']
+                    context['actual_deliverables']=['整页图片PPTX（文字不可单独编辑）']
                     if p.get('companions',{}).get('lesson_plan'): context['actual_deliverables'].append('教学设计DOCX')
                     if p.get('companions',{}).get('script'): context['actual_deliverables'].append('逐页教师讲稿DOCX')
                 raw=self.ai(getattr(prompts,kind.upper()),context)
@@ -714,22 +714,16 @@ class CourseStudio:
                     if not owned['images'] or not set(note['page_refs']).issubset(set(owned['image_pages'])): raise ValueError(f'第{i+1}篇还没有匹配文案的图片，请先调整配图')
                     z.writestr(f'{i+1:02d}/笔记.txt',note['title']+'\n\n'+note['body']+'\n\n'+' '.join('#'+tag for tag in note['tags']))
                     for n,aid in enumerate(owned['images'],1): z.writestr(f'{i+1:02d}/{n:02d}.png',self.asset(aid,p['id'])['data'])
+                z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
             else:
                 if not p['pages'] or any(not x.get('image_id') for x in p['pages']): raise ValueError('请先完成全部商品页面再导出')
                 if b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')
                 images=[self.asset(x['image_id'],p['id'])['data'] for x in p['pages']]
-                # PNG/PPTX/PDF are already compressed. Recompressing them here
-                # burns CPU for little gain on small Windows/Linux servers.
+                # PPTX embeds the original images. Do not include duplicate
+                # PNG folders, PDF, or collages in the lightweight product pack.
                 z.writestr('商品课件.pptx',course_pptx.export_pptx(p['pages'],images,p['brief']['title']),compress_type=zipfile.ZIP_STORED)
-                z.writestr('商品课件.pdf',media.pdf(images),compress_type=zipfile.ZIP_STORED)
-                for i,raw in enumerate(images,1): z.writestr(f'页面/{i:02d}.png',raw,compress_type=zipfile.ZIP_STORED)
-                z.writestr('商品展示拼图.png',media.collage(images),compress_type=zipfile.ZIP_STORED)
                 for key,label in [('lesson_plan','教学设计'),('script','逐页讲稿')]:
                     if p.get('companions',{}).get(key): z.writestr(label+'.docx',media.docx(label,p['companions'][key]))
-                packaging=p.get('packaging',{})
-                listing=('商品标题：'+packaging.get('title','')+'\n\n商品详情：\n'+packaging.get('description','')+'\n\n') if packaging else ''
-                z.writestr('商品说明.txt',listing+'PPT每页为整页图片，文字暂不可直接编辑。可在WPS/Canva另行转换并人工校对。')
-            z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
         data=out.getvalue()
         return {'filename':'商品笔记.zip' if b.get('kind')=='notes' else '商品交付包.zip','mime':'application/zip','data':data if binary else base64.b64encode(data).decode()}
 
