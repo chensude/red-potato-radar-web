@@ -214,7 +214,8 @@ def image_response(db, image_id, query, account_id=None):
     headers = [('Content-Type', row['mime'])]
     if query.get('download') == '1':
         headers.append(('Content-Disposition', f'attachment; filename="note-{image_id[:8]}.{ext}"'))
-    return 200, row['data'], headers
+    raw=db.blob_store.get(row['data']) if getattr(db,'blob_store',None) else row['data']
+    return 200, raw, headers
 
 
 def cookie(app, token='', clear=False):

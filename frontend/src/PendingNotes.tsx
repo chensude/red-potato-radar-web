@@ -34,7 +34,7 @@ function directionDraft(direction:DirectionDetail):DraftSeed {
 export function PhoneEntry({close}:{close:()=>void}) {
   const [copied,setCopied]=useState(false);
   const local=['localhost','127.0.0.1','::1'].includes(window.location.hostname);
-  return <Modal title="手机发布入口" close={close}><div className="phone-entry"><Smartphone size={35}/><h3>把这个地址发给对应的手机</h3><input aria-label="手机发布页地址" readOnly value={phoneUrl()} onFocus={e=>e.target.select()}/><button className="primary" onClick={()=>void copyText(phoneUrl()).then(setCopied)}><Copy size={16}/>{copied?'已复制地址':'复制地址'}</button><p>手机浏览器打开地址，输入“我的账号”中设置的账号名称和发布页密码，即可查看分配给这个账号的笔记。</p>{local&&<p className="publish-warning">当前是本机地址，手机不能直接访问。部署到服务器后，请从服务器页面复制发布入口。</p>}<a href="/publish" target="_blank" rel="noopener noreferrer">在本机查看手机发布页 ↗</a></div></Modal>;
+  return <Modal title="手机发布入口" close={close}><div className="phone-entry"><Smartphone size={35}/><h3>把这个地址发给对应的手机</h3><input aria-label="手机发布页地址" readOnly value={phoneUrl()} onFocus={e=>e.target.select()}/><button className="primary" onClick={()=>void copyText(phoneUrl()).then(setCopied)}><Copy size={16}/>{copied?'已复制地址':'复制地址'}</button><p>手机浏览器打开地址，输入“我的账号”中设置的账号名称和发布页密码，即可查看分配给这个账号的笔记。</p>{local&&<p className="publish-warning">当前是本机地址，手机不能直接访问。部署到服务器后，请从服务器页面复制发布入口。</p>}<a href={phoneUrl()} target="_blank" rel="noopener noreferrer">查看手机发布页 ↗</a></div></Modal>;
 }
 
 function NoteEditor({note,seed,accounts,directions,directionError,close,saved}:{

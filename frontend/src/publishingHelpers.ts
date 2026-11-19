@@ -8,4 +8,6 @@ export async function copyText(text: string): Promise<boolean> {
   let copied=false;try{copied=document.execCommand('copy');}catch{/* Caller can offer manual selection. */}
   area.remove();previous?.focus();return copied;
 }
-export const phoneUrl=()=>new URL('/publish',window.location.href).href;
+let workspaceId='';
+export function setPublishWorkspace(value=''){workspaceId=value;}
+export const phoneUrl=()=>{const url=new URL('/publish',window.location.href);if(workspaceId)url.searchParams.set('workspace',workspaceId);return url.href;};

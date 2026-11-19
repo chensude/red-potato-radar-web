@@ -452,7 +452,7 @@ class NoteTracker:
                     handle.write(key)
                 os.replace(temporary, self.key_path)
             elif body.get('clear_key'):
-                if os.environ.get('TIKHUB_API_KEY'):
+                if getattr(self.db,'workspace_id','main')=='main' and os.environ.get('TIKHUB_API_KEY'):
                     raise ValueError('服务端环境变量配置了 Key，请在服务端修改')
                 self.key_path.unlink(missing_ok=True)
             old = config(self.db)

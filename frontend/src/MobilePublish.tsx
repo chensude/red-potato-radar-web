@@ -9,7 +9,10 @@ import type { PublishNote } from './types';
 type PhoneUser={account_id:number;name:string;csrf:string};
 class PhoneError extends Error{constructor(message:string,public status:number){super(message);}}
 async function request<T>(path:string,body?:object,csrf=''):Promise<T>{
-  const response=await fetch('/api/publish'+path,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf}:undefined,body:body?JSON.stringify(body):undefined});
+  const url=new URL('/api/publish'+path,window.location.href);
+  const workspace=new URLSearchParams(window.location.search).get('workspace');
+  if(workspace)url.searchParams.set('workspace',workspace);
+  const response=await fetch(url.pathname+url.search,{method:body?'POST':'GET',credentials:'same-origin',headers:body?{'Content-Type':'application/json','X-CSRF-Token':csrf}:undefined,body:body?JSON.stringify(body):undefined});
   const data=await response.json();
   if(!response.ok)throw new PhoneError(data.error||'请求失败',response.status);
   return data as T;

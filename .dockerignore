@@ -1,4 +1,14 @@
 .venv
+.git
+.env
+.env.*
+legacy
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.pem
+*.pfx
 data
 frontend/node_modules
 __pycache__

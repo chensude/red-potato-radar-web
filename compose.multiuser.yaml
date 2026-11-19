@@ -1,0 +1,69 @@
+name: red-potato-radar
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: radar
+      MYSQL_USER: radar
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:?Run init-env first}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:?Run init-env first}"
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin", "--max-connections=150"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./scripts/mysql-init.sh:/docker-entrypoint-initdb.d/radar.sh:ro,Z
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    logging: &logging
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  radar:
+    build: .
+    image: red-potato-radar:multiuser
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports: ["${RADAR_BIND_IP:-127.0.0.1}:${RADAR_PORT:-8765}:8765"]
+    environment: &app_environment
+      RADAR_DATABASE_URL: "mysql://radar:${MYSQL_PASSWORD}@mysql:3306/radar"
+      RADAR_MULTIUSER: "1"
+      RADAR_DATA_DIR: /app/data
+      RADAR_PUBLIC_URL: "${RADAR_PUBLIC_URL:-}"
+      RADAR_TASK_CONCURRENCY: "${RADAR_TASK_CONCURRENCY:-4}"
+      RADAR_S3_BUCKET: "${RADAR_S3_BUCKET:-}"
+      RADAR_S3_ENDPOINT: "${RADAR_S3_ENDPOINT:-}"
+      AWS_ACCESS_KEY_ID: "${AWS_ACCESS_KEY_ID:-}"
+      AWS_SECRET_ACCESS_KEY: "${AWS_SECRET_ACCESS_KEY:-}"
+      AWS_DEFAULT_REGION: "${AWS_DEFAULT_REGION:-us-east-1}"
+    depends_on:
+      mysql: {condition: service_healthy}
+    volumes: ["radar_data:/app/data"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:8765/api/bootstrap',timeout=4).status==200"]
+      interval: 20s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging: *logging
+  worker:
+    image: red-potato-radar:multiuser
+    restart: unless-stopped
+    init: true
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python3", "-m", "radar.task_worker"]
+    environment: *app_environment
+    volumes: ["radar_data:/app/data"]
+    depends_on:
+      mysql: {condition: service_healthy}
+    stop_grace_period: 25m
+    logging: *logging
+volumes:
+  mysql_data:
+  radar_data:

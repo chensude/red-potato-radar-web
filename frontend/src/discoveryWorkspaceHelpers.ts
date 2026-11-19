@@ -76,6 +76,7 @@ export function safeNoteUrl(id:string, url?:string):string {
 
 export function safeImageUrl(value?:string|null):string {
   if(!value)return '';
+  if(/^\/api\/opportunities\/cover\?id=[a-f0-9]{24}&v=/.test(value))return value;
   try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?url.href:'';}catch{return '';}
 }
 

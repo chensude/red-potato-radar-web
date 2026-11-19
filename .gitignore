@@ -8,6 +8,8 @@ frontend/.vite/
 *.zip
 .updates/
 .backups/
+backups/
+legacy/
 windows-wheels/
 .windows-runtime.lock
 .env
@@ -25,5 +27,6 @@ windows-wheels/
 github-recovery-codes*
 *setup-token*
 *.tsbuildinfo
+unused.db
 tools/caddy.exe
 tools/*.download

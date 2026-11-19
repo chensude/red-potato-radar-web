@@ -235,7 +235,7 @@ class Research:
             key=body.get('api_key','')
             if not isinstance(key,str) or key and not re.fullmatch(r'[\x21-\x7e]{10,4096}',key):raise ValueError('APIMart Key 格式不正确')
             if key and body.get('clear_key'):raise ValueError('不能同时保存和清除 Key')
-            if body.get('clear_key') and os.environ.get('APIMART_API_KEY'):raise ValueError('服务端环境变量设置了 Key，请在服务端修改')
+            if body.get('clear_key') and getattr(self.db,'workspace_id','main')=='main' and os.environ.get('APIMART_API_KEY'):raise ValueError('服务端环境变量设置了 Key，请在服务端修改')
             if key:
                 self.key_path.parent.mkdir(parents=True,exist_ok=True)
                 temp=self.key_path.with_suffix('.tmp')

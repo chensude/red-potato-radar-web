@@ -1,4 +1,4 @@
-export interface User { id: number; username: string; role: 'admin' | 'viewer'; csrf: string }
+export interface User { id: number; username: string; role: 'admin' | 'member' | 'viewer'; csrf: string; can_edit?:boolean; workspace?:{id:string;owner_id:number;name:string};own_workspace_id?:string }
 export interface Product {
   id: string; title: string; shop_name: string | null; shop_id: string | null; cover: string | null;
   active: number; created_at: string; last_error: string | null; delisted_at: string | null;

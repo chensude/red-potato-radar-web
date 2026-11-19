@@ -54,11 +54,17 @@ def main():
         from waitress import serve
     except ImportError:
         raise SystemExit("请先运行 安装依赖.bat，或 python -m pip install -r requirements.txt。")
-    db = Database(data / "monitor.db")
+    from radar.mysql_database import open_database
+    db = open_database(data / "monitor.db")
+    multiuser=os.environ.get('RADAR_MULTIUSER','0')=='1'
+    if multiuser:db.external_tasks=True
     worker = Worker(db, data)
     if args.public_url and not args.public_url.startswith('https://'):
         raise SystemExit('--public-url 必须为 HTTPS 地址')
     app = Application(db, worker, ROOT, data, secure_cookie=args.secure_cookie, public_url=args.public_url)
+    if multiuser:
+        from radar.tenancy import MultiUserApplication
+        app=MultiUserApplication(app)
     base = f"http://127.0.0.1:{args.port}"
     if sys.stdout:
         print(f"小红书工作台 Web: {base}\n数据目录: {data}\n首次初始化口令位于 data/setup-token.txt（请勿分享）。")
@@ -73,14 +79,14 @@ def main():
         if app.setup_path.exists():
             url += "/#setup=" + app.setup_path.read_text(encoding="utf-8").strip()
         threading.Timer(1.5, lambda: webbrowser.open(url)).start()
-    worker.start()
+    if not multiuser:worker.start()
     try:
         # Only image-package export accepts 40 MiB; Application applies per-route
         # limits (12 MiB uploads, 256 KB ordinary JSON) before parsing.
         serve(app, host=args.host, port=args.port, threads=12, max_request_body_size=40 * 1024 * 1024,
               channel_timeout=30, clear_untrusted_proxy_headers=True)
     finally:
-        worker.shutdown()
+        if not multiuser:worker.shutdown()
         lock.close()
 
 

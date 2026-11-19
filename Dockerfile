@@ -5,6 +5,7 @@ COPY requirements.txt ./
 RUN python3 -m pip install --no-cache-dir -r requirements.txt
 COPY app.py mcp_server.py server_entry.py ./
 COPY radar ./radar
+COPY scripts ./scripts
 COPY frontend/dist ./frontend/dist
 RUN useradd --uid 10001 --create-home radar && mkdir -p /app/data && chown -R radar:radar /app
 USER radar

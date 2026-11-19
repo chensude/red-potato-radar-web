@@ -10,7 +10,8 @@ import sys
 ROOT = Path(__file__).resolve().parent
 VENV = ROOT / '.venv' / 'Scripts' / 'python.exe'
 IMPORT_MODULES = {'waitress': ['waitress'], 'playwright': ['playwright.sync_api'],
-                  'pillow': ['PIL.Image', 'PIL.ImageOps'], 'pypdf': ['pypdf']}
+                  'pillow': ['PIL.Image', 'PIL.ImageOps'], 'pypdf': ['pypdf'],
+                  'pymysql':['pymysql'],'sqlglot':['sqlglot'],'boto3':['boto3'],'cryptography':['cryptography']}
 
 
 def requirements(path):

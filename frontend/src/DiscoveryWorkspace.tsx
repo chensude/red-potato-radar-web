@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bookmark, Check, CheckCi
 import { api, dateTime, money, num } from './api';
 import { Modal } from './components';
 import { usePublishingGuard } from './usePublishingGuard';
+import {confirmAction,promptAction} from './ConfirmDialog';
 import type { Opportunity, OpportunityDetail, OpportunityStage } from './opportunityTypes';
 import { coverOptions, directionVisual, discoveryCategories, discoverySeeds, inferDiscoveryCategory, isActiveResearch, researchCoverageText, safeImageUrl, safeNoteUrl, sourceAuthorCount, summarizeDemand } from './discoveryWorkspaceHelpers';
 import type { CoverCandidate, DiscoveryCategory, ResearchCoverage } from './discoveryWorkspaceHelpers';
@@ -14,7 +15,7 @@ type Props = {
   onOpenResearch:(id:string)=>void;onCreateNote:(id:string)=>void;
   onFindProducts:(word:string,id?:string)=>void;onMonitor:()=>void;
 };
-type Direction=Opportunity&{cover?:string|null;cover_candidates?:CoverCandidate[];origin?:string};
+type Direction=Opportunity&{cover?:string|null;cover_candidates?:CoverCandidate[];origin?:string;generated_cover?:string|null;cover_status?:string;cover_task_id?:string};
 type SourceNote=OpportunityDetail['notes'][number]&{cover?:string|null;cover_candidates?:CoverCandidate[];url?:string;author_id?:string|null};
 type MarketProduct=OpportunityDetail['products'][number]&{cover?:string;price_text?:string;sold_text?:string;price?:number|null;sold?:number|null};
 type Detail=Omit<OpportunityDetail,'notes'|'products'|'analysis'>&{notes:SourceNote[];products:MarketProduct[];cover?:string;analysis:Opportunity['analysis']&{coverage?:ResearchCoverage}};
@@ -24,10 +25,10 @@ type Confirmation={value:string;mode:'keyword'|'link';id?:string};
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
 const statusText:Record<OpportunityStage,string>={candidate:'研究中',approved:'持续关注',archived:'暂不考虑'};
 
-function Cover({src,candidates,title,small=false,illustration,illustrationTone}:{
-  src?:string|null;candidates?:CoverCandidate[];title:string;small?:boolean;illustration?:string;illustrationTone?:string;
+function Cover({src,candidates,title,small=false,illustration,illustrationTone,generated}:{
+  src?:string|null;candidates?:CoverCandidate[];title:string;small?:boolean;illustration?:string;illustrationTone?:string;generated?:string|null;
 }){
-  const options=coverOptions(src,candidates),signature=JSON.stringify(options);
+  const options=coverOptions(src,candidates);if(generated)options.unshift({url:generated,kind:'note',source_id:'ai'});const signature=JSON.stringify(options);
   const [state,setState]=useState({signature:'',attempt:0,loaded:false}),[artFailed,setArtFailed]=useState(false);
   const {attempt,loaded}=state.signature===signature?state:{attempt:0,loaded:false};
   useEffect(()=>setArtFailed(false),[illustration]);
@@ -39,6 +40,7 @@ function Cover({src,candidates,title,small=false,illustration,illustrationTone}:
     </>:<div className="dw-cover-empty"><FileImage size={small?20:32}/>{!small&&<><strong>{title}</strong><span>来源封面待补</span></>}</div>)}
     {current&&<img key={signature+':'+attempt} className={'dw-cover-source'+(loaded?' is-loaded':'')} src={current.url} alt={title} aria-hidden={!loaded} loading="lazy" referrerPolicy="no-referrer" onLoad={()=>setState({signature,attempt,loaded:true})} onError={()=>setState({signature,attempt:attempt+1,loaded:false})}/>}
     {loaded&&current?.kind==='product'&&!small&&<span className="dw-cover-origin">对标商品</span>}
+    {loaded&&current?.source_id==='ai'&&!small&&<span className="dw-cover-origin">AI 示意图</span>}
   </div>;
 }
 
@@ -84,6 +86,12 @@ export default function DiscoveryWorkspace(props:Props){
       .catch(error=>{if(alive)setLoadError(errorMessage(error));}).finally(()=>{if(alive)setLoading(false);});
     return()=>{alive=false;};
   },[revision]);
+
+  useEffect(()=>{
+    if(!directions.some(item=>['queued','running','submitting'].includes(item.cover_status||'')))return;
+    const timer=window.setTimeout(()=>setRevision(value=>value+1),6000);
+    return()=>window.clearTimeout(timer);
+  },[directions]);
 
   useEffect(()=>{
     let alive=true;setDetailError('');setShowAllNotes(false);setShowAllComments(false);
@@ -174,6 +182,14 @@ export default function DiscoveryWorkspace(props:Props){
     }catch(error){if(mounted.current){setActionError(errorMessage(error));propsRef.current.report(errorMessage(error));}}
     finally{lock.current=false;if(mounted.current)setBusy(false);}
   }
+  async function generateCover(item:Direction){
+    let task:string|null=null;
+    if(item.cover_status==='unknown'){
+      task=await promptAction('填写服务商后台的原任务编号，继续查询这次封面。',{title:'恢复封面任务'});
+      if(!task)return;
+    }else if(!await confirmAction('生成一张与“'+item.title+'”匹配的封面，按绘图服务计费。',{title:'生成研究封面',confirmLabel:'生成封面'}))return;
+    try{await api('/opportunities/cover-generate',{id:item.id,confirm_cost:true,...(task?{task_id:task}:{})});props.notify('封面正在生成');setRevision(value=>value+1);}catch(error){props.report(errorMessage(error));}
+  }
   const visibleDirections=useMemo(()=>directions.filter(item=>(view==='archived'?item.status==='archived':item.status!=='archived')&&(category==='全部方向'||inferDiscoveryCategory(item.title)===category)),[directions,view,category]);
   const starters=discoverySeeds.filter(item=>category==='全部方向'||item.category===category);
   const demand=useMemo(()=>summarizeDemand(detail?.evidence||[]),[detail]);
@@ -186,6 +202,7 @@ export default function DiscoveryWorkspace(props:Props){
       <p>{confirmation.mode==='link'?'读取笔记和最多 100 条公开评论，整理需求依据。':'搜索最多 20 篇笔记，自动选择最多 4 篇，分析评论并汇总结论。'}</p>
       {confirmation.mode==='keyword'&&<div className="dw-selection-rule"><strong>怎么选样本？</strong><span><Check size={14}/>先看与关键词是否相关</span><span><Check size={14}/>优先不同作者，避免单一来源</span><span><Check size={14}/>再看评论量与互动表现</span></div>}
       <div className="dw-cost"><span>研究范围</span><strong>{confirmation.mode==='link'?'这篇笔记与公开评论':'最多 20 篇相关笔记'}</strong><small>开始后可离开页面，完成后会自动保存结果。</small></div>
+      <p>采集、文字分析与新封面按接口计费，已有封面复用。</p>
       {actionError&&<p className="dw-error" role="alert">{actionError}</p>}
       <div className="dw-confirm-actions"><button onClick={()=>setConfirmation(null)} disabled={busy}>暂不开始</button><button className="dw-primary" onClick={()=>void startResearch()} disabled={busy}>{busy?<LoaderCircle className="spin" size={16}/>:<Sparkles size={16}/>}确认研究</button></div>
     </div>
@@ -229,8 +246,8 @@ export default function DiscoveryWorkspace(props:Props){
       {loading?<div className="dw-state"><LoaderCircle className="spin" size={25}/><p>正在读取…</p></div>:loadError?<div className="dw-state"><p className="dw-error" role="alert">{loadError}</p><button onClick={()=>setRevision(value=>value+1)}>重试</button></div>:view==='starters'?<div className="dw-card-grid">{starters.map(seed=><article key={seed.title} className="dw-direction-card dw-starter-card">
         <StarterArt title={seed.title} format={seed.format} tone={seed.tone}/><div className="dw-direction-body"><div className="dw-card-title"><h3>{seed.title}</h3><span className="dw-tag">{seed.category}</span></div><p>{seed.scene}</p><div className="dw-card-footer"><span className="dw-tag dw-tag-neutral">预设示例</span><button className="dw-small-button" disabled={!admin||blocked} onClick={()=>{setInput(seed.title);askResearch(seed.title);}}>研究这个<ArrowRight size={13}/></button></div></div>
       </article>)}</div>:visibleDirections.length?<div className="dw-card-grid">{visibleDirections.map(item=>{const visual=directionVisual(item.title,item.id);return <article key={item.id} className="dw-direction-card">
-        <button className="dw-cover-link" onClick={()=>props.onOpenResearch(item.id)} aria-label={'查看 '+item.title+' 的研究'}><Cover src={item.cover} candidates={item.cover_candidates} illustration={visual.src} illustrationTone={visual.tone} title={item.title}/></button>
-        <div className="dw-direction-body"><div className="dw-card-title"><h3>{item.title}</h3><span className="dw-tag">{inferDiscoveryCategory(item.title)}</span></div><p>{item.plan?.audience||item.target_audience||'待确认使用人群'}</p><div className="dw-card-evidence"><BookOpen size={13}/>{item.source_count} 篇来源<span>·</span><MessageCircle size={13}/>{item.evidence_count} 条评论依据</div><div className="dw-card-footer"><span className={'dw-tag '+(item.status==='approved'?'dw-tag-green':'dw-tag-neutral')}>{statusText[item.status]}</span><button className="dw-small-button" onClick={()=>props.onOpenResearch(item.id)}>继续研究<ArrowRight size={13}/></button></div></div>
+        <button className="dw-cover-link" onClick={()=>props.onOpenResearch(item.id)} aria-label={'查看 '+item.title+' 的研究'}><Cover src={item.cover} candidates={item.cover_candidates} generated={item.generated_cover} illustration={item.generated_cover||visual.src} illustrationTone={visual.tone} title={item.title}/></button>
+        <div className="dw-direction-body"><div className="dw-card-title"><h3>{item.title}</h3><span className="dw-tag">{inferDiscoveryCategory(item.title)}</span></div><p>{item.plan?.audience||item.target_audience||'待确认使用人群'}</p><div className="dw-card-evidence"><BookOpen size={13}/>{item.source_count} 篇来源<span>·</span><MessageCircle size={13}/>{item.evidence_count} 条评论依据</div><div className="dw-card-footer"><span className={'dw-tag '+(item.status==='approved'?'dw-tag-green':'dw-tag-neutral')}>{statusText[item.status]}</span>{admin&&<button className="dw-text-button" disabled={['queued','running','submitting'].includes(item.cover_status||'')} onClick={()=>void generateCover(item)}>{['queued','running','submitting'].includes(item.cover_status||'')?'封面生成中':item.cover_status==='unknown'||item.cover_status==='paused'?'继续封面':item.generated_cover?'换封面':'生成封面'}</button>}<button className="dw-small-button" onClick={()=>props.onOpenResearch(item.id)}>继续研究<ArrowRight size={13}/></button></div></div>
       </article>})}</div>:<div className="dw-state"><Compass size={33}/><h3>{view==='archived'?'暂无记录':category==='全部方向'?'还没有研究记录':'该分类暂无研究'}</h3>{view!=='archived'&&<p>输入产品方向开始，或在「参考方向」里选一个示例。</p>}</div>}
     </section>{confirmDialog}
   </div>;

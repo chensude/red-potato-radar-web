@@ -67,6 +67,7 @@ def attach_cover_candidates(db, items):
     ids = [item['id'] for item in items]
     slots = ','.join('?' for _ in ids)
     grouped = {oid: [] for oid in ids}
+    covers={r['opportunity_id']:r for r in db.rows('SELECT opportunity_id,status,updated_at,task_id,data IS NOT NULL has_image FROM research_covers WHERE opportunity_id IN ('+slots+')',ids)}
     notes = db.rows(f'''SELECT x.opportunity_id,n.id,n.cover,n.images FROM opportunity_notes x
         JOIN xhs_notes n ON n.id=x.note_id WHERE x.opportunity_id IN ({slots})
         ORDER BY x.created_at DESC,n.id''', ids)
@@ -92,6 +93,11 @@ def attach_cover_candidates(db, items):
             product_groups[product['opportunity_id']].append([
                 {'url': url, 'kind': 'product', 'source_id': product['product_key'] or product['product_id']} for url in urls])
     for item in items:
+        generated=covers.get(item['id'])
+        if generated:
+            item['generated_cover']='/api/opportunities/cover?id='+item['id']+'&v='+generated['updated_at'] if generated['has_image'] else None
+            item['cover_status']=generated['status']
+            item['cover_task_id']=generated['task_id'] if generated['status'] in ('unknown','paused') else ''
         result, seen = [], set()
         # Try one picture from each note before more pages of the same note.
         note_limit = 10 if product_groups[item['id']] else 12
@@ -492,6 +498,7 @@ class OpportunityPipeline:
             connection.execute("UPDATE xhs_runs SET status='done',message=?,finished_at=? WHERE id=?",
                                (f'需求分析完成 · 采集 {len(comments)} 条评论', at, jid))
         self.db.log('success', 'opportunity', f'已生成产品方向：{analysis["title"]}')
+        if getattr(self,'cover_service',None):self.cover_service.ensure(oid)
 
     def listing(self, params):
         status = params.get('status', '')

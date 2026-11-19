@@ -86,8 +86,9 @@ class StudioImages:
                 WHERE status IN ('submitting','pending','processing','unknown');
             ''')
             # A crash during POST cannot safely be retried: the provider may have charged it.
-            c.execute("UPDATE studio_image_jobs SET status='unknown',message=? WHERE status='submitting'",
-                      ('提交结果未知。请先在服务商后台核对任务，确认后再重新生成。',))
+            if not getattr(self.db,'external_tasks',False):
+                c.execute("UPDATE studio_image_jobs SET status='unknown',message=? WHERE status='submitting'",
+                          ('提交结果未知。请先在服务商后台核对任务，确认后再重新生成。',))
 
     def settings(self):
         cfg = {**DEFAULTS, **self.db.settings().get('studio_images', {})}

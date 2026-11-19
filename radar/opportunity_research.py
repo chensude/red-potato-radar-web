@@ -267,3 +267,4 @@ class DirectionResearch:
         message = f'已研究 {len(complete)} 篇笔记、{len(all_comments)} 条评论' + (f' · {len(warnings)} 篇未完成' if warnings else '')
         self.update(jid, status='done', stage='done', message=message, finished_at=at)
         self.db.execute("UPDATE xhs_runs SET status='done',message=?,found=?,finished_at=? WHERE id=?", (message, len(found), at, jid))
+        if getattr(self.pipeline,'cover_service',None):self.pipeline.cover_service.ensure(oid)

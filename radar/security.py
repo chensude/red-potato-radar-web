@@ -28,7 +28,7 @@ def digest(token):
 def create_session(db, uid):
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(24)
     db.execute("DELETE FROM sessions WHERE expires_at<?", (stamp(),))
-    db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (digest(token), uid, csrf, stamp(now() + timedelta(hours=12))))
+    db.execute("INSERT INTO sessions(token_hash,user_id,csrf,expires_at) VALUES (?,?,?,?)", (digest(token), uid, csrf, stamp(now() + timedelta(hours=12))))
     return token, csrf
 
 

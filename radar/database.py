@@ -31,7 +31,10 @@ class Database:
         c.execute("PRAGMA foreign_keys=ON")
         c.execute("PRAGMA busy_timeout=15000")
         try:
-            yield c
+            if getattr(self,'blob_store',None):
+                from .blob_store import BlobConnection
+                yield BlobConnection(c,self.blob_store)
+            else:yield c
             if not self.readonly:
                 c.commit()
         except BaseException:
@@ -220,6 +223,7 @@ class Database:
             """)
             # Additive migration supports both fresh and desktop databases.
             additions = {
+                "sessions": {"workspace_id": "TEXT"},
                 "publish_notes": {"copy_text": "TEXT NOT NULL DEFAULT ''",
                     "opportunity_id": "TEXT REFERENCES opportunities(id) ON DELETE SET NULL",
                     "published_url": "TEXT NOT NULL DEFAULT ''", "feedback": "TEXT NOT NULL DEFAULT '{}'",
@@ -250,6 +254,36 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_logs_time ON logs(time);
             CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
             CREATE INDEX IF NOT EXISTS idx_publish_notes_opportunity ON publish_notes(opportunity_id,status);
+            CREATE TABLE IF NOT EXISTS workspaces (
+              id TEXT PRIMARY KEY,owner_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+              name TEXT NOT NULL,created_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS member_policies (
+              user_id INTEGER PRIMARY KEY REFERENCES users(id),disabled INTEGER NOT NULL DEFAULT 0,
+              shared_ai INTEGER NOT NULL DEFAULT 0,ai_daily_limit INTEGER NOT NULL DEFAULT 100,
+              image_daily_limit INTEGER NOT NULL DEFAULT 20,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS invitations (
+              id TEXT PRIMARY KEY,token_hash TEXT NOT NULL UNIQUE,created_by INTEGER NOT NULL REFERENCES users(id),
+              created_at TEXT NOT NULL,expires_at TEXT NOT NULL,used_by INTEGER REFERENCES users(id),
+              revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS service_tasks (
+              id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,
+              payload TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
+              worker_id TEXT NOT NULL DEFAULT '',message TEXT NOT NULL DEFAULT '',cancel_requested INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS idx_service_tasks_queue ON service_tasks(status,created_at);
+            CREATE INDEX IF NOT EXISTS idx_service_tasks_workspace ON service_tasks(workspace_id,status);
+            CREATE TABLE IF NOT EXISTS service_schedules (
+              workspace_id TEXT PRIMARY KEY,enabled INTEGER NOT NULL DEFAULT 0,updated_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS service_worker_locks (
+              slot INTEGER PRIMARY KEY,worker_id TEXT NOT NULL,heartbeat_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS service_usage (
+              id TEXT PRIMARY KEY,user_id INTEGER NOT NULL,workspace_id TEXT NOT NULL,
+              kind TEXT NOT NULL,source TEXT NOT NULL,day TEXT NOT NULL,created_at TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'submitted');
+            CREATE INDEX IF NOT EXISTS idx_service_usage_user ON service_usage(user_id,day,kind);
+            CREATE TABLE IF NOT EXISTS research_covers (
+              opportunity_id TEXT PRIMARY KEY REFERENCES opportunities(id) ON DELETE CASCADE,
+              status TEXT NOT NULL,task_id TEXT NOT NULL DEFAULT '',data BLOB,
+              prompt TEXT NOT NULL DEFAULT '',message TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL);
             """)
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
@@ -257,7 +291,10 @@ class Database:
 
     def rows(self, sql, args=()):
         with self.connect() as c:
-            return [dict(r) for r in c.execute(sql, args)]
+            rows=[dict(r) for r in c.execute(sql, args)]
+            if getattr(self,'blob_store',None):
+                return [{k:self.blob_store.get(v) for k,v in row.items()} for row in rows]
+            return rows
 
     def execute(self, sql, args=()):
         with self.connect() as c:

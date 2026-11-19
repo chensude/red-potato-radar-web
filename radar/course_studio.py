@@ -80,7 +80,11 @@ class CourseStudio:
               CREATE UNIQUE INDEX IF NOT EXISTS course_one_job ON course_jobs(project_id) WHERE status IN ('queued','running');
               CREATE INDEX IF NOT EXISTS course_jobs_project ON course_jobs(project_id);
             ''')
-            c.execute("UPDATE course_jobs SET status='paused',message='服务已重启，点击继续查询已有任务；不会重复提交图片' WHERE status IN ('queued','running')")
+            if not getattr(self.db,'external_tasks',False):
+                c.execute("UPDATE course_jobs SET status='paused',message='服务已重启，点击继续查询已有任务；不会重复提交图片' WHERE status IN ('queued','running')")
+
+    def launch(self,jid):
+        threading.Thread(target=self.run,args=(jid,),daemon=True).start()
 
     def client(self):
         key=self.studio.key()
@@ -374,7 +378,7 @@ class CourseStudio:
                 data.update(note_index=note_index,scene_mode=scene_mode,prompt=field(b,'prompt',500),
                             variation=note_scenes.variation(scene_mode,previous))
             self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,p['id'],kind,'queued',dump(data),'等待制作',stamp()))
-            threading.Thread(target=self.run,args=(jid,),daemon=True).start()
+            self.launch(jid)
             return self.get(p['id'])
 
     def resume(self,b):
@@ -387,7 +391,7 @@ class CourseStudio:
                 if not re.fullmatch(r'[\w-]{6,160}',task) or index is None: raise ValueError('提交结果未知，请在图片服务后台找到原任务编号后填写，不能自动重新生成')
                 j['data']['tasks'][str(index)]=task;j['data'].pop('submitting',None)
             self.update_job(j['id'],status='queued',data=j['data'],message='继续查询原任务')
-            threading.Thread(target=self.run,args=(j['id'],),daemon=True).start()
+            self.launch(j['id'])
             return self.get(j['project_id'])
 
     def cancel(self,b):
@@ -398,7 +402,7 @@ class CourseStudio:
             elif j['status']=='paused':
                 data=j['data'];data['cancel']=True
                 self.update_job(j['id'],status='queued',data=data,message='保存已提交的图片后停止，不会再提交新页面')
-                threading.Thread(target=self.run,args=(j['id'],),daemon=True).start()
+                self.launch(j['id'])
             else: raise ValueError('任务已结束；提交状态未知时请先核对原任务编号')
             return self.get(j['project_id'])
 
