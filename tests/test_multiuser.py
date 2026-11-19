@@ -23,10 +23,10 @@ class MultiUserTest(unittest.TestCase):
         self.app=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
         self.owner,self.csrf=create_session(self.db,1)
     def tearDown(self):self.tmp.cleanup()
-    def request(self,path,body=None,token=None,csrf=None):
+    def request(self,path,body=None,token=None,csrf=None,method=None):
         raw=json.dumps(body).encode() if body is not None else b''
         route,_,query=path.partition('?')
-        env={'REQUEST_METHOD':'POST' if body is not None else 'GET','PATH_INFO':route,'QUERY_STRING':query,
+        env={'REQUEST_METHOD':method or ('POST' if body is not None else 'GET'),'PATH_INFO':route,'QUERY_STRING':query,
              'HTTP_HOST':'localhost','wsgi.url_scheme':'http','wsgi.input':io.BytesIO(raw),'CONTENT_TYPE':'application/json',
              'CONTENT_LENGTH':str(len(raw)),'HTTP_COOKIE':'radar_session='+(token or self.owner),'HTTP_X_CSRF_TOKEN':csrf or self.csrf,'REMOTE_ADDR':'127.0.0.1'}
         result={}
@@ -52,6 +52,56 @@ class MultiUserTest(unittest.TestCase):
         self.assertEqual(self.request('/api/workspaces/select',{'id':member['workspace']['id']})['status'],200)
         self.assertEqual(self.request('/api/production/project?id='+friend['id'])['status'],200)
         self.assertEqual(self.request('/api/me')['data']['role'],'admin')
+
+    def test_invitation_details_and_recopied_link_are_private_and_single_use(self):
+        created=self.request('/api/admin/invitations/create',{})['data']
+        stored=self.db.rows('SELECT * FROM invitations WHERE id=?',(created['id'],))[0]
+        self.assertNotIn(created['code'],json.dumps(stored))
+        self.assertTrue(stored['token_ciphertext'])
+        listing=self.request('/api/admin/invitations')['data']['invitations'][0]
+        self.assertEqual(listing['creator_name'],'owner');self.assertEqual(listing['can_copy'],1)
+        for secret in ('token_hash','token_ciphertext','code'):self.assertNotIn(secret,listing)
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']})['data']['code'],created['code'])
+        for verb in ('PUT','DELETE'):
+            self.assertEqual(self.request('/api/admin/invitations/reissue',{'id':created['id']},csrf='wrong',method=verb)['status'],405)
+        self.app=MultiUserApplication(Application(self.db,Worker(self.db,self.data),ROOT,self.data))
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']})['data']['code'],created['code'])
+        registered=self.request('/api/register',{'username':'invited','password':'friend-test-pass','invite':created['code']})
+        self.assertEqual(registered['status'],201,registered)
+        self.assertEqual(self.request('/api/admin/invitations')['data']['invitations'][0]['used_by_name'],'invited')
+        for action in ('link','reissue'):
+            self.assertEqual(self.request('/api/admin/invitations/'+action,{'id':created['id']})['status'],409)
+        uid=self.db.rows("SELECT id FROM users WHERE username='invited'")[0]['id'];token,csrf=create_session(self.db,uid)
+        self.assertEqual(self.request('/api/admin/invitations',token=token)['status'],403)
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']},token,csrf)['status'],403)
+
+    def test_legacy_invitation_can_be_explicitly_replaced_without_recovering_old_token(self):
+        created=self.request('/api/admin/invitations/create',{})['data']
+        self.db.execute("UPDATE invitations SET token_ciphertext='' WHERE id=?",(created['id'],))
+        before=self.db.rows('SELECT * FROM invitations WHERE id=?',(created['id'],))[0]
+        self.assertEqual(self.request('/api/admin/invitations')['data']['invitations'][0]['can_copy'],0)
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']})['status'],400)
+        replaced=self.request('/api/admin/invitations/reissue',{'id':created['id']})
+        self.assertEqual(replaced['status'],200,replaced)
+        self.assertNotEqual(replaced['data']['code'],created['code'])
+        self.assertEqual(self.db.rows('SELECT expires_at FROM invitations WHERE id=?',(created['id'],))[0]['expires_at'],before['expires_at'])
+        old=self.request('/api/register',{'username':'oldlink','password':'friend-test-pass','invite':created['code']})
+        self.assertEqual(old['status'],400,old)
+        self.assertFalse(self.db.rows("SELECT id FROM users WHERE username='oldlink'"))
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']})['data']['code'],replaced['data']['code'])
+
+    def test_revoked_expired_and_missing_key_invitations_cannot_be_copied(self):
+        for state in ('revoked','expired'):
+            created=self.request('/api/admin/invitations/create',{})['data']
+            if state=='revoked':self.request('/api/admin/invitations/revoke',{'id':created['id']})
+            else:self.db.execute("UPDATE invitations SET expires_at='2000-01-01T00:00:00+08:00' WHERE id=?",(created['id'],))
+            for action in ('link','reissue'):
+                self.assertEqual(self.request('/api/admin/invitations/'+action,{'id':created['id']})['status'],409)
+        created=self.request('/api/admin/invitations/create',{})['data']
+        # Missing backup key is reported, not replaced behind the administrator.
+        key=self.data/'secrets'/'invitations.key';key.unlink()
+        self.assertEqual(self.request('/api/admin/invitations/link',{'id':created['id']})['status'],400)
+        self.assertFalse(key.exists())
     def test_disabled_member_sessions_and_private_settings(self):
         uid,token,csrf,_=self.member()
         saved=self.request('/api/xhs/ai-settings',{'model':'gpt-5.6-sol','base_url':'https://api.apimart.ai/v1','protocol':'responses','api_key':'friend-private-test-key'},token,csrf)

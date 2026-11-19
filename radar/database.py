@@ -264,7 +264,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS invitations (
               id TEXT PRIMARY KEY,token_hash TEXT NOT NULL UNIQUE,created_by INTEGER NOT NULL REFERENCES users(id),
               created_at TEXT NOT NULL,expires_at TEXT NOT NULL,used_by INTEGER REFERENCES users(id),
-              revoked INTEGER NOT NULL DEFAULT 0);
+              revoked INTEGER NOT NULL DEFAULT 0,token_ciphertext TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS service_tasks (
               id TEXT PRIMARY KEY,workspace_id TEXT NOT NULL,kind TEXT NOT NULL,target TEXT NOT NULL,
               payload TEXT NOT NULL,status TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,
@@ -285,9 +285,12 @@ class Database:
               status TEXT NOT NULL,task_id TEXT NOT NULL DEFAULT '',data BLOB,
               prompt TEXT NOT NULL DEFAULT '',message TEXT NOT NULL DEFAULT '',updated_at TEXT NOT NULL);
             """)
+            c.execute('BEGIN IMMEDIATE')
+            if 'token_ciphertext' not in {r[1] for r in c.execute('PRAGMA table_info(invitations)')}:
+                c.execute("ALTER TABLE invitations ADD COLUMN token_ciphertext TEXT NOT NULL DEFAULT ''")
             for k, v in DEFAULTS.items():
                 c.execute("INSERT OR IGNORE INTO settings VALUES (?,?)", (k, json.dumps(v)))
-            c.execute("PRAGMA user_version=11")
+            c.execute("PRAGMA user_version=12")
 
     def rows(self, sql, args=()):
         with self.connect() as c:

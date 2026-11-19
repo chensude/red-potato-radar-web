@@ -22,6 +22,7 @@ import { WorkspaceMemory, PagePosition, readRoute, routeHash } from './workspace
 import type { WorkspaceRoute } from './workspaceMemory';
 import { confirmAction, confirmNavigation } from './ConfirmDialog';
 import { setPublishWorkspace } from './publishingHelpers';
+import './auth.css';
 
 const ProductNotes = lazy(() => import('./ProductNotes'));
 const ProductProduction = lazy(() => import('./ProductProduction'));
@@ -33,13 +34,16 @@ function sameJob(a:Job|null,b:Job){return !!a&&JSON.stringify(a)===JSON.stringif
 
 function Auth({setup,loggedIn,initialToken,inviteEnabled}:{setup:boolean;loggedIn:()=>Promise<void>;initialToken:string;inviteEnabled:boolean}) {
   const initialInvite=new URLSearchParams(location.search).get('invite')||'';
-  const [creating,setCreating]=useState(setup),[registering,setRegistering]=useState(!setup&&!!initialInvite);const [error,setError]=useState('');const [busy,setBusy]=useState(false);
-  async function submit(form:HTMLFormElement){setError('');setBusy(true);const values=new FormData(form);try{
-    if(creating){await api('/setup',{username:values.get('username'),password:values.get('password'),token:values.get('token')});setCreating(false);setError('管理员已创建，请使用刚才的账号登录。');}
-    else if(registering){await api('/register',{username:values.get('username'),password:values.get('password'),invite:values.get('invite')});setRegistering(false);setError('注册成功，请登录。');history.replaceState(null,'',location.pathname);}
+  const [creating,setCreating]=useState(setup),[registering,setRegistering]=useState(!setup&&!!initialInvite);const [error,setError]=useState(''),[message,setMessage]=useState('');const [busy,setBusy]=useState(false);
+  async function submit(form:HTMLFormElement){setError('');setMessage('');setBusy(true);const values=new FormData(form);try{
+    if(creating){await api('/setup',{username:values.get('username'),password:values.get('password'),token:values.get('token')});setCreating(false);setMessage('管理员已创建，请登录');}
+    else if(registering){await api('/register',{username:values.get('username'),password:values.get('password'),invite:values.get('invite')});setRegistering(false);setMessage('注册成功，请登录');history.replaceState(null,'',location.pathname);}
     else{const user=await api<User>('/login',{username:values.get('username'),password:values.get('password')});setCsrf(user.csrf);await loggedIn();}
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}}
-  return <section className="auth-shell"><div className="auth-brand"><div className="brand"><img src="/icon.svg" alt=""/>小红书工作台</div><div className="auth-copy"><h1>发现商品机会<br/>捕捉内容趋势<br/>推进验证执行</h1></div></div><div className="auth-panel"><form onSubmit={e=>{e.preventDefault();void submit(e.currentTarget);}}><div className="auth-mobile-brand"><img src="/icon.svg" alt=""/>小红书工作台</div><h2>{creating?'开启你的工作台':registering?'创建你的账号':'欢迎回来'}</h2>{creating&&<label>首次设置口令<input name="token" type="password" autoComplete="off" defaultValue={initialToken} required/></label>}{registering&&<label>邀请码<input name="invite" autoComplete="off" defaultValue={initialInvite} required/></label>}<label>用户名<input name="username" autoComplete="username" required minLength={2} maxLength={40} placeholder="请输入用户名"/></label><label>密码<input name="password" type="password" autoComplete={creating||registering?'new-password':'current-password'} required minLength={creating||registering?10:1} maxLength={256} placeholder={creating||registering?'至少10个字符':'请输入密码'}/></label><p className="error-text" role="alert">{error}</p><button className="primary wide" disabled={busy}>{busy?'正在处理…':creating?'创建管理员':registering?'注册账号':'登录工作台'}<ArrowRight size={16}/></button>{!creating&&inviteEnabled&&<button type="button" className="auth-switch" disabled={busy} onClick={()=>{setRegistering(!registering);setError('');}}>{registering?'已有账号，去登录':'使用邀请码注册'}</button>}</form></div></section>;
+  return <section className="auth-shell auth-simple"><div className="auth-panel"><div className="auth-logo"><img src="/icon.svg" alt=""/><span>小红书工作台</span></div><form aria-label={creating?'创建管理员':registering?'注册':'登录'} onSubmit={e=>{e.preventDefault();void submit(e.currentTarget);}}>
+    {!creating&&inviteEnabled?<div className="auth-tabs" aria-label="账号操作">{[false,true].map(mode=><button type="button" key={String(mode)} aria-pressed={registering===mode} disabled={busy} onClick={()=>{setRegistering(mode);setError('');setMessage('');}}>{mode?'注册':'登录'}</button>)}</div>:<h2>{creating?'创建管理员':'登录'}</h2>}
+    {creating&&<label>首次设置口令<input name="token" type="password" autoComplete="off" defaultValue={initialToken} required/></label>}{registering&&<label>邀请码<input name="invite" autoComplete="off" defaultValue={initialInvite} placeholder="填写邀请码" required/></label>}<label>用户名<input name="username" autoComplete="username" required minLength={2} maxLength={40} placeholder="请输入用户名"/></label><label>密码<input name="password" type="password" autoComplete={creating||registering?'new-password':'current-password'} required minLength={creating||registering?10:1} maxLength={256} placeholder={creating||registering?'至少10个字符':'请输入密码'}/></label>{error&&<p className="error-text" role="alert">{error}</p>}{message&&<p className="auth-message" role="status">{message}</p>}<button className="primary wide" disabled={busy}>{busy?'处理中…':creating?'创建管理员':registering?'注册':'登录'}</button>
+  </form></div></section>;
 }
 
 export default function App(){

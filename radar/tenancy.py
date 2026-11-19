@@ -180,6 +180,7 @@ class MultiUserApplication(Application):
 
     def route(self,env):
         path=env.get('PATH_INFO','/');method=env['REQUEST_METHOD']
+        if method not in ('GET','POST'):raise HTTPError(405,'请求方法不支持')
         if path=='/api/bootstrap':
             status,value,headers=self.control.route(env)
             return status,{**value,'invite_registration':True},headers
@@ -245,7 +246,7 @@ class MultiUserApplication(Application):
             if c.execute('SELECT id FROM users WHERE username=?',(name,)).fetchone():raise ValueError('用户名已存在')
             created=c.execute("INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,'member',?)",(name,hashed,stamp()))
             uid=created.lastrowid
-            if c.execute('UPDATE invitations SET used_by=? WHERE id=? AND used_by IS NULL AND revoked=0',(uid,row['id'])).rowcount!=1:raise ValueError('邀请码已使用')
+            if c.execute('UPDATE invitations SET used_by=? WHERE id=? AND token_hash=? AND used_by IS NULL AND revoked=0 AND expires_at>?',(uid,row['id'],security.digest(invite),stamp())).rowcount!=1:raise ValueError('邀请码已失效或已使用')
         self.runtime.workspace({'id':uid,'username':name,'role':'member'})
         return 201,{'message':'注册成功，请登录'},[]
 
@@ -258,14 +259,38 @@ class MultiUserApplication(Application):
                 policies={p['user_id']:{'disabled':p['disabled']} for p in self.db.rows('SELECT * FROM member_policies')}
                 workspaces={w['owner_id']:w for w in self.db.rows('SELECT * FROM workspaces')}
                 return 200,{'users':[{**u,**policies.get(u['id'],{'disabled':0}),'workspace':workspaces.get(u['id']) or self.runtime.workspace(u)} for u in users]},[]
-            if path=='/api/admin/invitations':return 200,{'invitations':self.db.rows('SELECT id,created_at,expires_at,used_by,revoked FROM invitations ORDER BY created_at DESC LIMIT 100')},[]
+            if path=='/api/admin/invitations':
+                return 200,{'invitations':self.db.rows("""SELECT i.id,i.created_at,i.expires_at,i.used_by,i.revoked,
+                    creator.username creator_name,member.username used_by_name,
+                    CASE WHEN i.token_ciphertext='' THEN 0 ELSE 1 END can_copy
+                    FROM invitations i LEFT JOIN users creator ON creator.id=i.created_by
+                    LEFT JOIN users member ON member.id=i.used_by ORDER BY i.created_at DESC,i.id LIMIT 100""")},[]
             if path=='/api/admin/usage':return 200,{'usage':self.db.rows('SELECT u.username,s.user_id,s.day,s.kind,s.source,COUNT(*) count FROM service_usage s JOIN users u ON u.id=s.user_id GROUP BY u.username,s.user_id,s.day,s.kind,s.source ORDER BY s.day DESC LIMIT 1000')},[]
             raise HTTPError(404,'未找到接口')
         body=self.control.json_body(env)
         if path=='/api/admin/invitations/create':
+            from .invitations import seal
             code=secrets.token_urlsafe(24);iid=secrets.token_hex(12)
-            self.db.execute('INSERT INTO invitations(id,token_hash,created_by,created_at,expires_at) VALUES(?,?,?,?,?)',(iid,security.digest(code),user['id'],stamp(),stamp(now()+timedelta(days=7))))
+            self.db.execute('INSERT INTO invitations(id,token_hash,created_by,created_at,expires_at,token_ciphertext) VALUES(?,?,?,?,?,?)',(iid,security.digest(code),user['id'],stamp(),stamp(now()+timedelta(days=7)),seal(self.data_dir,code)))
             return 201,{'id':iid,'code':code,'expires_at':stamp(now()+timedelta(days=7))},[]
+        if path in ('/api/admin/invitations/link','/api/admin/invitations/reissue'):
+            from .invitations import seal,unseal
+            iid=body.get('id')
+            if not isinstance(iid,str) or not re.fullmatch(r'[a-f0-9]{24}',iid):raise ValueError('邀请不存在')
+            with self.db.connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                suffix=' FOR UPDATE' if isinstance(self.db,MySQLDatabase) else ''
+                row=c.execute('SELECT * FROM invitations WHERE id=?'+suffix,(iid,)).fetchone()
+                if not row:raise HTTPError(404,'邀请不存在')
+                if row['used_by'] or row['revoked'] or row['expires_at']<=stamp():raise HTTPError(409,'邀请已失效或已使用')
+                if path.endswith('/reissue'):
+                    code=secrets.token_urlsafe(24)
+                    c.execute('UPDATE invitations SET token_hash=?,token_ciphertext=? WHERE id=?',(security.digest(code),seal(self.data_dir,code),iid))
+                else:
+                    if not row['token_ciphertext']:raise ValueError('旧邀请无法找回原链接，请换新链接')
+                    code=unseal(self.data_dir,row['token_ciphertext'])
+                    if security.digest(code)!=row['token_hash']:raise ValueError('邀请链接校验失败，请换新链接')
+            return 200,{'code':code},[]
         if path=='/api/admin/invitations/revoke':
             self.db.execute('UPDATE invitations SET revoked=1 WHERE id=? AND used_by IS NULL',(body.get('id'),));return 200,{'message':'邀请已撤销'},[]
         if path=='/api/workspaces/select':
