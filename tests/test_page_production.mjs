@@ -10,22 +10,33 @@ const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(
 function mount({images=true,disabled=false,designed=true,confirmed=true}={}){
   const slots=[],calls=[];let cursor=0;
   const p={outline_confirmed:confirmed,master_confirmed:true,pages:Array.from({length:30},(_,i)=>({number:i+1,title:'页面'+(i+1),body:'完整文字',scene:designed?'课堂':'',composition:designed?'左文右图':'',image_id:images?'page'+(i+1):undefined}))};
-  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
+  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
   vm.runInContext(code,context);
   const nodes=()=>{cursor=0;return walk(context.PageProduction({project:p,disabled,onSample:i=>calls.push(['sample',i]),onBatch:()=>calls.push(['batch']),onContinue:()=>calls.push(['continue']),onPreview:url=>calls.push(['preview',url]),onGenerate:()=>calls.push(['design']),onPrerequisite:i=>calls.push(['step',i]),onEdit:(...args)=>calls.push(['edit',...args]),onAdjust:async(...args)=>{calls.push(['adjust',...args]);return true;}}));};
   return{p,calls,nodes,button:label=>nodes().find(n=>n.type==='button'&&(n.props['aria-label']===label||text(n)===label))};
 }
-test('thirty pages render five thumbnails and one 960px preview, original only on zoom',()=>{
+test('thirty pages render ten thumbnails and one 960px preview, original only on zoom',()=>{
   const ui=mount(),images=ui.nodes().filter(n=>n.type==='img');
-  assert.equal(images.length,6);assert.ok(images.every(n=>n.props.src.includes('?w=')));
+  assert.equal(images.length,11);assert.ok(images.every(n=>n.props.src.includes('?w=')));
   assert.equal(images.at(-1).props.src,'/asset/page1?w=960');assert.deepEqual(ui.calls,[]);
   ui.button('放大当前页面').props.onClick();assert.deepEqual(ui.calls,[['preview','/asset/page1']]);
   ui.button('下一组页面').props.onClick();
-  assert.equal(ui.nodes().filter(n=>n.type==='img').at(-1).props.src,'/asset/page6?w=960');
-  ui.button('重做本页').props.onClick();assert.deepEqual(ui.calls.at(-1),['sample',5]);
-  for(let i=0;i<4;i++)ui.button('下一组页面').props.onClick();
+  assert.equal(ui.nodes().filter(n=>n.type==='img').at(-1).props.src,'/asset/page11?w=960');
+  ui.button('重做本页').props.onClick();assert.deepEqual(ui.calls.at(-1),['sample',10]);
+  ui.button('下一组页面').props.onClick();
   assert.equal(ui.button('下一组页面').props.disabled,true);
-  assert.equal(ui.nodes().filter(n=>n.type==='img').length,6);
+  assert.equal(ui.nodes().filter(n=>n.type==='img').length,11);
+});
+test('all page controls live in one advanced disclosure with no nested folds',async()=>{
+  const ui=mount(),folds=ui.nodes().filter(n=>n.type==='details');
+  assert.equal(folds.length,1);assert.equal(text(folds[0].props.children[0]),'高级设置');
+  assert.ok(text(folds[0]).includes('本页文字'));assert.ok(text(folds[0]).includes('排版与文字位置'));
+  ui.button('下一组页面').props.onClick();
+  const scene=ui.nodes().find(n=>n.type==='textarea'&&n.props.value==='课堂');
+  scene.props.onChange({target:{value:'新场景'}});assert.deepEqual(ui.calls.at(-1),['edit',10,'scene','新场景']);
+  ui.nodes().find(n=>n.type==='textarea'&&n.props.placeholder).props.onChange({target:{value:'减少装饰'}});
+  await ui.button('调整设计').props.onClick();assert.deepEqual(ui.calls.at(-1),['adjust',10,'减少装饰']);
+  assert.equal(ui.nodes().find(n=>n.type==='textarea'&&n.props.placeholder).props.value,'');
 });
 test('sample and explicit design are required before batch, no automatic provider calls',()=>{
   const ui=mount({images:false});

@@ -40,6 +40,9 @@ test('thirty-page outlines render one editor, bounded directory, and persistent 
   const css=readFileSync(new URL('../frontend/src/outline-workspace.css',import.meta.url),'utf8');
   assert.match(css,/\.cp-outline-editor\{[^}]*height:460px/);
   assert.match(css,/\.cp-outline-directory\{[^}]*overflow:auto/);
+  assert.match(css,/\.cp-outline-workspace\{[^}]*align-items:stretch/);
+  assert.match(css,/\.cp-outline-editor-inner\{position:absolute;inset:0/,'long directories must not inflate the card');
+  assert.match(css,/\.cp-outline-review-footer\{[^}]*margin:0;[^}]*max-width:none/,'nested footers must not inherit the site-wide automatic margins');
 });
 
 test('reference upload and paste share one field; imports are a separate mode with no generation calls',()=>{

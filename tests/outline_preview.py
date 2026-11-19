@@ -14,7 +14,7 @@ from radar.web import Application
 from radar.worker import Worker
 
 
-def main(handoff=False):
+def main(handoff=False,slow_download=False):
     with TemporaryDirectory(prefix='radar-outline-ui-') as folder:
         data = Path(folder)
         db = Database(data / 'monitor.db')
@@ -59,6 +59,21 @@ def main(handoff=False):
 
         def authenticated_fixture(environ, start_response):
             environ['HTTP_COOKIE'] = 'radar_session=' + token
+            if slow_download and environ.get('PATH_INFO')=='/api/production/download':
+                # Opt-in synthetic ZIP for visual transfer-progress QA only.
+                # No paid providers, production data, or real export behavior.
+                import io,secrets,time,zipfile
+                out=io.BytesIO()
+                with zipfile.ZipFile(out,'w') as archive:
+                    archive.writestr('download-progress-test.bin',secrets.token_bytes(1024*1024))
+                raw=out.getvalue()
+                time.sleep(2)
+                start_response('200 OK',[('Content-Type','application/zip'),('Content-Length',str(len(raw)))])
+                def chunks():
+                    for offset in range(0,len(raw),32768):
+                        yield raw[offset:offset+32768]
+                        time.sleep(.25)
+                return chunks()
             return app(environ, start_response)
 
         with make_server('127.0.0.1', 18879, authenticated_fixture) as server:
@@ -73,4 +88,4 @@ def main(handoff=False):
 
 
 if __name__ == '__main__':
-    main(handoff='--handoff' in sys.argv)
+    main(handoff='--handoff' in sys.argv,slow_download='--slow-download' in sys.argv)

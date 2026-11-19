@@ -46,10 +46,10 @@ export default function OutlineWorkspace({project:p,disabled,importText,onImport
     </section>
     <section className="cp-panel cp-outline-review" aria-label="逐页页纲编辑">
       <header className="cp-outline-review-header"><h2>逐页页纲 <small>{p.pages.length} 页</small></h2>{page&&<div className="cp-outline-pager"><button aria-label="上一页页纲" disabled={index===0} onClick={()=>setSelected(index-1)}><ChevronLeft size={16}/></button><span>{index+1} / {p.pages.length}</span><button aria-label="下一页页纲" disabled={index===p.pages.length-1} onClick={()=>setSelected(index+1)}><ChevronRight size={16}/></button></div>}</header>
-      {!page?<div className="cp-empty cp-outline-empty"><Layers size={34}/><h3>还没有页纲</h3><p>生成或导入后，在这里逐页编辑。</p></div>:<div className="cp-outline-editor">
+      {!page?<div className="cp-empty cp-outline-empty"><Layers size={34}/><h3>还没有页纲</h3><p>生成或导入后，在这里逐页编辑。</p></div>:<div className="cp-outline-editor"><div className="cp-outline-editor-inner">
         <nav ref={directory} className="cp-outline-directory" aria-label="页纲目录">{p.pages.map((item,i)=><button key={i} aria-label={`第${i+1}页：${item.title||'未命名'}`} aria-current={i===index?'page':undefined} onClick={()=>setSelected(i)}><span>{String(i+1).padStart(2,'0')}</span><strong>{item.title||'未命名'}</strong></button>)}</nav>
         <div className="cp-outline-detail"><div className="cp-outline-detail-heading"><span>第 {index+1} 页</span><small>{page.body.length} / 1800 字</small></div><label>页面标题<input aria-label={`第${index+1}页标题`} value={page.title} maxLength={120} disabled={disabled} onChange={e=>onEdit(index,'title',e.target.value)}/></label><label className="cp-outline-body">页面文字<textarea aria-label={`第${index+1}页文字`} value={page.body} maxLength={1800} disabled={disabled} onChange={e=>onEdit(index,'body',e.target.value)}/></label></div>
-      </div>}
+      </div></div>}
       <footer className="cp-outline-review-footer"><small>{p.pages.length?`共 ${p.pages.length} 页`:'等待页纲'}</small><button className="cp-primary" disabled={disabled||!complete} onClick={onConfirm}>确认页纲，下一步<ArrowRight size={15}/></button></footer>
     </section>
   </div>;

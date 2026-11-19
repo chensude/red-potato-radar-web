@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, downloadFile, isAbortError } from './api';
+import type { DownloadProgress } from './api';
 import { usePublishingGuard } from './usePublishingGuard';
 export type CoursePage={number:number;title:string;body:string;scene:string;composition:string;image_id?:string};
 export type CourseNoteBackground={asset_id:string;mode:'classroom'|'laptop';corners:number[][];prompt:string};
@@ -14,8 +15,8 @@ export const imageUrl=(id:string,width?:AssetWidth)=>'/api/production/assets/'+i
 export const working=(p:CourseProject|null)=>!!p?.job&&['queued','running'].includes(p.job.status);
 export function stage(p:CourseProject){return !p.outline_confirmed||!p.pages.length?0:!p.master_confirmed?1:!p.pages.every(x=>x.image_id)?2:3;}
 export async function fileData(file:File){if(file.size>8*1024*1024)throw new Error('图片最大8MB');return new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(new Error('图片读取失败'));r.readAsDataURL(file);});}
-export async function downloadPack(p:CourseProject,kind:string,indexes?:number[]){await downloadFile('/production/download',{id:p.id,version:p.version,kind,indexes,reviewed:true},{filename:kind==='notes'?'商品笔记.zip':'商品交付包.zip'});}
-export async function downloadCompanion(p:CourseProject,companion:'lesson_plan'|'script'){await downloadFile('/production/download',{id:p.id,version:p.version,kind:'companion',companion},{filename:(companion==='lesson_plan'?'教学设计':'逐页讲稿')+'.docx'});}
+export async function downloadPack(p:CourseProject,kind:string,indexes?:number[],onProgress?:(progress:DownloadProgress)=>void){await downloadFile('/production/download',{id:p.id,version:p.version,kind,indexes,reviewed:true},{filename:kind==='notes'?'商品笔记.zip':'商品交付包.zip',onProgress});}
+export async function downloadCompanion(p:CourseProject,companion:'lesson_plan'|'script',onProgress?:(progress:DownloadProgress)=>void){await downloadFile('/production/download',{id:p.id,version:p.version,kind:'companion',companion},{filename:(companion==='lesson_plan'?'教学设计':'逐页讲稿')+'.docx',onProgress});}
 export function useCourse(id:string|undefined,report:(s:string)=>void){
   const [projects,setProjects]=useState<CourseProject[]>([]),[project,setProject]=useState<CourseProject|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
   const mounted=useRef(true),requesting=useRef(false),current=useRef(id);current.current=id;

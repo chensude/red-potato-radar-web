@@ -2,7 +2,8 @@ let csrf = '';
 export const setCsrf = (value: string) => { csrf = value; };
 export class ApiError extends Error { constructor(message: string, public status: number) { super(message); } }
 export type ApiOptions = { signal?: AbortSignal; timeoutMs?: number };
-type DownloadOptions={filename:string;timeoutMs?:number};
+export type DownloadProgress={phase:'packing'|'receiving'|'complete'|'error';loaded:number;total?:number};
+type DownloadOptions={filename:string;timeoutMs?:number;onProgress?:(progress:DownloadProgress)=>void};
 export const isAbortError = (error: unknown) => error instanceof Error && error.name === 'AbortError';
 
 // Keep large exports binary: base64 + Uint8Array.from materializes millions of
@@ -10,6 +11,7 @@ export const isAbortError = (error: unknown) => error instanceof Error && error.
 export async function downloadFile(path:string,body:object,options:DownloadOptions){
   const controller=new AbortController();
   const timer=window.setTimeout(()=>controller.abort(),options.timeoutMs??120_000);
+  options.onProgress?.({phase:'packing',loaded:0});
   try{
     const response=await fetch('/api'+path,{method:'POST',credentials:'same-origin',signal:controller.signal,
       headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)});
@@ -18,14 +20,33 @@ export async function downloadFile(path:string,body:object,options:DownloadOptio
       const error=await response.json().catch(()=>({error:`下载失败 (${response.status})`}));
       throw new ApiError(error.error||'下载失败',response.status);
     }
-    const blob=await response.blob();
+    const length=Number(response.headers?.get('Content-Length'));
+    const encoding=response.headers?.get('Content-Encoding');
+    const total=Number.isSafeInteger(length)&&length>0&&(!encoding||encoding==='identity')?length:undefined;
+    let loaded=0,lastUpdate=0;
+    options.onProgress?.({phase:'receiving',loaded,total});
+    let blob:Blob;
+    if(response.body&&options.onProgress){
+      const reader=response.body.getReader(),chunks:BlobPart[]=[];
+      try{
+        while(true){
+          const {done,value}=await reader.read();if(done)break;
+          chunks.push(value);loaded+=value.byteLength;
+          const now=Date.now();
+          if(now-lastUpdate>=150||loaded===total){options.onProgress({phase:'receiving',loaded,total});lastUpdate=now;}
+        }
+      }finally{reader.releaseLock();}
+      blob=new Blob(chunks,{type:response.headers.get('Content-Type')||'application/octet-stream'});
+    }else{blob=await response.blob();loaded=blob.size;}
     if(!blob.size)throw new Error('下载文件为空，请重试');
     const url=URL.createObjectURL(blob),anchor=document.createElement('a');
     anchor.href=url;anchor.download=options.filename;anchor.hidden=true;
     document.body.appendChild(anchor);anchor.click();anchor.remove();
+    options.onProgress?.({phase:'complete',loaded:blob.size,total:blob.size});
     window.setTimeout(()=>URL.revokeObjectURL(url),60_000);
   }catch(error){
-    if(controller.signal.aborted)throw new ApiError('打包超时，请重试；若再次超时，请联系管理员检查服务日志',408);
+    options.onProgress?.({phase:'error',loaded:0});
+    if(controller.signal.aborted)throw new ApiError('下载超时，请重试；若再次超时，请联系管理员检查服务日志',408);
     throw error;
   }finally{window.clearTimeout(timer);}
 }

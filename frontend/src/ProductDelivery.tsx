@@ -2,17 +2,20 @@ import { useState } from 'react';
 import { ArrowRight, Check, Copy, Download, FileText, Layers, Sparkles } from 'lucide-react';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
+import type { DownloadProgress } from './api';
+import DownloadStatus from './DownloadStatus';
 import './product-handoff.css';
 
 type DocumentKind='lesson_plan'|'script';
 type Pane=DocumentKind|'listing';
-type Props={project:CourseProject;disabled:boolean;error?:string;onDownload:()=>void|Promise<void>;onWord:(kind:DocumentKind)=>void|Promise<void>;onGenerate:(kind:'companions'|'packaging')=>void;onCopy:(value:string,label:string)=>void;onPreview:(url:string)=>void;onReview:()=>void};
+type Props={project:CourseProject;disabled:boolean;error?:string;onDownload:(onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onWord:(kind:DocumentKind,onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onGenerate:(kind:'companions'|'packaging')=>void;onCopy:(value:string,label:string)=>void;onPreview:(url:string)=>void;onReview:()=>void};
 const panes=[['lesson_plan','教学设计'],['script','逐页讲稿'],['listing','上架文案']] as const;
 
 export default function ProductDelivery({project:p,disabled,error,onDownload,onWord,onGenerate,onCopy,onPreview,onReview}:Props){
   const [pane,setPane]=useState<Pane>(!p.companions&&p.packaging?'listing':'lesson_plan'),[download,setDownload]=useState('');
+  const [progress,setProgress]=useState<DownloadProgress|null>(null);
   const busy=disabled||!!download;
-  async function downloadFile(kind:'pack'|DocumentKind){if(download)return;setDownload(kind);try{await(kind==='pack'?onDownload():onWord(kind));}finally{setDownload('');}}
+  async function downloadFile(kind:'pack'|DocumentKind){if(download)return;setDownload(kind);setProgress(null);try{await(kind==='pack'?onDownload(setProgress):onWord(kind,setProgress));}catch{setProgress({phase:'error',loaded:0});}finally{setDownload('');}}
   const cover=p.pages.find(page=>page.image_id),finished=p.pages.filter(page=>page.image_id).length;
   const ready=p.outline_confirmed&&p.master_confirmed&&p.pages.length>0&&finished===p.pages.length;
   const documentKind=pane==='listing'?null:pane,documentTitle=pane==='script'?'逐页讲稿':'教学设计';
@@ -26,8 +29,8 @@ export default function ProductDelivery({project:p,disabled,error,onDownload,onW
         <li><span className="cp-handoff-file-icon"><FileText size={19}/></span><div><strong>配套 Word</strong><small>教学设计 · 逐页讲稿</small></div><span className={p.companions?'cp-handoff-ready':'cp-handoff-pending'}>{p.companions?'已加入':'未生成'}</span></li>
         <li><span className="cp-handoff-file-icon"><FileText size={19}/></span><div><strong>商品说明.txt</strong><small>上架标题与详情</small></div><span className={p.packaging?'cp-handoff-ready':'cp-handoff-pending'}>{p.packaging?'已加入':'未生成'}</span></li>
       </ul>
-      <button className="cp-primary cp-delivery-download" disabled={busy||!ready} aria-busy={download==='pack'} onClick={()=>void downloadFile('pack')}><Download size={16}/>{download==='pack'?'正在打包…':'下载完整商品交付包'}</button>
-      {download==='pack'&&<p className="cp-download-status" role="status">正在打包并传输文件，请稍候…</p>}
+      <button className="cp-primary cp-delivery-download" disabled={busy||!ready} aria-busy={download==='pack'} onClick={()=>void downloadFile('pack')}><Download size={16}/>{download==='pack'?(progress?.phase==='receiving'?'正在传输…':progress?.phase==='packing'?'正在整理文件…':'等待确认…'):'下载完整商品交付包'}</button>
+      {progress&&<DownloadStatus key={download||'finished'} progress={progress}/>}
       {error&&<p className="cp-error" role="alert">{error}</p>}
     </section>
     <section className="cp-panel cp-delivery-content" aria-label="配套内容"><div className="cp-handoff-panel-heading"><h2>配套内容</h2><small>可选</small></div>

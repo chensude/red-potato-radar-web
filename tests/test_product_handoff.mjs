@@ -10,16 +10,16 @@ function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:
 function mount(name,{project=fixture(),disabled=false,downloadPromise}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
-  const states=[],calls=[];let cursor=0;
+  const states=[],calls=[];let cursor=0,reportProgress;
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:()=>({current:null}),
-    ArrowRight:'icon',ImagePlus:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
+    DownloadStatus:'DownloadStatus',ArrowRight:'icon',ImagePlus:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:'')});
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;return context[name]({project,disabled,
     onStyle:value=>{calls.push(['style',value]);project.style=value;},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:kind=>calls.push(['generate',kind]),onConfirm:()=>calls.push(['confirm']),
-    onDownload:()=>{calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
-  return {render,calls,project,nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
+    onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
+  return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
 
 test('style reference and direct master upload are separate modes and target different asset fields',()=>{
@@ -47,6 +47,9 @@ test('style confirmation and billable action stay locked but image previews rema
   ui.button('放大主画面').props.onClick();assert.deepEqual(ui.calls,[['preview','/asset/master']]);
   const empty=mount('ProductStyle',{project:{...fixture(),master_id:''}});
   assert.equal(empty.button('确认风格，下一步').props.disabled,true);
+  const css=readFileSync(new URL('../frontend/src/product-handoff.css',import.meta.url),'utf8');
+  assert.match(css,/\.cp-style-workspace\{align-items:stretch/);
+  assert.match(css,/\.course-studio \.cp-style-result footer\{margin:auto 0 0;padding:18px 0 0/);
 });
 
 test('delivery shows exactly one thumbnail for thirty pages and provides review and original preview',()=>{
@@ -103,10 +106,18 @@ test('pending downloads show progress and prevent duplicate exports or simultane
   let finish;const downloadPromise=new Promise(resolve=>finish=resolve);
   const ui=mount('ProductDelivery',{downloadPromise});
   ui.button('下载完整商品交付包').props.onClick();
-  assert.equal(ui.button('正在打包…').props.disabled,true);
+  assert.equal(ui.button('等待确认…').props.disabled,true);
+  assert.equal(ui.nodes().some(node=>node.type==='DownloadStatus'),false,'confirmation is not packing');
+  ui.progress({phase:'packing',loaded:0});
+  assert.equal(ui.button('正在整理文件…').props.disabled,true);
   assert.equal(ui.button('下载 Word').props.disabled,true);
   assert.equal(ui.button('重新生成配套').props.disabled,true);
-  assert.equal(ui.button('正在打包…').props['aria-busy'],true);
+  assert.equal(ui.button('正在整理文件…').props['aria-busy'],true);
+  ui.progress({phase:'receiving',loaded:10,total:50});
+  assert.equal(ui.button('正在传输…').props.disabled,true);
+  assert.equal(ui.nodes().find(node=>node.type==='DownloadStatus').props.progress.loaded,10);
+  ui.progress({phase:'complete',loaded:50,total:50});
   finish();await new Promise(setImmediate);
   assert.equal(ui.button('下载完整商品交付包').props.disabled,false);
+  assert.equal(ui.nodes().find(node=>node.type==='DownloadStatus').props.progress.phase,'complete');
 });

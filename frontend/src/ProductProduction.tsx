@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, Layers, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
 import { api, dateTime } from './api';
+import type { DownloadProgress } from './api';
 import { confirmAction } from './ConfirmDialog';
 import { copyText } from './publishingHelpers';
 import { outlineTemplate, parseOutlineMarkdown } from './outlineImport';
@@ -52,8 +53,8 @@ export default function ProductProduction(props:CourseProps){
   async function confirmStyle(){if(!p)return;const complete=p.pages.length>0&&p.pages.every(x=>x.scene.trim()&&x.composition.trim());if(!complete&&p.pages.some(x=>x.scene||x.image_id)&&!await confirmAction('继续会重新设计整套方案，已有样张需要重新生成。',{title:'使用新风格？',confirmLabel:'继续并重新设计',tone:'warning'}))return;const saved=await save({master_confirmed:true});if(!saved)return;setTab(2);if(!complete)await s.action('start',{id:saved.id,version:saved.version,kind:'storyboard'});}
   async function backToProjects(){if(s.dirty&&!await confirmAction('修改尚未保存，返回后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃并返回',tone:'danger'}))return;s.guard.release();props.onSelect('');}
   async function regenerateOutline(){if(!p)return;if(p.pages.length&& !await confirmAction('重新生成会替换当前页纲和后续页面。',{title:'重新生成逐页页纲？',confirmLabel:'重新生成',tone:'warning'}))return;await start('outline');}
-  async function downloadProduct(){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.master_confirmed||!current.pages.length||current.pages.some(page=>!page.image_id)){s.setError('当前修改已保存。请重新确认页纲、画风并完成全部页面后再下载交付包。');return;}if(!await confirmAction('请先确认已检查所有页面文字、事实与画面。',{title:'下载商品交付包？',confirmLabel:'确认并下载'}))return;try{await downloadPack(current,'product');}catch(e){s.setError((e as Error).message);}}
-  async function downloadWord(kind:'lesson_plan'|'script'){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.companions?.[kind]){s.setError('当前内容已保存。请确认页纲并重新生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind);}catch(e){s.setError((e as Error).message);}}
+  async function downloadProduct(onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.master_confirmed||!current.pages.length||current.pages.some(page=>!page.image_id)){s.setError('当前修改已保存。请重新确认页纲、画风并完成全部页面后再下载交付包。');return;}if(!await confirmAction('请先确认已检查所有页面文字、事实与画面。',{title:'下载商品交付包？',confirmLabel:'确认并下载'}))return;try{await downloadPack(current,'product',undefined,onProgress);}catch(e){s.setError((e as Error).message);}}
+  async function downloadWord(kind:'lesson_plan'|'script',onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.companions?.[kind]){s.setError('当前内容已保存。请确认页纲并重新生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind,onProgress);}catch(e){s.setError((e as Error).message);}}
   async function copyContent(value:string,label:string){try{props.notify(await copyText(value)?label+'已复制':'复制失败，请选择内容手动复制');}catch{props.notify('复制失败，请选择内容手动复制');}}
   async function applyOutline(raw:string){
     if(!p)return;
