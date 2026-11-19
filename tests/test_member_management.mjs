@@ -75,3 +75,10 @@ test('ordinary editors keep token settings while team management requires the pl
   assert.match(settings,/id!=='team'\|\|systemAdmin/);
   assert.doesNotMatch(source,/shared_ai|ai_daily_limit|image_daily_limit|usage_today/);
 });
+
+test('settings omit help copy and legacy entry sections',()=>{
+  const app=readFileSync(new URL('../frontend/src/App.tsx',import.meta.url),'utf8');
+  const settings=readFileSync(new URL('../frontend/src/SettingsView.tsx',import.meta.url),'utf8');
+  assert.doesNotMatch(settings,/使用帮助|商品笔记采用搜索流方法|航海图文制作教程/);
+  assert.doesNotMatch(app,/历史记录与旧版入口|workspace-legacy/);
+});

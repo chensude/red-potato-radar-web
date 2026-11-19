@@ -49,7 +49,6 @@ export default function SettingsView({report,notify,startJob,userId,admin,system
         <details><summary>清理历史数据</summary><p>保留最近90天快照及每个商品的一条更早基线，日志保留30天。</p><button className="danger" onClick={()=>void cleanup()}>清理历史数据</button></details></>}
       </div>}
     </div>
-    <details className="card settings-help"><summary>使用帮助</summary><p>商品笔记采用搜索流方法，每篇围绕一个搜索需求匹配真实商品页。课程默认8篇，工作台按使用需要调整为4篇。</p><p>保存时自动校验标题、正文与标签；导出时再次检查，有问题会提示对应篇目。</p><a href="https://scys.com/activity/10226/course/197?chapterId=14081" target="_blank" rel="noreferrer">航海图文制作教程 ↗</a></details>
     {newUser&&<Modal title="添加团队成员" close={()=>setNewUser(false)}><form className="member-form" onSubmit={e=>{e.preventDefault();void addMember(e.currentTarget);}}><label>用户名<input name="username" minLength={2} maxLength={40} required autoComplete="off"/></label><label>密码<input name="password" type="password" minLength={10} maxLength={256} required autoComplete="new-password"/></label><label>权限<select name="role"><option value="viewer">只读成员</option><option value="admin">管理员</option></select></label><button className="primary" disabled={busy}>创建成员</button></form></Modal>}
   </section>;
 }
