@@ -159,8 +159,15 @@ def main():
     install_only = '--install' in args
     check = '--check' in args
     args = [arg for arg in args if arg not in ('--install', '--check', '--no-pause')]
-    if not (ROOT / 'app.py').is_file() or not (ROOT / 'frontend/dist/index.html').is_file():
-        raise RuntimeError('请把修复包解压到包含 app.py 的项目文件夹中，选择覆盖原文件。')
+    print('启动目录：' + str(ROOT), flush=True)
+    missing = [name for name in ('app.py', 'frontend/dist/index.html') if not (ROOT / name).is_file()]
+    if missing:
+        paths = '\n'.join('  ' + str(ROOT / name) for name in missing)
+        if 'app.py' in missing:
+            help_text = '请从完整项目目录运行启动脚本；若使用快捷方式，请检查它指向的目录。'
+        else:
+            help_text = '后端 app.py 存在，但网页文件未安装完整。请在上面的启动目录运行 update.bat 补齐后，再运行 https.bat。'
+        raise RuntimeError('缺少启动文件：\n' + paths + '\n' + help_text)
     # Serialize repair operations, and hold this lock during the launched server.
     with (ROOT / '.windows-runtime.lock').open('a+b') as lock:
         if os.name == 'nt':

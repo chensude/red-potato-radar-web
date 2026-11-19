@@ -11,6 +11,37 @@ import windows_runtime as runtime
 
 
 class WindowsRuntimeTests(unittest.TestCase):
+    def test_https_missing_frontend_identifies_actual_file_before_starting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'app.py').touch()
+            with patch.object(runtime, 'ROOT', root), \
+                    patch.object(runtime.sys, 'argv', ['windows_runtime.py', '--https']), \
+                    patch.object(runtime, 'resolve_runtime') as resolve, \
+                    patch.object(runtime.subprocess, 'call') as launch:
+                with self.assertRaises(RuntimeError) as result:
+                    runtime.main()
+                self.assertIn(str(root / 'frontend/dist/index.html'), str(result.exception))
+                self.assertIn('app.py 存在', str(result.exception))
+                self.assertIn('update.bat', str(result.exception))
+                resolve.assert_not_called()
+                launch.assert_not_called()
+                self.assertFalse((root / 'data').exists())
+
+    def test_incomplete_launcher_directory_lists_missing_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(runtime, 'ROOT', root), \
+                    patch.object(runtime.sys, 'argv', ['windows_runtime.py', '--https']), \
+                    patch.object(runtime, 'resolve_runtime') as resolve:
+                with self.assertRaises(RuntimeError) as result:
+                    runtime.main()
+                self.assertIn(str(root / 'app.py'), str(result.exception))
+                self.assertIn(str(root / 'frontend/dist/index.html'), str(result.exception))
+                self.assertIn('快捷方式', str(result.exception))
+                self.assertNotIn('修复包', str(result.exception))
+                resolve.assert_not_called()
+
     def test_installed_project_never_calls_pip(self):
         info = {'version': [3, 12], 'bits': 64, 'missing': []}
         with patch.object(runtime, 'candidates', return_value=iter([([str(runtime.VENV)], info)])), patch.object(runtime.subprocess, 'run') as run:

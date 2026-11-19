@@ -18,9 +18,13 @@ ROOT_FILES = {'app.py', 'server_entry.py', 'mcp_server.py', 'windows_runtime.py'
               'update_windows.py', 'start.bat', 'install.bat', 'update.bat',
               '启动红薯雷达.bat', '安装依赖.bat', 'requirements.txt', 'README.md',
               'Windows更新说明.md', 'https.bat', 'Windows-HTTPS说明.md'}
+REQUIRED_FILES = {'app.py', 'windows_runtime.py', 'requirements.txt',
+                  'frontend/dist/index.html'}
 
 
 def safe_name(name):
+    if not isinstance(name, str):
+        return False
     path = PurePosixPath(name)
     if not name or '\\' in name or ':' in name or path.is_absolute() or '..' in path.parts or str(path) != name:
         return False
@@ -39,6 +43,17 @@ def destination(root, name):
         if parent.is_symlink() or (hasattr(os.path, 'isjunction') and os.path.isjunction(parent)):
             raise ValueError('更新路径包含链接：' + name)
     return target
+
+
+def installation_is_complete(root, state, commit):
+    """A matching version alone does not mean its installed files still exist."""
+    if state.get('commit') != commit:
+        return False
+    recorded = state.get('files', [])
+    if not isinstance(recorded, list):
+        return False
+    names = REQUIRED_FILES | {name for name in recorded if safe_name(name)}
+    return all(destination(root, name).is_file() for name in sorted(names))
 
 
 def unpack(archive, stage):
@@ -61,7 +76,7 @@ def unpack(archive, stage):
                 contents = contents.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
             target.write_bytes(contents)
             names.append(item.filename)
-    if not {'app.py', 'windows_runtime.py', 'requirements.txt', 'frontend/dist/index.html'}.issubset(names):
+    if not REQUIRED_FILES.issubset(names):
         raise ValueError('仓库缺少必要运行文件；尚未覆盖本机代码')
     for name in names:
         if name.endswith('.py'):
@@ -154,9 +169,11 @@ def main():
     commit = git_command(git, cache, 'rev-parse', 'FETCH_HEAD')
     state_file = workspace / 'installed.json'
     state = json.loads(state_file.read_text(encoding='utf-8')) if state_file.exists() else {}
-    if state.get('commit') == commit:
+    if installation_is_complete(ROOT, state, commit):
         print('当前已是该工具上次安装的版本，将检查环境并启动。', flush=True)
     else:
+        if state.get('commit') == commit:
+            print('当前版本有运行文件缺失，将重新补齐。', flush=True)
         with tempfile.TemporaryDirectory(prefix='incoming-', dir=workspace) as temporary:
             temporary = Path(temporary)
             archive = temporary / 'code.zip'
