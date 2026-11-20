@@ -21,7 +21,7 @@ from urllib.parse import quote, urlsplit
 from urllib.request import Request, HTTPSHandler, build_opener
 import ssl
 
-from . import research, course_prompts as prompts, course_media as media, course_pptx, note_scenes
+from . import research, course_prompts as prompts, course_media as media, note_scenes
 from .ca_bundle import CA_CERTIFICATES
 from .note_tracking import NoRedirect
 from .publishing import PublishError
@@ -447,7 +447,7 @@ class CourseStudio:
                     context['keywords']=p.get('keywords') or ' '.join(filter(None,(p['brief'].get('title'),p['brief'].get('subject'))))
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
-                    context['actual_deliverables']=['整页图片PPTX（文字不可单独编辑）']
+                    context['actual_deliverables']=['完整课件PDF（按页纲顺序合并，图片版，文字不可单独编辑）']
                     if p.get('companions',{}).get('lesson_plan'): context['actual_deliverables'].append('教学设计DOCX')
                     if p.get('companions',{}).get('script'): context['actual_deliverables'].append('逐页教师讲稿DOCX')
                 raw=self.ai(getattr(prompts,kind.upper()),context)
@@ -719,9 +719,9 @@ class CourseStudio:
                 if not p['pages'] or any(not x.get('image_id') for x in p['pages']): raise ValueError('请先完成全部商品页面再导出')
                 if b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')
                 images=[self.asset(x['image_id'],p['id'])['data'] for x in p['pages']]
-                # PPTX embeds the original images. Do not include duplicate
-                # PNG folders, PDF, or collages in the lightweight product pack.
-                z.writestr('商品课件.pptx',course_pptx.export_pptx(p['pages'],images,p['brief']['title']),compress_type=zipfile.ZIP_STORED)
+                # Deliver one ordered PDF plus optional Word documents, without
+                # duplicate image folders, collages, or a PPTX copy.
+                z.writestr('商品课件.pdf',media.pdf(images),compress_type=zipfile.ZIP_STORED)
                 for key,label in [('lesson_plan','教学设计'),('script','逐页讲稿')]:
                     if p.get('companions',{}).get(key): z.writestr(label+'.docx',media.docx(label,p['companions'][key]))
         data=out.getvalue()

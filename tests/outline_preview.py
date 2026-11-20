@@ -50,7 +50,7 @@ def main(handoff=False,slow_download=False,page_count=30):
                     'title': '一年级第一次家长会PPT｜入学适应与家校沟通',
                     'description': '适合小学一年级班主任的新生家长会课件，围绕入学适应、生活与学习习惯、家校协作展开。\n\n页面内容：\n' +
                                    '\n'.join(f'{i + 1}. {topics[i % len(topics)]}' for i in range(page_count)) +
-                                   '\n\n交付文件：课件 PPTX、教学设计.docx 与逐页讲稿.docx。'
+                                   '\n\n交付文件：完整课件 PDF、教学设计.docx 与逐页讲稿.docx。'
                 }
             )
             project = base.production.write(project)

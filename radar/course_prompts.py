@@ -25,7 +25,7 @@ PAGE_DESIGN = STORYBOARD + '''本次只调整输入 pages 中的这一页，不�
 COMPANIONS = COMMON + '''根据这套真实页纲生成可交付配套资料。讲稿按页号逐页对应，不添加页纲以外的事实。
 返回 {"lesson_plan":"完整中文教学设计，包含目标、准备、过程、活动和时间建议", "script":"逐页教师讲稿"}。
 '''
-PACKAGING = COMMON + '''根据实际完成的图片页和 actual_deliverables，设计真实商品包装。交付包仅包含PPTX和已生成的配套DOCX，必须逐项准确描述actual_deliverables中列明的文件；不附PDF、独立PNG图片文件夹或展示拼图，不可声称包含。不能遗漏已有的讲稿或教案。当前导出的PPT每页是整张图片，不可称文字可编辑。
+PACKAGING = COMMON + '''根据实际完成的图片页和 actual_deliverables，设计真实商品包装。交付包仅包含一份完整课件PDF和已生成的配套DOCX，必须逐项准确描述actual_deliverables中列明的文件；不附PPTX、独立PNG图片文件夹或展示拼图，不可声称包含。不能遗漏已有的讲稿或教案。PDF按页纲顺序合并，每页是整张图片，不可称文字可编辑。
 商品名称要包含明确人群/主题/场景。描述准确写明页数、文件类型、使用方式和限制；不编造SKU内实际未制作的资料。
 返回 {"title":"商品标题","description":"商品详情文案","sku_suggestions":["仅标为后续可做的版本建议"]}。
 '''

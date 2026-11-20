@@ -25,7 +25,7 @@ export default function ProductDelivery({project:p,disabled,error,onDownload,onW
       {cover?<button className="cp-delivery-cover" aria-label="放大商品首图" onClick={()=>onPreview(imageUrl(cover.image_id!))}><img src={imageUrl(cover.image_id!,480)} alt={p.brief.title||'商品首图'} width={480} height={270} decoding="async" fetchPriority="high"/></button>:<div className="cp-delivery-cover-empty"><Layers size={32}/><span>尚未制作页面</span></div>}
       <div className="cp-delivery-cover-caption"><small>首图预览</small><button disabled={!p.pages.length} onClick={onReview}>查看全部页面<ArrowRight size={13}/></button></div>
       <ul className="cp-delivery-manifest">
-        <li><span className="cp-handoff-file-icon"><Layers size={19}/></span><div><strong>课件文件</strong><small>PPTX（图片版）</small></div><span className={ready?'cp-handoff-ready':'cp-handoff-pending'}>{ready?<><Check size={12}/>就绪</>:'待完成'}</span></li>
+        <li><span className="cp-handoff-file-icon"><Layers size={19}/></span><div><strong>课件文件</strong><small>PDF（完整课件 · 图片版）</small></div><span className={ready?'cp-handoff-ready':'cp-handoff-pending'}>{ready?<><Check size={12}/>就绪</>:'待完成'}</span></li>
         <li><span className="cp-handoff-file-icon"><FileText size={19}/></span><div><strong>配套 Word</strong><small>教学设计 · 逐页讲稿</small></div><span className={p.companions?'cp-handoff-ready':'cp-handoff-pending'}>{p.companions?'已加入':'未生成'}</span></li>
       </ul>
       <button className="cp-primary cp-delivery-download" disabled={busy||!ready} aria-busy={download==='pack'} onClick={()=>void downloadFile('pack')}><Download size={16}/>{download==='pack'?(progress?.phase==='receiving'?'正在传输…':progress?.phase==='packing'?'正在整理文件…':'等待确认…'):'下载完整商品交付包'}</button>

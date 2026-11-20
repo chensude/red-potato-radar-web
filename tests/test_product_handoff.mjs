@@ -62,10 +62,10 @@ test('delivery shows exactly one thumbnail for thirty pages and provides review 
   assert.match(css,/\.cp-document-preview\{height:320px;overflow:auto/);
   assert.match(css,/\.cp-listing-body\{[^}]*overflow:auto/);
 });
-test('delivery manifest matches the lightweight PPTX and Word pack without duplicate image formats',()=>{
+test('delivery manifest matches the lightweight PDF and Word pack without duplicate image formats',()=>{
   const ui=mount('ProductDelivery'),copy=text(ui.nodes());
-  assert.match(copy,/PPTX（图片版）/);assert.match(copy,/配套 Word/);
-  assert.doesNotMatch(copy,/PDF|逐页 PNG|展示拼图|商品说明\.txt/);
+  assert.match(copy,/PDF（完整课件 · 图片版）/);assert.match(copy,/配套 Word/);
+  assert.doesNotMatch(copy,/PPTX|逐页 PNG|展示拼图|商品说明\.txt/);
   ui.button('上架文案').props.onClick();assert.ok(ui.button('复制商品标题'));
 });
 
