@@ -382,7 +382,6 @@ class CourseStudio:
             if kind in ('sample','pages') and (not p.get('master_confirmed') or any(not x.get('scene') or not x.get('composition') for x in p['pages'])): raise ValueError('请先确认主画面并生成完整的逐页画面设计')
             if kind=='pages' and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先生成并检查一张样张')
             if kind in ('packaging','notes','note_background') and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先制作实际商品页面')
-            if kind=='notes' and (not p['brief'].get('grade') or not p['brief'].get('subject')): raise ValueError('请补全年级/适用阶段和学科/品类')
             if kind=='master' and not p.get('style'): raise ValueError('请先填写风格方向')
             index=b.get('index',0)
             if type(index)!=int or not 0<=index<max(1,len(p['pages'])): raise ValueError('页面编号不正确')

@@ -72,7 +72,7 @@ export default function ProductNotes(props:CourseProps){
 
   async function save(keywords=p?.keywords){if(!p)return null;return s.action('save',{keywords,...(p.notes.length?{notes:p.notes}:{})});}
   async function generate(){
-    if(!p||locked)return;
+    if(!p||locked||!generationReady)return;
     if(p.notes.length&&!await confirmAction(`现有 ${p.notes.length} 篇稿件和配图将被替换。`,{title:'重新生成4篇笔记？',confirmLabel:'重新生成',tone:'warning'}))return;
     const keywords=generationKeywords.trim()||p.brief.title,next=s.dirty||keywords!==p.keywords?await save(keywords):p;
     if(next){const result=await s.action('start',{id:next.id,version:next.version,kind:'notes'});if(result){setGenerationOpen(false);setImageDirty(false);}}
@@ -127,7 +127,13 @@ export default function ProductNotes(props:CourseProps){
   const selectedScene=scenes.find(scene=>scene.id===sceneId),isBackgroundMode=mode==='ai'||mode==='custom';
   const activeBackgroundId=backgroundId||(mode==='custom'?p?.background_id:'')||'';
   const canCompose=selected.length>0&&selected.length<=6&&(!isBackgroundMode||!!activeBackgroundId&&corners.length===4)&&(!['classroom','laptop'].includes(mode)||selectedScene?.mode===mode);
-  const generationReady=!!p?.brief.grade&&!!p?.brief.subject&&p.outline_confirmed&&p.master_confirmed;
+  const generationIssues=p?[
+    ...(!p.brief.title.trim()?['商品名称']:[]),
+    ...(!p.brief.audience?.trim()?['使用人群']:[]),
+    ...(!p.outline_confirmed||!p.pages.length?['已确认的页纲']:[]),
+    ...(!availablePages.length?['至少一张已制作的商品页面']:[]),
+  ]:[];
+  const generationReady=!!p&&!generationIssues.length;
   if(s.loading)return <section className="course-studio"><p>正在打开商品笔记…</p></section>;
   if(!p)return <section className="course-studio">
     <div className="cp-page-title"><h1>商品笔记</h1></div>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}
@@ -194,7 +200,7 @@ export default function ProductNotes(props:CourseProps){
     {scenePicker&&<Modal title="内置背景" close={()=>setScenePicker(false)}><div className="pn-scene-picker"><div className="pn-modal-tabs">{[['classroom','教室'],['laptop','电脑']].map(([key,label])=><button key={key} className={sceneFamily===key?'chosen':''} aria-pressed={sceneFamily===key} onClick={()=>setSceneFamily(key)}>{label}</button>)}</div><div className="pn-scene-grid">{scenes.filter(scene=>scene.mode===sceneFamily).map(scene=><button key={scene.id} disabled={locked} className={sceneId===scene.id&&mode===scene.mode?'chosen':''} onClick={()=>chooseScene(scene)}><img src={scene.url} alt={scene.name} loading="lazy" decoding="async"/><span>{scene.name}{sceneId===scene.id&&mode===scene.mode&&<Check size={14}/>}</span></button>)}</div></div></Modal>}
     {generationOpen&&<Modal title={p.notes.length?'重新生成笔记':'生成笔记'} close={()=>{if(!s.busy)setGenerationOpen(false);}} compact><div className="pn-generation-dialog">
       <p>根据商品内容生成 4 篇笔记。</p><label>关键词<input data-autofocus value={generationKeywords} maxLength={2000} disabled={locked} placeholder={p.brief.title} onChange={e=>setGenerationKeywords(e.target.value)}/></label>
-      {!generationReady&&<p className="cp-warning">请先完成商品的基本信息、页纲与主画面。</p>}{s.error&&<p className="cp-error" role="alert">{s.error}</p>}
+      {!generationReady&&<div className="cp-warning"><p>还缺少：{generationIssues.join('、')}。请返回商品制作补全后重试。</p><button disabled={locked} onClick={()=>{setGenerationOpen(false);props.onNext(p.id);}}>返回完善商品</button></div>}{s.error&&<p className="cp-error" role="alert">{s.error}</p>}
       <div className="pn-modal-footer"><button disabled={s.busy} onClick={()=>setGenerationOpen(false)}>取消</button><button className="cp-primary" disabled={locked||!generationReady} onClick={()=>void generate()}><Sparkles size={15}/>{p.notes.length?'重新生成4篇笔记':'生成4篇笔记'}</button></div>
     </div></Modal>}
     {aiOpen&&<Modal title="AI 新背景" close={()=>{if(!s.busy)setAiOpen(false);}} compact><div className="pn-generation-dialog"><div className="pn-modal-tabs"><button className={aiMode==='classroom'?'chosen':''} aria-pressed={aiMode==='classroom'} disabled={locked} onClick={()=>setAiMode('classroom')}>教室场景</button><button className={aiMode==='laptop'?'chosen':''} aria-pressed={aiMode==='laptop'} disabled={locked} onClick={()=>setAiMode('laptop')}>电脑场景</button></div>

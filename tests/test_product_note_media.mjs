@@ -9,7 +9,7 @@ const compiled=transformSync('ProductNotes.tsx',source.replace(/^import .*;\r?\n
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
 const scenes=['classroom','laptop'].flatMap(mode=>Array.from({length:5},(_,i)=>({id:mode+'-'+(i+1),name:(mode==='classroom'?'教室':'电脑')+'背景'+(i+1),mode,url:'/note-scenes/'+mode+'-'+(i+1)+'.webp',corners:[[.1,.1],[.9,.1],[.9,.8],[.1,.8]]})));
-const p={id:'p',version:3,brief:{title:'家长会',grade:'一年级',subject:'家校沟通'},keywords:'家长会PPT',outline_confirmed:true,master_confirmed:true,note_count:4,note_images:['legacy'],note_image_pages:[1],note_mode:'classroom',pages:[1,2].map(number=>({number,title:'商品页'+number,image_id:'page'+number})),notes:[0,1,2,3].map(i=>({title:'笔记'+i,body:'正文',tags:['家长会'],page_refs:[i%2+1],search_intent:'意图'+(i+1),issues:[],images:['own'+i],image_pages:[i%2+1],image_mode:['classroom','laptop','collage','direct'][i]})),job:null};
+const p={id:'p',version:3,brief:{title:'家长会',audience:'班主任',grade:'一年级',subject:'家校沟通'},keywords:'家长会PPT',outline_confirmed:true,master_confirmed:true,note_count:4,note_images:['legacy'],note_image_pages:[1],note_mode:'classroom',pages:[1,2].map(number=>({number,title:'商品页'+number,image_id:'page'+number})),notes:[0,1,2,3].map(i=>({title:'笔记'+i,body:'正文',tags:['家长会'],page_refs:[i%2+1],search_intent:'意图'+(i+1),issues:[],images:['own'+i],image_pages:[i%2+1],image_mode:['classroom','laptop','collage','direct'][i]})),job:null};
 function mount(project=p,extra={}){
   let cursor=0,pending=true,tree;const slots=[],effects=[],calls=[],confirmations=[],navigations=[];
   const confirmResult=extra.confirmResult??true;
@@ -189,4 +189,33 @@ test('deleting a middle note keeps adjacent note selected and text saves remain 
 test('editing and paid actions are disabled while a project job locks the note',()=>{
   const app=mount({...p,job:{id:'j',kind:'notes',status:'running',message:'生成中',data:{tasks:{},done:[],model:'m'}}});
   assert.equal(app.exactButton('重新生成').props.disabled,true);assert.equal(app.button('应用配图').props.disabled,true);assert.equal(app.ariaButton('删除第 1 篇').props.disabled,true);assert.equal(app.button('AI 新背景').props.disabled,true);
+});
+
+test('generic virtual products generate notes without grade, subject or master confirmation',async()=>{
+  const app=mount({...p,brief:{...p.brief,title:'期中复盘',audience:'家长',grade:'',subject:''},master_confirmed:false,keywords:'',notes:[],note_images:[]});
+  app.exactButton('生成笔记').props.onClick();app.render();
+  app.nodes().find(node=>node.type==='input'&&node.props.maxLength===2000).props.onChange({target:{value:'期中复盘，无以规矩，不成方圆'}});app.render();
+  const submit=walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成4篇笔记');
+  assert.equal(submit.props.disabled,false);assert.doesNotMatch(text(app.modal('生成笔记')),/还缺少|年级|学科/);
+  submit.props.onClick();await app.settle();
+  assert.equal(app.calls[0].path,'save');assert.equal(app.calls[0].data.keywords,'期中复盘，无以规矩，不成方圆');
+  assert.equal(app.calls[1].path,'start');assert.equal(app.calls[1].data.kind,'notes');
+});
+
+test('missing product prerequisites show exact reasons and link back without submitting',()=>{
+  const app=mount({...p,brief:{...p.brief,title:'',audience:''},outline_confirmed:false,pages:[],notes:[],note_images:[]});
+  app.exactButton('生成笔记').props.onClick();app.render();
+  const dialog=app.modal('生成笔记'),copy=text(dialog);
+  assert.match(copy,/商品名称/);assert.match(copy,/使用人群/);assert.match(copy,/已确认的页纲/);assert.match(copy,/至少一张已制作的商品页面/);
+  const submit=walk(dialog).find(node=>node.type==='button'&&text(node)==='生成4篇笔记');
+  assert.equal(submit.props.disabled,true);submit.props.onClick();assert.equal(app.calls.length,0);
+  app.exactButton('返回完善商品').props.onClick();app.render();
+  assert.deepEqual(app.navigations,[{kind:'product',id:'p'}]);assert.equal(app.modal('生成笔记'),undefined);
+});
+
+test('confirmed outline still needs an actual product image before note generation',()=>{
+  const app=mount({...p,pages:p.pages.map(page=>({...page,image_id:''})),notes:[],note_images:[]});
+  app.exactButton('生成笔记').props.onClick();app.render();
+  assert.match(text(app.modal('生成笔记')),/至少一张已制作的商品页面/);
+  assert.equal(walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成4篇笔记').props.disabled,true);
 });

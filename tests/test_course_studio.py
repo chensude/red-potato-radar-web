@@ -132,6 +132,36 @@ class CourseTests(unittest.TestCase):
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
             self.assertIn('01/01.png',z.namelist());self.assertIn('一年级',z.read('01/笔记.txt').decode())
+    def test_generic_notes_start_without_grade_subject_or_master_confirmation(self):
+        self.finished()
+        self.p['brief'].update(title='期中复盘',audience='家长',grade='',subject='')
+        self.p['master_confirmed']=False
+        self.p=self.s.write(self.p)
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'keywords':'期中复盘，无以规矩，不成方圆'})
+        with patch.object(self.s,'launch') as launch:
+            result=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'notes'})
+        self.assertEqual(result['job']['status'],'queued')
+        self.assertEqual(result['job']['kind'],'notes')
+        launch.assert_called_once_with(result['job']['id'])
+        self.assertEqual(Client.submits,3)
+        from radar.course_prompts import NOTES
+        self.assertIn('通用虚拟资料不要求这些字段',NOTES)
+        self.assertIn('不得根据关键词或相邻课程猜测补全',NOTES)
+    def test_notes_still_require_product_identity_confirmed_outline_and_real_images(self):
+        self.finished()
+        baseline=deepcopy(self.p)
+        for missing,message in [('title','主题和使用人群'),('audience','主题和使用人群'),('outline','确认逐页页纲'),('images','实际商品页面')]:
+            candidate=deepcopy(baseline)
+            candidate['version']=self.p['version']
+            if missing in ('title','audience'): candidate['brief'][missing]=''
+            elif missing=='outline': candidate['outline_confirmed']=False
+            else:
+                for page in candidate['pages']: page.pop('image_id',None)
+            self.p=self.s.write(candidate)
+            with patch.object(self.s,'launch') as launch:
+                with self.assertRaisesRegex(ValueError,message):
+                    self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'notes'})
+                launch.assert_not_called()
     def test_unknown_submission_never_reposts(self):
         self.brief();self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'style':'水彩'})
         Client.fail_submit=True;j=self.job('master');self.assertEqual(j['status'],'unknown');self.assertEqual(Client.submits,1)
