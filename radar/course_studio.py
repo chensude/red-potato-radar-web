@@ -548,6 +548,11 @@ class CourseStudio:
             jid=uid();data={'index':index,'tasks':{},'done':[],'cancel':False,'model':model,'base_url':research.settings(self.db)['base_url'],'prompt_version':prompts.VERSION}
             if kind=='companions':
                 data['template']=companion_template(b,'class_meeting' if p.get('courseware_source') or class_meeting else 'general')
+            if kind=='packaging' and 'editable_pages' in b:
+                current=[page.get('image_id') for page in p['pages']]
+                if not current or not all(current) or b['editable_pages']!=current:
+                    raise PublishError(409,'课件页面已有变化，请检查 PPTX 后再生成文案')
+                data['editable_pages']=current
             if kind=='page_design': data['adjustment']=adjustment
             if kind=='note_background':
                 note_index=b.get('note_index');scene_mode=b.get('scene_mode')
@@ -605,6 +610,8 @@ class CourseStudio:
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['actual_deliverables']=['完整课件PDF（按页纲顺序合并，图片版，文字不可单独编辑）']
+                    editable=bool(j['data'].get('editable_pages')) and j['data']['editable_pages']==[page.get('image_id') for page in p['pages']]
+                    if editable: context['actual_deliverables'].append('可编辑课件PPTX（识别出的文字可换字、换字体，已单独提取的图层可移动）')
                     if p.get('companions',{}).get('lesson_plan'): context['actual_deliverables'].append(media.companion_label(p['companions'],'lesson_plan')+'DOCX')
                     if p.get('companions',{}).get('script'):
                         context['actual_deliverables'].append('逐字稿DOCX' if p['companions'].get('template')=='class_meeting' else '逐页教师讲稿DOCX')
@@ -669,7 +676,7 @@ class CourseStudio:
                         if template=='class_meeting' or p.get('courseware_source'): p['companions']['template']=template
                         p.pop('packaging',None)
                     elif kind=='packaging':
-                        p['packaging']={'title':field(raw,'title',200),'description':field(raw,'description',16000)}
+                        p['packaging']={'title':field(raw,'title',200),'description':field(raw,'description',16000),'editable_pptx':editable}
                     self.write(p)
             if self.job(jid)['data'].get('cancel'):
                 self.update_job(jid,status='cancelled',message='已停止后续生成，已完成内容保留')

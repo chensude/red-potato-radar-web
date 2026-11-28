@@ -1,3 +1,18 @@
+@font-face {
+  font-family: "课件思源黑体";
+  src: url("/course-fonts/source-han-sans.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件戏墨宋";
+  src: url("/course-fonts/xi-mo-song.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件霞鹜文楷";
+  src: url("/course-fonts/lxgw-wenkai-lite.ttf") format("truetype");
+  font-display: swap;
+}
 .cp-editable-workspace {
   border: 1px solid #dce3ed;
   border-radius: 14px;
@@ -37,7 +52,7 @@
 .cp-editable-workspace button[aria-pressed="true"] { color: #be123c; background: #fff0f3; border-color: #f2a9b8; }
 .cp-editable-workspace button:disabled { opacity: .55; cursor: default; }
 .cp-editable-workspace button.cp-primary { color: white; background: #e61946; border-color: #e61946; }
-.cp-editable-workspace :is(textarea,input[type="number"],input[type="color"]) {
+.cp-editable-workspace :is(select,textarea,input[type="number"],input[type="color"]) {
   border: 1px solid #dce3ed;
   border-radius: 7px;
   background: white;
@@ -76,6 +91,29 @@
 .cp-editable-workspace label { font-size: 13px; }
 .cp-editable-workspace .cp-editable-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 4px 0 0; }
 .cp-editable-workspace .cp-editable-check input { width: auto; accent-color: #e61946; }
+.cp-editable-animation-marker {
+  position: absolute;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  border: 1px solid white;
+  border-radius: 6px;
+  background: #d81545;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  z-index: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cp-editable-layer[data-fade="true"] { animation: cp-classroom-fade 500ms ease-out both; }
+  @keyframes cp-classroom-fade { from { opacity: 0; } to { opacity: 1; } }
+}
+.cp-editable-timeline { margin-top: 12px; border-top: 1px solid #e4e8ef; padding-top: 10px; }
+.cp-editable-step { padding: 8px 0; border-bottom: 1px solid #e4e8ef; }
+.cp-editable-step > p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; }
+.cp-editable-workspace .cp-editable-step button { padding: 5px 8px; }
 .cp-editable-pages { border: 1px solid #dce3ed; border-radius: 10px; padding: 10px; min-width: 0; }
 .cp-editable-pages h3 { display: flex; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .cp-editable-page-list { display: grid; gap: 7px; max-height: clamp(300px, 62vh, 720px); overflow: auto; padding: 2px; }

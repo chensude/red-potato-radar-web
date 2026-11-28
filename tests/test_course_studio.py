@@ -277,9 +277,9 @@ class CourseTests(unittest.TestCase):
                 self.assertTrue(all(abs(a-b)<=3 for a,b in zip(pixel,expected)))
     def test_packaging_prompt_matches_pdf_deliverables(self):
         from radar.course_prompts import PACKAGING
-        self.assertIn('仅包含一份完整课件PDF',PACKAGING)
-        self.assertIn('不附PPTX',PACKAGING)
-        self.assertNotIn('不附PDF',PACKAGING)
+        self.assertIn('实际完成的图片页和 actual_deliverables',PACKAGING)
+        self.assertIn('只有列出可编辑PPTX时',PACKAGING)
+        self.assertIn('PDF按页纲顺序合并',PACKAGING)
     def test_companion_word_download_only_requires_confirmed_outline(self):
         self.brief();self.job('outline')
         self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':self.p['pages'],'outline_confirmed':True})

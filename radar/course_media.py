@@ -185,12 +185,10 @@ def companion_label(companions, kind):
 def companion_docx(companions, kind, title):
     label=companion_label(companions,kind)
     text=companions[kind]
-    if companions.get('template')!='class_meeting':
-        return label,docx(label,text)
-    return label,class_meeting_docx(f'{title} {label}',text,kind=='lesson_plan')
+    return label,course_companion_docx(f'{title} {label}',text,kind=='lesson_plan')
 
 
-def class_meeting_docx(title, text, lesson):
+def course_companion_docx(title, text, lesson):
     def paragraph(line, size=22, before=0, after=80, bold=False, center=False, keep_next=False):
         line=escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '', line))
         alignment='<w:jc w:val="center"/>' if center else ''

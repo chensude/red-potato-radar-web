@@ -80,7 +80,7 @@ CLASS_MEETING_COMPANIONS = COMMON + '''基于输入 pages 的原始页号与实�
 两份内容都省略文档主标题、表格及代码围栏；保留规定标题与正文换行。
 返回 {"lesson_plan":"教案 Markdown", "script":"逐字稿 Markdown"}。
 '''
-PACKAGING = COMMON + '''根据实际完成的图片页和 actual_deliverables，设计真实商品包装。交付包仅包含一份完整课件PDF和已生成的配套DOCX，必须逐项准确描述actual_deliverables中列明的文件；不附PPTX、独立PNG图片文件夹或展示拼图，不可声称包含。不能遗漏已有的讲稿或教案。PDF按页纲顺序合并，每页是整张图片，不可称文字可编辑。
+PACKAGING = COMMON + '''根据实际完成的图片页和 actual_deliverables，设计真实商品包装。逐项准确描述 actual_deliverables 中列明的文件，包含已列出的讲稿和教案。PDF按页纲顺序合并，每页是整张图片。只有列出可编辑PPTX时才能介绍可替换的识别文字和已分离的独立对象。避免声称整套插画皆可拆开或每页都制作了动画。不要添加未列出的PNG、展示拼图或其他文件。
 商品名称要包含明确人群/主题/场景。描述准确写明页数、文件类型、使用方式和限制；不编造SKU内实际未制作的资料。
 返回 {"title":"商品标题","description":"商品详情文案","sku_suggestions":["仅标为后续可做的版本建议"]}。
 '''

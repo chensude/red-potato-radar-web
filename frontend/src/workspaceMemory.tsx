@@ -28,11 +28,15 @@ export function useListScroll(name:string,ready:boolean){
   return ref;
 }
 
-const pages=new Set(['home','opportunities','assets','discovery','keywords','board','collection','content','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers','editable-pptx']);
+const pages=new Set(['home','opportunities','assets','discovery','keywords','board','collection','content','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers']);
 export type WorkspaceRoute={page:string;word?:string;view?:string;opportunity?:string;product?:string;note?:number};
 export function readRoute():WorkspaceRoute{
   const [path,query='']=location.hash.replace(/^#\/?/,'').split('?');
   const params=new URLSearchParams(query);
+  if(path==='editable-pptx'){
+    const product=params.get('product');
+    return product&&/^[a-f0-9]{24}$/.test(product)?{page:'assets',product,view:'pptx'}:{page:'assets'};
+  }
   if(!BLOGGER_MONITORING_ENABLED&&(path==='bloggers'||path==='board'&&params.get('view')==='bloggers'))return {page:'board',view:'products'};
   const note=Number(params.get('note'));
   return {page:pages.has(path)?path:'home',word:params.get('word')?.slice(0,80)||undefined,view:params.get('view')||undefined,opportunity:/^[a-f0-9]{24}$/.test(params.get('opportunity')||'')?params.get('opportunity')||undefined:undefined,product:/^[a-f0-9]{24}$/.test(params.get('product')||'')?params.get('product')||undefined:undefined,note:Number.isSafeInteger(note)&&note>0?note:undefined};

@@ -7,18 +7,18 @@ import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
 function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:'温暖',reference_id:'reference',master_id:'master',outline_confirmed:true,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'第'+(i+1)+'页',image_id:'page'+(i+1)})),companions:{lesson_plan:'教案\n'.repeat(5000),script:'讲稿\n'.repeat(6000)},packaging:{title:'一年级家长会PPT',description:'商品详情\n'.repeat(2000)}};}
-function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog}={}){
+function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,drafts={}}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
   const states=[],refs=[],calls=[];let cursor=0,refIndex=0,reportProgress;
   if(catalog)states[0]=catalog;
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial});},
-    Modal:'Modal',DownloadStatus:'DownloadStatus',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
+    Modal:'Modal',DownloadStatus:'DownloadStatus',EditablePptx:'EditablePptx',ScanLine:'icon',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
-  const render=()=>{cursor=0;refIndex=0;return context[name]({project,disabled,
+  const render=()=>{cursor=0;refIndex=0;return context[name]({project,disabled,drafts,
     onStyle:(value,guide)=>{calls.push(['style',value]);project.style=value;if(guide)project.visual_guide=guide;},onVisualGuide:value=>{project.visual_guide=value;calls.push(['guide',value]);},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
     onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
   return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
@@ -78,26 +78,32 @@ test('style cards display bundled thumbnails and zoom without triggering image g
   assert.equal(ui.nodes().some(node=>node.type==='Modal'),false);
 });
 
-test('delivery shows exactly one thumbnail for thirty pages and provides review and original preview',()=>{
-  const ui=mount('ProductDelivery'),images=ui.nodes().filter(node=>node.type==='img');
+const editAll=project=>Object.fromEntries(project.pages.map((page,i)=>[i,{imageId:page.image_id}]));
+
+test('delivery previews the cover and opens the editor for the same product',()=>{
+  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project)}),images=ui.nodes().filter(node=>node.type==='img');
   assert.equal(images.length,1);assert.equal(images[0].props.src,'/asset/page1?w=480');
   assert.equal(images[0].props.width,480);assert.equal(images[0].props.height,270);assert.equal(images[0].props.decoding,'async');
-  ui.button('放大商品首图').props.onClick();ui.button('查看全部页面').props.onClick();ui.button('下载完整商品交付包').props.onClick();
+  ui.button('放大商品首图').props.onClick();ui.button('查看原始页面').props.onClick();ui.button('下载完整商品交付包').props.onClick();
   assert.deepEqual(ui.calls,[['preview','/asset/page1'],['review'],['download']]);
+  const pending=mount('ProductDelivery',{project});
+  assert.equal(pending.button('下载完整商品交付包').props.disabled,true);
+  pending.button('准备 PPTX').props.onClick();
+  assert.equal(pending.nodes().find(node=>node.type==='EditablePptx').props.project,project);
   const css=readFileSync(new URL('../frontend/src/product-handoff.css',import.meta.url),'utf8');
   assert.match(css,/\.cp-document-preview\{height:320px;overflow:auto/);
   assert.match(css,/\.cp-listing-body\{[^}]*overflow:auto/);
 });
-test('delivery manifest matches the lightweight PDF and Word pack without duplicate image formats',()=>{
+test('delivery manifest lists PDF, editable PPTX and Word, with listing copy separately',()=>{
   const ui=mount('ProductDelivery'),copy=text(ui.nodes());
-  assert.match(copy,/PDF（完整课件 · 图片版）/);assert.match(copy,/配套 Word/);
-  assert.doesNotMatch(copy,/PPTX|逐页 PNG|展示拼图|商品说明\.txt/);
+  assert.match(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/配套 Word/);
+  assert.doesNotMatch(copy,/逐页 PNG|展示拼图|商品说明\.txt/);
   ui.button('上架文案').props.onClick();assert.ok(ui.button('复制商品标题'));
 });
 
 test('long documents are complete in bounded previews; download and copy match the current tab',async()=>{
   const ui=mount('ProductDelivery'),region=ui.nodes().find(node=>node.props['aria-label']==='教学设计内容');
-  assert.equal(text(region),ui.project.companions.lesson_plan);
+  assert.equal(text(region),ui.project.companions.lesson_plan.replaceAll('\n',''));
   assert.equal(ui.nodes().filter(node=>node.props['aria-label']==='逐页讲稿内容').length,0);
   ui.button('复制全文').props.onClick();ui.button('下载 Word').props.onClick();
   await new Promise(setImmediate);
@@ -158,17 +164,16 @@ test('class meeting products generate lesson plan and script directly without a 
 
 test('pending downloads show progress and prevent duplicate exports or simultaneous regeneration',async()=>{
   let finish;const downloadPromise=new Promise(resolve=>finish=resolve);
-  const ui=mount('ProductDelivery',{downloadPromise});
+  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project),downloadPromise});
   ui.button('下载完整商品交付包').props.onClick();
-  assert.equal(ui.button('等待确认…').props.disabled,true);
-  assert.equal(ui.nodes().some(node=>node.type==='DownloadStatus'),false,'confirmation is not packing');
+  assert.equal(ui.button('正在准备交付包…').props.disabled,true);
   ui.progress({phase:'packing',loaded:0});
-  assert.equal(ui.button('正在整理文件…').props.disabled,true);
+  assert.equal(ui.button('正在准备交付包…').props.disabled,true);
   assert.equal(ui.button('下载 Word').props.disabled,true);
   assert.equal(ui.button('重新生成配套').props.disabled,true);
-  assert.equal(ui.button('正在整理文件…').props['aria-busy'],true);
+  assert.equal(ui.button('正在准备交付包…').props['aria-busy'],true);
   ui.progress({phase:'receiving',loaded:10,total:50});
-  assert.equal(ui.button('正在传输…').props.disabled,true);
+  assert.equal(ui.button('正在准备交付包…').props.disabled,true);
   assert.equal(ui.nodes().find(node=>node.type==='DownloadStatus').props.progress.loaded,10);
   ui.progress({phase:'complete',loaded:50,total:50});
   finish();await new Promise(setImmediate);

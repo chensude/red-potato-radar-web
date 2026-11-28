@@ -1,36 +1,44 @@
 import { useRef, useState } from 'react';
-import type { PointerEvent } from 'react';
+import type { Dispatch, PointerEvent, SetStateAction } from 'react';
 import { ArrowDown, ArrowUp, Download, Play, ScanLine } from 'lucide-react';
-import { api } from './api';
+import { api, saveDownload } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import type { EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
-import { usePublishingGuard } from './usePublishingGuard';
+import type { AnimationStep, EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
+import { courseFonts } from './courseFonts';
+import type { CourseFont } from './courseFonts';
 import './editable-pptx.css';
 
 type Point = {x:number;y:number};
 type Gesture = {start:Point;layer?:LayerId;original?:Rect};
-type Props = {project:CourseProject;initial:number};
+export type EditableDrafts = Record<number,EditablePage>;
+type Props = {project:CourseProject;initial:number;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onDownloaded:()=>void;onBusy:(busy:boolean)=>void};
 const geometry = (r:Rect)=>({left:`${100*r.x}%`,top:`${100*r.y}%`,width:`${100*r.w}%`,height:`${100*r.h}%`});
 const clamp = (n:number,max=1)=>Math.min(max,Math.max(0,n));
 const layerIndex = (id:LayerId)=>Number(id.split('-')[1]);
 const selection = (a:Point,b:Point)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
 
-export default function EditablePptx({project,initial}:Props) {
-  const [index,setIndex]=useState(initial),[drafts,setDrafts]=useState<Record<number,EditablePage>>({});
+export default function EditablePptx({project,initial,drafts,setDrafts,onDownloaded,onBusy}:Props) {
+  const [index,setIndex]=useState(initial);
   const [selected,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']>();
-  const [box,setBox]=useState<Rect>(),[busy,setBusy]=useState(''),[error,setError]=useState('');
+  const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [play,setPlay]=useState<number>(),[all,setAll]=useState(true);
-  const [downloaded,setDownloaded]=useState<Record<number,EditablePage>>();
   const canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
   const available=project.pages.filter(p=>p.image_id).length;
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
   const currentText=selected?.startsWith('text-')?texts[layerIndex(selected)]:undefined;
-  const animationIndex=selected&&draft?draft.animations.indexOf(selected):-1;
+  const currentFont=courseFonts[currentText?.font??'default'];
+  const steps=draft?.animations??[];
+  const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
+  const animationIndex=selected?stepFor(selected):-1;
 
-  usePublishingGuard(edited>0&&drafts!==downloaded,!!busy,'还有未下载的 PPTX 修改，确定离开？');
+  function setBusy(status:string) {
+    setStatus(status);
+    onBusy(!!status);
+  }
+
   function selectPage(next:number) {
     setIndex(next);setSelected(undefined);setMode(undefined);setPlay(undefined);setError('');
   }
@@ -50,11 +58,11 @@ export default function EditablePptx({project,initial}:Props) {
     setError('');
     try {
       const result=await splitPage(index,imageId,boxes);
-      const animations=draft?.animations.flatMap(id=>{
+      const animations=steps.map(step=>({...step,layers:step.layers.flatMap(id=>{
         if (remove===undefined||!id.startsWith('subject-')) return [id];
         const i=layerIndex(id);
         return i===remove?[]:[i>remove?`subject-${i-1}` as const:id];
-      })??[];
+      })})).filter(step=>step.layers.length);
       const previousSubjects=draft?.subjects.filter((_,i)=>i!==remove)??[];
       setDrafts(items=>({...items,[index]:{
         ...result,imageId,boxes,animations,texts:draft?.texts??result.texts,
@@ -132,14 +140,21 @@ export default function EditablePptx({project,initial}:Props) {
   function editText(change:Partial<TextLayer>) {
     if (!selected) return;
     update(current=>({...current,
-      animations:change.text?.trim()===''?current.animations.filter(id=>id!==selected):current.animations,
+      animations:change.text?.trim()===''?current.animations.map(step=>({...step,
+        layers:step.layers.filter(id=>id!==selected),
+      })).filter(step=>step.layers.length):current.animations,
       texts:current.texts.map((item,i)=>i===layerIndex(selected)?{
         ...item,...change,colors:change.color!==undefined||change.text!==undefined?undefined:item.colors,
       }:item),
     }));
   }
-  function animate(id:LayerId,checked:boolean) {
-    update(current=>({...current,animations:checked?[...current.animations,id]:current.animations.filter(item=>item!==id)}));
+  function animate(id:LayerId,target:string) {
+    update(current=>{
+      const animations=current.animations.map(step=>({...step,layers:step.layers.filter(layer=>layer!==id)}));
+      if (target==='new') animations.push({effect:'appear',layers:[id]});
+      else if (target!=='opening') animations[Number(target)].layers.push(id);
+      return {...current,animations:animations.filter(step=>step.layers.length)};
+    });
   }
   function reorder(from:number,step:number) {
     update(current=>{
@@ -150,8 +165,11 @@ export default function EditablePptx({project,initial}:Props) {
     });
   }
   function visible(id:LayerId) {
-    const i=draft?.animations.indexOf(id)??-1;
+    const i=stepFor(id);
     return play===undefined||i<0||i<play;
+  }
+  function isFading(id:LayerId) {
+    return !!play&&steps[play-1]?.effect==='fade'&&steps[play-1].layers.includes(id);
   }
   async function download() {
     setBusy('正在打包 PPTX…');
@@ -159,15 +177,8 @@ export default function EditablePptx({project,initial}:Props) {
     try {
       const {exportEditablePptx}=await import('./editable-pptx-export');
       const blob=await exportEditablePptx(project,drafts,all);
-      const url=URL.createObjectURL(blob);
-      const link=document.createElement('a');
-      link.href=url;
-      link.download=`${project.brief.title||'课件'}-可编辑.pptx`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
-      setDownloaded(drafts);
+      saveDownload(blob,`${project.brief.title||'课件'}-可编辑.pptx`);
+      onDownloaded();
     } catch (err) {
       setError(err instanceof Error?err.message:'PPTX 导出失败');
     } finally {
@@ -196,7 +207,7 @@ export default function EditablePptx({project,initial}:Props) {
             <button type="button" aria-pressed={mode==='rectangle'} disabled={!!busy||subjects.length>=12} onClick={()=>{setMode(mode==='rectangle'?undefined:'rectangle');setError('');}}>矩形提取</button>
             <button type="button" disabled={!!busy||!draft.animations.length} onClick={()=>{setMode(undefined);setPlay(0);}}><Play size={15}/>预览动画</button>
           </div>:<div className="cp-editable-tools">
-            <button type="button" disabled={play>=draft.animations.length} onClick={()=>setPlay(play+1)}>下一次点击 · {play}/{draft.animations.length}</button>
+            <button type="button" disabled={play>=steps.length} onClick={()=>setPlay(play+1)}>下一次点击 · {play}/{steps.length}</button>
             <button type="button" onClick={()=>setPlay(undefined)}>退出预览</button>
           </div>}
           {play===undefined&&edited<available&&available>1&&<button type="button" disabled={!!busy} onClick={()=>void splitRemaining()}>批量拆分文字</button>}
@@ -207,17 +218,23 @@ export default function EditablePptx({project,initial}:Props) {
           {subjects.map((item,i)=>{
             const id=`subject-${i}` as const;
             return visible(id)&&<img draggable={false} key={id} data-layer={id} data-selected={play===undefined&&selected===id}
-              className="cp-editable-layer" style={geometry(item)} src={item.image} alt={label(id)}/>;
+              className="cp-editable-layer" data-fade={isFading(id)} style={geometry(item)} src={item.image} alt={label(id)}/>;
           })}
           {texts.map((item,i)=>{
             const id=`text-${i}` as const;
+            const font=courseFonts[item.font??'default'];
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selected===id} className="cp-editable-layer cp-editable-text"
-              style={{...geometry(item),fontSize:`${item.size/9.6}cqw`,color:'#'+item.color}}>{item.colors?.length?
+              data-fade={isFading(id)} style={{...geometry(item),fontSize:`${item.size/9.6}cqw`,color:'#'+item.color,
+                fontFamily:`"${font.preview}", "Microsoft YaHei", sans-serif`,fontWeight:font.bold?700:400}}>{item.colors?.length?
                 <span>{Array.from(item.text,(char,key)=><span key={key} style={{color:'#'+(item.colors?.[key]||item.color)}}>{char}</span>)}</span>:item.text}</span>;
           })}
+          {play===undefined&&steps.flatMap((step,i)=>step.layers.map(id=>{
+            const item=id.startsWith('text-')?texts[layerIndex(id)]:subjects[layerIndex(id)];
+            return <span key={id} className="cp-editable-animation-marker" style={{left:`${item.x*100}%`,top:`${item.y*100}%`}}>{i+1}</span>;
+          }))}
           {box&&<span className="cp-editable-selection" style={geometry(box)}/>}
         </div>
-        <p className="cp-editable-hint">{mode?'框住整个主体，四周留一点空隙。':draft?'可拖动文字或主体。请检查文字、边缘和补齐后的背景。':'拆分后，识别到的字会变成可编辑的文字框。'}</p>
+        {mode&&<p className="cp-editable-hint">框住整个主体，四周留一点空隙。</p>}
       </section>
       <aside className="cp-editable-layers">
         <h3>本页图层</h3>
@@ -225,7 +242,7 @@ export default function EditablePptx({project,initial}:Props) {
         {draft&&!texts.length&&!subjects.length&&<p>没有识别到文字，可以框选插画。</p>}
         <div className="cp-editable-layer-list">
           {[...texts.map((_,i)=>`text-${i}` as const),...subjects.map((_,i)=>`subject-${i}` as const)].map(id=>{
-            const order=draft?.animations.indexOf(id)??-1;
+            const order=stepFor(id);
             return <button type="button" title={label(id)} key={id} aria-pressed={id===selected} disabled={!!busy||play!==undefined}
               onClick={()=>{setSelected(id);setMode(undefined);}}><span>{label(id)}</span>{order>=0&&<small>动画 {order+1}</small>}</button>;
           })}
@@ -233,15 +250,36 @@ export default function EditablePptx({project,initial}:Props) {
         {draft&&selected&&play===undefined&&<fieldset disabled={!!busy}>
           {currentText?<><label>文字<textarea value={currentText.text} maxLength={300} rows={2} onChange={event=>editText({text:event.target.value})}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))})}/></label>
-              <label>颜色 <input type="color" value={'#'+currentText.color} onChange={event=>editText({color:event.target.value.slice(1)})}/></label></div></>:
+              <label>颜色 <input type="color" value={'#'+currentText.color} onChange={event=>editText({color:event.target.value.slice(1)})}/></label></div>
+            <label>字体<select value={currentText.font??'default'} onChange={event=>editText({font:event.target.value as CourseFont})}>
+              {Object.entries(courseFonts).map(([key,font])=><option key={key} value={key}>{font.label}</option>)}
+            </select></label>
+            <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>应用到本页文字</button>
+            {'file' in currentFont&&<a href={'/course-fonts/'+currentFont.file} download>下载字体</a>}</>:
             <button type="button" onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>撤销提取这个主体</button>}
-          <label className="cp-editable-check"><input type="checkbox" checked={animationIndex>=0} disabled={!!currentText&&!currentText.text.trim()}
-            onChange={event=>animate(selected,event.target.checked)}/>点击时出现</label>
-          {animationIndex>=0&&<div className="cp-editable-tools">
-            <button type="button" disabled={animationIndex===0} onClick={()=>reorder(animationIndex,-1)}><ArrowUp size={14}/>提前</button>
-            <button type="button" disabled={animationIndex===draft.animations.length-1} onClick={()=>reorder(animationIndex,1)}><ArrowDown size={14}/>延后</button>
-          </div>}
+          <label>出现时机<select value={animationIndex<0?'opening':String(animationIndex)} disabled={!!currentText&&!currentText.text.trim()}
+            onChange={event=>animate(selected,event.target.value)}>
+            <option value="opening">开场显示</option>
+            {steps.map((_,i)=><option key={i} value={i}>第 {i+1} 次点击</option>)}
+            <option value="new">新建一步</option>
+          </select></label>
         </fieldset>}
+        {steps.length>0&&<section className="cp-editable-timeline" aria-label="课堂动画">
+          <h3>课堂动画</h3>
+          {steps.map((step,i)=><div key={i} className="cp-editable-step">
+            <strong>第 {i+1} 次点击</strong>
+            <p title={step.layers.map(label).join('、')}>{step.layers.map(label).join('、')}</p>
+            <div className="cp-editable-tools">
+              <select aria-label={`第 ${i+1} 步效果`} value={step.effect} disabled={!!busy||play!==undefined}
+                onChange={event=>{
+                  const effect=event.target.value as AnimationStep['effect'];
+                  update(current=>({...current,animations:current.animations.map((item,j)=>i===j?{...item,effect}:item)}));
+                }}><option value="appear">出现</option><option value="fade">淡入</option></select>
+              <button type="button" aria-label={`提前第 ${i+1} 步`} disabled={!!busy||i===0||play!==undefined} onClick={()=>reorder(i,-1)}><ArrowUp size={13}/></button>
+              <button type="button" aria-label={`延后第 ${i+1} 步`} disabled={!!busy||i===steps.length-1||play!==undefined} onClick={()=>reorder(i,1)}><ArrowDown size={13}/></button>
+            </div>
+          </div>)}
+        </section>}
       </aside>
     </div>
     <footer><div><p>已拆分 {edited} / {available} 页 · 离开项目或刷新前请下载</p>
