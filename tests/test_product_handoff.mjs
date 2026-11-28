@@ -7,13 +7,14 @@ import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
 function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:'温暖',reference_id:'reference',master_id:'master',outline_confirmed:true,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'第'+(i+1)+'页',image_id:'page'+(i+1)})),companions:{lesson_plan:'教案\n'.repeat(5000),script:'讲稿\n'.repeat(6000)},packaging:{title:'一年级家长会PPT',description:'商品详情\n'.repeat(2000)}};}
-function mount(name,{project=fixture(),disabled=false,downloadPromise}={}){
+function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
   const states=[],calls=[];let cursor=0,reportProgress;
+  if(catalog)states[1]=catalog;
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:()=>({current:null}),
-    DownloadStatus:'DownloadStatus',ArrowRight:'icon',ImagePlus:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
+    Modal:'Modal',DownloadStatus:'DownloadStatus',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
@@ -60,6 +61,19 @@ test('choosing a recommended class meeting style fills the editable shared visua
   assert.ok(guide);
   guide.props.onChange({target:{value:'小雨改穿绿色毛衣。'}});
   assert.equal(ui.project.visual_guide,'小雨改穿绿色毛衣。');
+});
+
+test('style cards display bundled thumbnails and zoom without triggering image generation',()=>{
+  const catalog=[{name:'水彩绘本',description:'暖色透明水彩',thumbnail_url:'/class-styles/book-thumb.webp',preview_url:'/class-styles/book.webp'}];
+  const ui=mount('ProductStyle',{project:{...fixture(),production_template:'class_meeting'},catalog});
+  ui.button('浏览 1 种风格').props.onClick();
+  assert.ok(ui.nodes().some(node=>node.type==='img'&&node.props.src===catalog[0].thumbnail_url));
+  ui.button('放大水彩绘本参考图').props.onClick();
+  assert.ok(ui.nodes().some(node=>node.type==='img'&&node.props.src===catalog[0].preview_url));
+  assert.deepEqual(ui.calls,[]);
+  ui.button('选用这个风格').props.onClick();
+  assert.deepEqual(ui.calls,[['style','水彩绘本：暖色透明水彩']]);
+  assert.equal(ui.nodes().some(node=>node.type==='Modal'),false);
 });
 
 test('delivery shows exactly one thumbnail for thirty pages and provides review and original preview',()=>{
@@ -122,17 +136,22 @@ test('uploaded courseware defaults to class meeting and generates Word without a
   const project={...fixture(2),courseware_source:'班会.pptx',outline_confirmed:false,companions:undefined,packaging:undefined};
   project.pages[0].body='第一页内容';
   const ui=mount('ProductDelivery',{project});
-  assert.equal(ui.nodes().find(node=>node.type==='select').props.value,'class_meeting');
+  assert.equal(ui.nodes().find(node=>node.type==='select'),undefined);
   assert.ok(ui.button('教案设计'));
   assert.equal(ui.button('下载完整商品交付包'),undefined);
   assert.equal(ui.button('上架文案'),undefined);
   assert.match(text(ui.nodes()),/第 2 页没有可读文字/);
   ui.button('生成配套 Word').props.onClick();
   assert.deepEqual(ui.calls,[['generate','companions','class_meeting']]);
-  ui.nodes().find(node=>node.type==='select').props.onChange({target:{value:'general'}});
-  assert.ok(ui.button('教学设计'));
+});
+
+test('class meeting products generate lesson plan and script directly without a template selector',()=>{
+  const ui=mount('ProductDelivery',{project:{...fixture(),production_template:'class_meeting',companions:undefined,packaging:undefined}});
+  assert.ok(ui.button('教案设计'));
+  assert.ok(ui.button('逐字稿'));
+  assert.equal(ui.nodes().some(node=>node.type==='select'),false);
   ui.button('生成配套 Word').props.onClick();
-  assert.deepEqual(ui.calls.at(-1),['generate','companions','general']);
+  assert.deepEqual(ui.calls,[['generate','companions','class_meeting']]);
 });
 
 test('pending downloads show progress and prevent duplicate exports or simultaneous regeneration',async()=>{

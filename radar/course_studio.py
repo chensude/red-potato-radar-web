@@ -29,6 +29,7 @@ from .publishing import PublishError
 from .timeutil import stamp
 
 MODEL = 'gpt-image-2.5-flare'
+PAGE_IMAGE_CONCURRENCY = 10
 SCENES = {
     'classroom': [[.147135,.18457],[.890625,.18457],[.890625,.510742],[.147135,.510742]],
     'laptop': [[.145833,.238281],[.852865,.236328],[.856771,.549805],[.144531,.549805]],
@@ -125,6 +126,12 @@ def page_image_prompt(project, page):
             prompt += f'\n全套画面设定（只作画面约束，不印在图上）：{guide}'
         prompt += '\n沿用固定角色的发型、服装与比例。画面只有指定的标题和正文，中文用高对比度和大字号。四周留足边距，装饰不挤占文字区。'
     return prompt
+
+
+def image_body(prompt, size, refs):
+    body = {'model':MODEL,'prompt':prompt,'size':size,'resolution':'1k','quality':'medium','n':1,'output_format':'png'}
+    if refs: body['image_urls']=refs
+    return body
 
 
 def pages_valid(pages, count=None):
@@ -463,9 +470,21 @@ class CourseStudio:
             return self.write(p)
 
     def update_job(self,jid,**values):
-        j=self.job(jid)
-        self.db.execute('UPDATE course_jobs SET status=?,data=?,message=?,updated_at=? WHERE id=?',
-                        (values.get('status',j['status']),dump(values.get('data',j['data'])),values.get('message',j['message']),stamp(),jid))
+        while True:
+            rows=self.db.rows('SELECT status,data,message FROM course_jobs WHERE id=?',(jid,))
+            if not rows: raise PublishError(404,'制作任务不存在')
+            j=rows[0];current=json.loads(j['data'])
+            if values.get('before_submission') and current.get('cancel'): return False
+            data=values.get('data',current)
+            if values.get('request_cancel'):
+                data={**current,'cancel':True}
+            elif current.get('cancel'):
+                data={**data,'cancel':True}
+            status=values.get('status',j['status']); message=values.get('message',j['message'])
+            if status==j['status'] and data==current and message==j['message']: return True
+            changed=self.db.execute('UPDATE course_jobs SET status=?,data=?,message=?,updated_at=? WHERE id=? AND status=? AND data=? AND message=?',
+                                    (status,dump(data),message,stamp(),jid,j['status'],j['data'],j['message']))
+            if changed: return True
 
     def start(self,b):
         with self.lock:
@@ -525,10 +544,9 @@ class CourseStudio:
         with self.lock:
             j=self.job(b.get('job_id'))
             if j['status'] in ACTIVE:
-                data=j['data'];data['cancel']=True;self.update_job(j['id'],data=data,message='将停止后续页面；已提交的图片仍会保存')
+                self.update_job(j['id'],request_cancel=True,message='将停止后续页面；已提交的图片仍会保存')
             elif j['status']=='paused':
-                data=j['data'];data['cancel']=True
-                self.update_job(j['id'],status='queued',data=data,message='保存已提交的图片后停止，不会再提交新页面')
+                self.update_job(j['id'],status='queued',request_cancel=True,message='保存已提交的图片后停止，不会再提交新页面')
                 self.launch(j['id'])
             else: raise ValueError('任务已结束；提交状态未知时请先核对原任务编号')
             return self.get(j['project_id'])
@@ -561,7 +579,8 @@ class CourseStudio:
                     if kind == 'outline': prompt = prompts.CLASS_MEETING_OUTLINE
                     elif kind in ('storyboard','page_design'): prompt += '\n' + prompts.CLASS_MEETING_LAYOUT
                     if kind in ('storyboard','page_design','style_options'): context['visual_guide']=p.get('visual_guide','')
-                    if kind == 'style_options': context['style_catalog'] = style_catalog()
+                    if kind == 'style_options':
+                        context['style_catalog'] = [{'name':name,'description':description} for _,name,description in prompts.CLASS_MEETING_STYLES]
                 template=j['data'].get('template','general')
                 if kind=='companions':
                     context['pages']=[{key:page[key] for key in ('number','title','body')} for page in p['pages']]
@@ -584,7 +603,7 @@ class CourseStudio:
                                    'visual_guide':field(option,'visual_guide',1500)} for option in options]
                         if len({option['name'] for option in styles})!=3 or any(not option['name'] or not option['description'] for option in styles):
                             raise ValueError('画风名称或描述不完整，请重新推荐')
-                        names = {name for name, _ in prompts.CLASS_MEETING_STYLES}
+                        names = {name for _, name, _ in prompts.CLASS_MEETING_STYLES}
                         if any(option['name'] not in names for option in styles):
                             raise ValueError('画风建议未匹配风格库，请重新推荐或从风格库选择')
                         p['style_options'] = styles
@@ -655,7 +674,9 @@ class CourseStudio:
     def image_job(self,j,p):
         client=self.client();kind=j['kind']
         if j['data'].get('base_url') in research.BASES: client.cfg['base_url']=j['data']['base_url']
-        indexes=[-2] if kind=='note_background' else [-1] if kind=='master' else ([j['data']['index']] if kind=='sample' else [i for i,x in enumerate(p['pages']) if not x.get('image_id')])
+        if kind=='pages':
+            return self.batch_page_images(client,j,p)
+        indexes=[-2] if kind=='note_background' else [-1] if kind=='master' else [j['data']['index']]
         for index in indexes:
             j=self.job(j['id']);data=j['data'];key=str(index)
             if key in data['done']: continue
@@ -688,60 +709,126 @@ class CourseStudio:
                         prompt+='\n主画面要体现以下设定中的场景、固定角色外形和配色，只用画面表现，不要出现文字：'+p['visual_guide']
                 else:
                     prompt = page_image_prompt(p,p['pages'][index])
-                body={'model':MODEL,'prompt':prompt,'size':'3:4' if kind=='note_background' else '16:9','resolution':'1k','quality':'medium','n':1,'output_format':'png'}
-                if refs: body['image_urls']=refs
-                data['submitting']=index
-                self.update_job(j['id'],data=data,message='正在生成背景' if kind=='note_background' else '正在提交主画面' if index==-1 else f'正在提交第{index+1}页')
-                try:
-                    result=client.request('/images/generations',body)
-                except research.nt.TrackingError as e:
-                    if 400<=getattr(e,'http_status',0)<500:
-                        data.pop('submitting',None)
-                        self.update_job(j['id'],status='failed',data=data,message='图片生成请求未被接受，未创建任务')
-                    raise
-                values=result.get('data',result)
-                task=values[0].get('task_id') if isinstance(values,list) and values else values.get('task_id') if isinstance(values,dict) else None
-                if not isinstance(task,str) or not re.fullmatch(r'[\w-]{6,160}',task): raise ValueError('生成提交结果未知，请在图片服务后台核对原任务，不能自动重试')
-                data['tasks'][key]=task;data.pop('submitting',None)
-                self.update_job(j['id'],data=data)
+                body=image_body(prompt,'3:4' if kind=='note_background' else '16:9',refs)
+                task=self.submit_image(client,j,index,body)
+                if not task: return
+            else:
+                task=data['tasks'][key]
             deadline=time.monotonic()+1200
             while True:
-                result=client.request('/tasks/'+quote(data['tasks'][key],safe=''))
+                result=client.request('/tasks/'+quote(task,safe=''))
                 state=result.get('status')
                 if state in ('failed','cancelled','error'):
                     self.update_job(j['id'],status='failed',message='图片生成失败；已完成页面保留')
                     raise ValueError('图片生成任务失败；请在高级恢复中核对后结束本任务')
                 if state in ('completed','succeeded','success'):
-                    images=result.get('result',{}).get('images',[])
-                    url=images[0].get('url') if images else None
-                    if isinstance(url,list): url=url[0] if url else None
-                    if not url: raise ValueError('图片已生成但下载地址缺失，保留任务编号以便继续查询')
-                    raw=self.download(url)
-                    if kind=='note_background':
-                        # Normalize before inspecting provider pixels. Persist neutral
-                        # previews only when detection is reliable; otherwise retain
-                        # the original screen so manual calibration remains possible.
-                        raw=media.decode(base64.b64encode(raw).decode())
-                        detected=media.detect_screen(raw)
-                        if detected: raw=media.neutral_screen(raw,detected)
-                    with self.lock:
-                        p=self.get(p['id']);aid=self.add_asset(p['id'],raw)
-                        if kind=='note_background':
-                            note=p['notes'][data['note_index']]
-                            note['background']={'asset_id':aid,'mode':data['scene_mode'],
-                                                'corners':detected,
-                                                'prompt':data['prompt'],'variation':data.get('variation',''),'job_id':j['id']}
-                        elif index==-1:
-                            p['master_id']=aid;p['master_confirmed']=False
-                            for page in p['pages']: page.pop('image_id',None)
-                            p['notes']=[];p['note_images']=[];p.pop('packaging',None)
-                        else: p['pages'][index]['image_id']=aid;p['notes']=[];p['note_images']=[]
-                        p=self.write(p)
-                        latest=self.job(j['id'])['data'];latest['done'].append(key)
-                        self.update_job(j['id'],data=latest,message='背景已保存' if kind=='note_background' else '主画面已保存' if index==-1 else f'已保存第{index+1}页')
+                    self.save_image_result(j,index,result)
                     break
                 if time.monotonic()>deadline: raise ValueError('生成尚未结束，可点击继续查询原任务，不会重新生成计费')
                 time.sleep(4)
+
+    def submit_image(self,client,j,index,body):
+        data=self.job(j['id'])['data']
+        if data.get('submitting') is not None: raise ValueError('上次提交结果未知，请先核对原任务编号')
+        data['submitting']=index
+        message='正在生成背景' if index==-2 else '正在提交主画面' if index==-1 else f'正在提交第{index+1}页'
+        if not self.update_job(j['id'],data=data,message=message,before_submission=True): return None
+        try:
+            result=client.request('/images/generations',body)
+        except research.nt.TrackingError as error:
+            if 400<=getattr(error,'http_status',0)<500:
+                data=self.job(j['id'])['data'];data.pop('submitting',None)
+                self.update_job(j['id'],data=data)
+            raise
+        values=result.get('data',result)
+        task=values[0].get('task_id') if isinstance(values,list) and values else values.get('task_id') if isinstance(values,dict) else None
+        if not isinstance(task,str) or not re.fullmatch(r'[\w-]{6,160}',task): raise ValueError('生成提交结果未知，请在图片服务后台核对原任务，不能自动重试')
+        data=self.job(j['id'])['data'];data['tasks'][str(index)]=task;data.pop('submitting',None)
+        self.update_job(j['id'],data=data)
+        return task
+
+    def save_image_result(self,j,index,result):
+        images=result.get('result',{}).get('images',[])
+        url=images[0].get('url') if images else None
+        if isinstance(url,list): url=url[0] if url else None
+        if not url: raise ValueError('图片已生成但下载地址缺失，保留任务编号以便继续查询')
+        raw=self.download(url)
+        if index==-2:
+            raw=media.decode(base64.b64encode(raw).decode())
+            detected=media.detect_screen(raw)
+            if detected: raw=media.neutral_screen(raw,detected)
+        with self.lock:
+            p=self.get(j['project_id']);data=self.job(j['id'])['data']
+            key=str(index)
+            if key in data['done']: return
+            if j['kind']!='pages' or not p['pages'][index].get('image_id'):
+                aid=self.add_asset(p['id'],raw)
+                if index==-2:
+                    p['notes'][data['note_index']]['background']={'asset_id':aid,'mode':data['scene_mode'],'corners':detected,
+                        'prompt':data['prompt'],'variation':data.get('variation',''),'job_id':j['id']}
+                elif index==-1:
+                    p['master_id']=aid;p['master_confirmed']=False
+                    for page in p['pages']: page.pop('image_id',None)
+                    p['notes']=[];p['note_images']=[];p.pop('packaging',None)
+                else: p['pages'][index]['image_id']=aid;p['notes']=[];p['note_images']=[]
+                self.write(p)
+            data['done'].append(key)
+            message='背景已保存' if index==-2 else '主画面已保存' if index==-1 else f'已保存第{index+1}页'
+            self.update_job(j['id'],data=data,message=message)
+
+    def batch_page_images(self,client,j,p):
+        jid=j['id']
+        pending=[i for i,page in enumerate(p['pages']) if not page.get('image_id')]
+        refs=None
+        submit_error=None
+        deadline=time.monotonic()+1200
+        while True:
+            data=self.job(jid)['data']
+            finished=set(data.get('failed_pages',[]))|set(data['done'])
+            active={key:task for key,task in data['tasks'].items() if key not in finished}
+            if not data.get('cancel') and submit_error is None:
+                for index in (i for i in pending if str(i) not in data['tasks']):
+                    if len(active)>=PAGE_IMAGE_CONCURRENCY: break
+                    try:
+                        if refs is None:
+                            aid=p.get('master_id')
+                            refs=[self.upload_provider(client,self.asset(aid,p['id'])['data'])] if aid else []
+                        task=self.submit_image(client,j,index,image_body(page_image_prompt(p,p['pages'][index]),'16:9',refs))
+                        if not task: break
+                        active[str(index)]=task
+                    except Exception as error:
+                        # Finish saving any other pages already sent before reporting the submission error.
+                        submit_error=error
+                        break
+            if not active: break
+            completed=False
+            poll_error=None
+            for key,task in active.items():
+                try:
+                    result=client.request('/tasks/'+quote(task,safe=''))
+                    state=result.get('status')
+                    if state in ('completed','succeeded','success'):
+                        self.save_image_result(j,int(key),result)
+                        completed=True
+                    elif state in ('failed','cancelled','error'):
+                        data=self.job(jid)['data']
+                        data.setdefault('failed_pages',[]).append(key)
+                        self.update_job(jid,data=data)
+                        completed=True
+                except Exception as error:
+                    poll_error=error
+            if poll_error: raise poll_error
+            if completed:
+                deadline=time.monotonic()+1200
+            else:
+                if time.monotonic()>deadline: raise ValueError('生成尚未结束，可点击继续查询原任务，不会重新生成计费')
+                time.sleep(4)
+        data=self.job(jid)['data']
+        if submit_error or data.get('failed_pages'):
+            if data.get('submitting') is None:
+                self.update_job(jid,status='failed')
+            if submit_error: raise submit_error
+            raise ValueError('部分页面未能生成，已保存成功页面。可继续制作剩余页。')
 
     def validate_notes(self,notes,p,strict):
         expected=4 if strict else len(p.get('notes',[]))
@@ -897,7 +984,9 @@ class CourseStudio:
 
 
 def style_catalog():
-    return [{'name':name,'description':description} for name, description in prompts.CLASS_MEETING_STYLES]
+    return [{'name':name,'description':description,'preview_url':f'/class-styles/{slug}.webp',
+             'thumbnail_url':f'/class-styles/{slug}-thumb.webp'}
+            for slug,name,description in prompts.CLASS_MEETING_STYLES]
 
 
 def route(store,user,method,path,q,b,env=None):

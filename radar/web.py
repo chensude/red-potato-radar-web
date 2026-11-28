@@ -174,7 +174,10 @@ class Application:
             f = (dist / name).resolve()
             if not f.is_relative_to(dist) or not f.is_file(): raise HTTPError(404, "未找到页面")
             typ = mimetypes.guess_type(f)[0] or "application/octet-stream"
-            return 200, f.read_bytes(), [("Content-Type", typ + "; charset=utf-8")]
+            headers = [("Content-Type", typ + "; charset=utf-8")]
+            if f.parent == dist / 'class-styles' and typ == 'image/webp':
+                headers.append(('Cache-Control','public, max-age=86400'))
+            return 200, f.read_bytes(), headers
         if path.startswith('/api/publish/'):
             return publishing.phone(self, env, method, path, q, body)
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))

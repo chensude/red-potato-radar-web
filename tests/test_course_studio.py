@@ -12,7 +12,7 @@ from PIL import Image
 from pypdf import PdfReader
 from radar.database import Database
 from radar.studio import Studio
-from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route, page_image_prompt
+from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route, page_image_prompt, style_catalog
 from radar.course_media import screen_replace, docx, collage
 from radar.publishing import PublishError
 from radar.web import Application
@@ -98,6 +98,84 @@ class CourseTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(word['data']))) as doc:
             self.assertIn('word/document.xml',doc.namelist());self.assertIn('教案',doc.read('word/document.xml').decode())
         self.assertEqual(Client.submits,3)
+    def test_style_catalog_references_are_local_images_with_smaller_thumbnails(self):
+        catalog=style_catalog()
+        self.assertEqual(len(catalog),15)
+        self.assertEqual(len({option['preview_url'] for option in catalog}),15)
+        for option in catalog:
+            with Image.open(self.root/'frontend'/'public'/option['preview_url'].lstrip('/')) as preview:
+                self.assertEqual(preview.width,960)
+                self.assertEqual(preview.format,'WEBP')
+            with Image.open(self.root/'frontend'/'public'/option['thumbnail_url'].lstrip('/')) as thumb:
+                self.assertEqual(thumb.width,360)
+
+    def prepare_batch(self,count):
+        self.finished()
+        sample=self.p['pages'][0]
+        self.p['pages']=[sample]+[dict(sample,number=i,title=f'页面{i}',image_id='') for i in range(2,count+1)]
+        self.p=self.s.write(self.p)
+
+    def test_batch_submits_ten_before_polling_refills_and_reuses_the_reference(self):
+        self.prepare_batch(13)
+        events=[];sent=0
+        completed={'status':'completed','result':{'images':[{'url':'https://getapib.org/test.png'}]}}
+
+        def request(client,path,body=None):
+            nonlocal sent
+            if body is not None:
+                sent+=1;events.append(('submit',sent))
+                return {'data':[{'task_id':f'known-task-{sent}'}]}
+            number=int(path.rsplit('-',1)[1]);events.append(('poll',number))
+            return completed if number==1 or sent>=11 else {'status':'running'}
+
+        with patch.object(Client,'request',autospec=True,side_effect=request), patch.object(self.s,'upload_provider',wraps=self.s.upload_provider) as upload:
+            result=self.job('pages')
+        self.assertEqual(result['status'],'done')
+        self.assertEqual(events[:10],[('submit',i) for i in range(1,11)])
+        self.assertEqual(events[10],('poll',1))
+        self.assertLess(events.index(('submit',11)),events.index(('submit',12)))
+        self.assertEqual(events.count(('poll',2)),2)
+        self.assertEqual(upload.call_count,1)
+        self.assertEqual(len(result['data']['done']),12)
+        self.assertTrue(all(page['image_id'] for page in self.p['pages']))
+
+    def test_batch_cancel_during_submission_saves_the_sent_image_without_posting_more(self):
+        self.prepare_batch(6)
+        events=[]
+
+        def request(client,path,body=None):
+            events.append(path)
+            if body is not None:
+                current=self.s.get(self.p['id'])['job']
+                self.s.cancel({'job_id':current['id']})
+                return {'data':[{'task_id':'known-task-one'}]}
+            return {'status':'completed','result':{'images':[{'url':'https://getapib.org/test.png'}]}}
+
+        with patch.object(Client,'request',autospec=True,side_effect=request):
+            result=self.job('pages')
+        self.assertEqual(events,['/images/generations','/tasks/known-task-one'])
+        self.assertEqual(result['status'],'cancelled')
+        self.assertEqual(len(result['data']['done']),1)
+        self.assertTrue(self.p['pages'][1]['image_id'])
+
+    def test_batch_unknown_submission_retains_the_page_and_saves_earlier_known_task(self):
+        self.prepare_batch(6)
+        attempts=[]
+
+        def request(client,path,body=None):
+            if body is not None:
+                attempts.append(body['prompt'])
+                if len(attempts)==2: raise TimeoutError()
+                return {'data':[{'task_id':'known-task-one'}]}
+            self.assertEqual(path,'/tasks/known-task-one')
+            return {'status':'completed','result':{'images':[{'url':'https://getapib.org/test.png'}]}}
+
+        with patch.object(Client,'request',autospec=True,side_effect=request):
+            result=self.job('pages')
+        self.assertEqual(len(attempts),2)
+        self.assertEqual(result['status'],'unknown')
+        self.assertEqual(result['data']['submitting'],2)
+        self.assertTrue(self.p['pages'][1]['image_id'])
     def test_elementary_class_meeting_exports_same_prompt_used_for_provider_sample(self):
         self.p=self.s.save({'production_template':'class_meeting'})
         self.assertEqual(self.p['brief']['audience'],'小学班主任')

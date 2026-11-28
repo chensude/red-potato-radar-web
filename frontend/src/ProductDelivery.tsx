@@ -14,7 +14,7 @@ export default function ProductDelivery({project:p,disabled,error,onDownload,onW
   const [pane,setPane]=useState<Pane>(!p.companions&&p.packaging?'listing':'lesson_plan'),[download,setDownload]=useState('');
   const [progress,setProgress]=useState<DownloadProgress|null>(null);
   const imported=!!p.courseware_source;
-  const [template,setTemplate]=useState<CompanionTemplate>(p.companions?(p.companions.template??'general'):(imported||p.production_template==='class_meeting'?'class_meeting':'general'));
+  const template:CompanionTemplate=imported||p.production_template==='class_meeting'?'class_meeting':'general';
   const renderedTemplate=p.companions?p.companions.template??'general':template;
   const canGenerate=imported||p.outline_confirmed;
   const busy=disabled||!!download;
@@ -44,7 +44,6 @@ export default function ProductDelivery({project:p,disabled,error,onDownload,onW
       {documentKind?<div className="cp-delivery-pane">
         <header className="cp-delivery-pane-heading"><div><strong>{documentTitle}.docx</strong><small>{content?(imported?'已生成':'已加入交付包'):'未生成'}</small></div></header>
         <div className="cp-word-controls">
-          <label>Word 模板<select value={template} disabled={busy} onChange={event=>setTemplate(event.target.value as CompanionTemplate)}><option value="general">通用</option><option value="class_meeting">主题班会</option></select></label>
           <button className={content?'cp-handoff-regenerate':'cp-primary'} disabled={busy||!canGenerate} onClick={()=>onGenerate('companions',template)}><Sparkles size={15}/>{content?'重新生成配套':'生成配套 Word'}</button>
         </div>
         {unread.length>0&&<p className="cp-warning">第 {unread.join('、')} 页没有可读文字，生成时只使用能读取的内容。</p>}

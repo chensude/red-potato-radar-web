@@ -8,9 +8,11 @@ export default function CourseJobBar({project,disabled,action}:{
   if(!j||j.status==='done')return null;
   const active=['queued','running'].includes(j.status);
   const imageTask=['master','sample','pages','note_background'].includes(j.kind);
+  const settled=new Set([...j.data.done,...(j.data.failed_pages??[])]);
+  const generating=j.kind==='pages'?Object.keys(j.data.tasks).filter(index=>!settled.has(index)).length:0;
   return <div className={'cp-job '+(active?'active':'warning')} role="status">
     {active&&<LoaderCircle size={18} className="cp-spin"/>}
-    <span><strong>{j.message}</strong>{active&&imageTask&&<small>已完成 {j.data.done.length} 张</small>}</span>
+    <span><strong>{j.message}</strong>{active&&imageTask&&<small>已完成 {j.data.done.length} 张{generating>0?` · 正在生成 ${generating} 张`:''}</small>}</span>
     {active&&<button disabled={disabled} onClick={()=>void action('cancel',{job_id:j.id})}>停止后续生成</button>}
     {j.status==='paused'&&<>
       <button disabled={disabled} onClick={()=>void action('resume',{job_id:j.id})}>继续原任务</button>
