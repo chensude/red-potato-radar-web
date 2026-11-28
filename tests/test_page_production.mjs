@@ -10,7 +10,7 @@ const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(
 function mount({images=true,disabled=false,designed=true,confirmed=true,count=30}={}){
   const slots=[],calls=[];let cursor=0;
   const p={outline_confirmed:confirmed,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'页面'+(i+1),body:'完整文字',scene:designed?'课堂':'',composition:designed?'左文右图':'',image_id:images?'page'+(i+1):undefined}))};
-  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
+  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
   vm.runInContext(code,context);
   const nodes=()=>{cursor=0;return walk(context.PageProduction({project:p,disabled,onSample:i=>calls.push(['sample',i]),onBatch:()=>calls.push(['batch']),onContinue:()=>calls.push(['continue']),onPreview:url=>calls.push(['preview',url]),onGenerate:()=>calls.push(['design']),onPrerequisite:i=>calls.push(['step',i]),onEdit:(...args)=>calls.push(['edit',...args]),onAdjust:async(...args)=>{calls.push(['adjust',...args]);return true;}}));};
   return{p,calls,nodes,button:label=>nodes().find(n=>n.type==='button'&&(n.props['aria-label']===label||text(n)===label))};
@@ -46,8 +46,19 @@ test('sample and explicit design are required before batch, no automatic provide
   assert.equal(ui.button('样张满意，制作剩余 29 页').props.disabled,false);
   ui.button('样张满意，制作剩余 29 页').props.onClick();assert.deepEqual(ui.calls.at(-1),['batch']);
   const noDesign=mount({images:false,designed:false});
-  assert.equal(noDesign.button('生成本页样张').props.disabled,true);assert.deepEqual(noDesign.calls,[]);
+  assert.equal(noDesign.button('生成本页样张'),undefined);assert.deepEqual(noDesign.calls,[]);
   noDesign.button('准备整套设计').props.onClick();assert.deepEqual(noDesign.calls,[['design']]);
+});
+test('APIMart sample is in the empty preview and optional ChatGPT downloads stay inside advanced settings',()=>{
+  const ui=mount({images:false});ui.p.production_template='class_meeting';
+  const nodes=ui.nodes(),preview=nodes.find(node=>node.props.className==='cp-page-result-empty');
+  assert.ok(text(preview).includes('生成本页样张'));
+  assert.equal(walk(preview).find(node=>node.type==='button').props.className,'cp-primary');
+  assert.ok(text(nodes.find(node=>node.type==='details')).includes('下载逐页生图提示词'));
+  assert.ok(!text(preview).includes('ChatGPT'));
+  ui.p.job={kind:'sample',status:'running',data:{index:0}};
+  assert.ok(ui.nodes().some(node=>node.props.role==='status'&&text(node).includes('正在生成本页样张')));
+  assert.equal(ui.button('生成本页样张'),undefined);
 });
 test('locked workspace disables generation and incomplete prerequisites return to outline',()=>{
   const locked=mount({disabled:true});assert.equal(locked.button('重做本页').props.disabled,true);
