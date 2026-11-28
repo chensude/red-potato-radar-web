@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { ArrowRight, ChevronDown, Layers, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronDown, Layers, ScanLine, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import './page-production.css';
 
-type Props={project:CourseProject;disabled:boolean;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void};
+type Props={project:CourseProject;disabled:boolean;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void;onEditable:(index:number)=>void};
 const GROUP_SIZE=10;
-export default function PageProduction({project:p,disabled,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview}:Props){
+export default function PageProduction({project:p,disabled,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview,onEditable}:Props){
   const [selected,setSelected]=useState(0),[requests,setRequests]=useState<Record<number,string>>({});
   const index=Math.min(selected,Math.max(0,p.pages.length-1)),page=p.pages[index];
   const start=Math.floor(index/GROUP_SIZE)*GROUP_SIZE;
@@ -22,7 +22,7 @@ export default function PageProduction({project:p,disabled,onPrerequisite,onGene
       <div className="cp-page-browser-scroll"><div className="cp-page-browser-list">{p.pages.slice(start,start+GROUP_SIZE).map((item,offset)=>{const number=start+offset;return <button key={number} aria-pressed={index===number} onClick={()=>setSelected(number)}>{item.image_id?<img src={imageUrl(item.image_id,320)} alt={`第${number+1}页缩略图`} width={320} height={180} loading="lazy" decoding="async"/>:<span className="cp-page-number">{String(number+1).padStart(2,'0')}</span>}<span><small>第 {number+1} 页{item.image_id?' · 已完成':''}</small><strong>{item.title}</strong></span></button>;})}</div></div>
       <nav aria-label="页面分组"><button aria-label="上一组页面" disabled={start===0} onClick={()=>setSelected(start-GROUP_SIZE)}>上一组</button><small>{start+1}–{Math.min(start+GROUP_SIZE,p.pages.length)} / {p.pages.length}</small><button aria-label="下一组页面" disabled={start+GROUP_SIZE>=p.pages.length} onClick={()=>setSelected(start+GROUP_SIZE)}>下一组</button></nav>
     </aside>
-    <section className="cp-panel cp-page-editor"><header className="cp-page-editor-heading"><div><small>{classMeeting?`P${String(page.number).padStart(2,'0')} / ${p.pages.length} 页`:`第 ${index+1} / ${p.pages.length} 页`}</small><h2>{page.title}</h2></div>{page.image_id&&<button disabled={disabled||!allDesigned} onClick={()=>onSample(index)}><Sparkles size={15}/>重做本页</button>}</header>
+    <section className="cp-panel cp-page-editor"><header className="cp-page-editor-heading"><div><small>{classMeeting?`P${String(page.number).padStart(2,'0')} / ${p.pages.length} 页`:`第 ${index+1} / ${p.pages.length} 页`}</small><h2>{page.title}</h2></div>{page.image_id&&<div className="cp-editable-entry"><button disabled={disabled} onClick={()=>onEditable(index)}><ScanLine size={15}/>转可编辑 PPTX</button><button disabled={disabled||!allDesigned} onClick={()=>onSample(index)}><Sparkles size={15}/>重做本页</button></div>}</header>
       {page.image_id?<button className="cp-page-result" aria-label="放大当前页面" onClick={()=>onPreview(imageUrl(page.image_id!))}><img key={page.image_id} src={imageUrl(page.image_id,960)} alt={page.title} width={960} height={540} decoding="async" fetchPriority="high"/></button>:<div className="cp-page-result-empty">
         <Sparkles size={30} aria-hidden="true"/>
         {sampling?<p role="status">APIMart 正在生成本页样张…</p>:allDesigned?<>

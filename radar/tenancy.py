@@ -86,6 +86,7 @@ class WorkspaceRuntime:
                 db.execute('INSERT OR IGNORE INTO users(id,username,password_hash,role,created_at) VALUES(?,?,?,?,?)',tuple(owner[0][k] for k in ('id','username','password_hash','role','created_at')))
             worker=Worker(db,folder)
             app=ScopedApplication(db,worker,self.root.root,folder,self.root.secure_cookie,self.root.public_origin)
+            app.production.editable_models_dir=self.root.data_dir/'editable-models'
             app.workspace=workspace;app.runtime=self
             from .task_queue import wire_workspace
             wire_workspace(app,self,workspace)

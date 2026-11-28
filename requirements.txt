@@ -6,3 +6,5 @@ PyMySQL==1.2.4
 cryptography==50.0.2
 sqlglot==28.10.1
 boto3==1.44.6
+rapidocr-onnxruntime==1.4.4
+opencv-python==4.11.0.86

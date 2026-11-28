@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Check, Copy, Download, FileText, Layers, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Copy, Download, FileText, Layers, ScanLine, Sparkles } from 'lucide-react';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CompanionKind, CompanionTemplate, CourseProject } from './courseStudio';
 import type { DownloadProgress } from './api';
@@ -7,10 +7,10 @@ import DownloadStatus from './DownloadStatus';
 import './product-handoff.css';
 
 type Pane=CompanionKind|'listing';
-type Props={project:CourseProject;disabled:boolean;error?:string;onDownload:(onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onWord:(kind:CompanionKind,onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onGenerate:(kind:'companions'|'packaging',template?:CompanionTemplate)=>void;onCopy:(value:string,label:string)=>void;onPreview:(url:string)=>void;onReview:()=>void};
+type Props={project:CourseProject;disabled:boolean;error?:string;onDownload:(onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onWord:(kind:CompanionKind,onProgress?:(progress:DownloadProgress)=>void)=>void|Promise<void>;onGenerate:(kind:'companions'|'packaging',template?:CompanionTemplate)=>void;onCopy:(value:string,label:string)=>void;onPreview:(url:string)=>void;onReview:()=>void;onEditable:()=>void};
 const documentPanes=['lesson_plan','script'] as const;
 
-export default function ProductDelivery({project:p,disabled,error,onDownload,onWord,onGenerate,onCopy,onPreview,onReview}:Props){
+export default function ProductDelivery({project:p,disabled,error,onDownload,onWord,onGenerate,onCopy,onPreview,onReview,onEditable}:Props){
   const [pane,setPane]=useState<Pane>(!p.companions&&p.packaging?'listing':'lesson_plan'),[download,setDownload]=useState('');
   const [progress,setProgress]=useState<DownloadProgress|null>(null);
   const imported=!!p.courseware_source;
@@ -36,6 +36,7 @@ export default function ProductDelivery({project:p,disabled,error,onDownload,onW
         <li><span className="cp-handoff-file-icon"><FileText size={19}/></span><div><strong>配套 Word</strong><small>{documentPanes.map(kind=>companionTitle(kind,renderedTemplate)).join(' · ')}</small></div><span className={p.companions?'cp-handoff-ready':'cp-handoff-pending'}>{p.companions?'已加入':'未生成'}</span></li>
       </ul>
       <button className="cp-primary cp-delivery-download" disabled={busy||!ready} aria-busy={download==='pack'} onClick={()=>void downloadFile('pack')}><Download size={16}/>{download==='pack'?(progress?.phase==='receiving'?'正在传输…':progress?.phase==='packing'?'正在整理文件…':'等待确认…'):'下载完整商品交付包'}</button>
+      {cover&&<button className="cp-delivery-download" disabled={busy} onClick={onEditable}><ScanLine size={16}/>转可编辑 PPTX</button>}
       {progress&&<DownloadStatus key={download||'finished'} progress={progress}/>}
       {error&&<p className="cp-error" role="alert">{error}</p>}
     </section>}

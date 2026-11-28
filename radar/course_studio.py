@@ -166,6 +166,7 @@ def note_issues(note):
 class CourseStudio:
     def __init__(self, studio, root, client_factory=research.APIMart):
         self.studio,self.db,self.root=studio,studio.db,Path(root)
+        self.editable_models_dir=studio.data_dir/'editable-models'
         self.client_factory=client_factory
         self.lock=threading.RLock()
         with self.db.connect() as c:
@@ -1046,6 +1047,18 @@ def route(store,user,method,path,q,b,env=None):
             return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),*headers]
     if method=='POST':
         if user.get('role')!='admin': raise PublishError(403,'只有管理员可以制作和修改商品')
+        if path=='/api/production/editable-page':
+            from . import course_editable
+
+            project=store.get(b.get('id'))
+            index=b.get('index')
+            if type(index) is not int or not 0<=index<len(project['pages']):
+                raise ValueError('请选择要编辑的页面')
+            image_id=project['pages'][index].get('image_id')
+            if not image_id or image_id!=b.get('image_id'):
+                raise PublishError(409,'页面图片已有变更，请刷新后重试')
+            result=course_editable.prepare(store.asset(image_id,project['id'])['data'],b.get('boxes',[]),store.editable_models_dir)
+            return 200,result,[('Cache-Control','no-store')]
         if path=='/api/production/download':
             result=store.export(b,binary=True)
             return 200,result['data'],[('Content-Type',result['mime']),('Content-Disposition',"attachment; filename*=UTF-8''"+quote(result['filename'])),('Cache-Control','no-store')]
