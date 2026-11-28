@@ -12,7 +12,7 @@ function mount(p,{failedSave=false,dirty=false,confirmResult=true,copyResult=tru
   const confirmAction=async message=>{confirmations.push(message);return confirmResult;};
   const s={project:p,dirty,loading:false,busy:false,projects,setProjects:update=>calls.push({setProjects:typeof update==='function'?update(projects):update}),guard:{release(){}},setError(){},action:async(path,data)=>{calls.push({path,data});if(failedSave&&path==='save')return null;if(!current)current={...baseProject,id:'created',version:0};current={...current,...data,version:current.version+1};return current;}};
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
-    useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},
+    useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},useRef:()=>({current:null}),
     useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.image_id)?3:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
     downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
     api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
@@ -34,6 +34,16 @@ test('product list has one create entry and finished cards own note and delete a
   assert.equal(app.buttons('创建笔记').length,1,'只有已完成商品可以创建笔记');
   assert.equal(app.nodes().filter(n=>n.type==='button'&&String(n.props['aria-label']||'').startsWith('删除')).length,2,'每个商品都应能从自己的卡片删除');
   assert.ok(app.nodes().find(n=>n.type==='button'&&text(n).includes('未完成商品')),'未完成商品卡本身是继续编辑入口');
+});
+
+test('new product explicitly selects the elementary class meeting template',async()=>{
+  const app=mount(null);
+  app.button('新建商品').props.onClick();app.render();
+  assert.ok(app.button('通用课件'));
+  assert.equal(app.calls.length,0);
+  app.button('小学主题班会').props.onClick();await new Promise(setImmediate);
+  assert.equal(app.calls[0].data.production_template,'class_meeting');
+  assert.deepEqual(app.navigations,[{kind:'product',id:'created'}]);
 });
 
 test('product library searches locally and shows nine cards per page',()=>{

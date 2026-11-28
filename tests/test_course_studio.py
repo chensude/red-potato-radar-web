@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 from copy import deepcopy
 from unittest.mock import patch
 from pathlib import Path
@@ -11,7 +12,7 @@ from PIL import Image
 from pypdf import PdfReader
 from radar.database import Database
 from radar.studio import Studio
-from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route
+from radar.course_studio import CourseStudio, MODEL, uid, dump, note_issues, route, page_image_prompt
 from radar.course_media import screen_replace, docx, collage
 from radar.publishing import PublishError
 from radar.web import Application
@@ -30,8 +31,15 @@ class Client:
     def __init__(self,key,cfg): self.key,self.cfg=key,cfg
     def analyze(self,system,user):
         p=json.loads(user)
+        if '老师在课堂上能直接说出来的口语' in system:
+            headings=('教案基本信息','学生心理特点分析','教学重点与难点','教学准备','教学方法','教学过程','板书设计','课后延伸','教学反思与改进','教学评价')
+            sections=['课题：文明礼仪\n课型：主题班会','通过生活情境练习礼貌表达。','理解尊重，学会倾听。','准备情境卡。','情境讨论。','### 一、情境导入（P1-P2）\n观察并分享。','文明礼仪\n    听完再说\n    礼貌回应','留意今天的一次礼貌交流。','观察学生能否举出自己的例子。','能用礼貌语言回应。']
+            lesson='\n'.join(f'## {i}. {title}\n{body}' for i,(title,body) in enumerate(zip(headings,sections),1))
+            return {'lesson_plan':lesson,'script':'## 一、开场引入（对应课件第1-2页）\n同学们，先想一想，今天谁说过一句让你觉得很温暖的话？'}
         if '逐页页纲' in system:
             return {'pages':[{'number':i+1,'title':f'页面{i+1}','body':'这是一项具体的教学任务。'} for i in range(p['brief']['page_count'])]}
+        if 'styles 必须恰好有三项' in system:
+            return {'styles':[{'name':name,'description':f'{name}，暖光课堂，中文留白'} for name in ('绘本','剪纸','水彩')]}
         if '完整主画面' in system:
             return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
         if '4篇不同' in system:
@@ -88,6 +96,41 @@ class CourseTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(word['data']))) as doc:
             self.assertIn('word/document.xml',doc.namelist());self.assertIn('教案',doc.read('word/document.xml').decode())
         self.assertEqual(Client.submits,3)
+    def test_elementary_class_meeting_exports_same_prompt_used_for_provider_sample(self):
+        self.p=self.s.save({'production_template':'class_meeting'})
+        self.assertEqual(self.p['brief']['audience'],'小学班主任')
+        brief=dict(self.p['brief'],title='圣诞节里的分享与感谢',grade='',page_count=2)
+        def save(**changes):
+            self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],**changes})
+        def start(kind, **changes):
+            return self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':kind,**changes})
+        save(brief=brief)
+        with self.assertRaisesRegex(ValueError,'适用年级'):
+            start('outline')
+        save(brief=dict(brief,grade='三年级'))
+        with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
+            self.assertEqual(self.job('outline')['status'],'done')
+            self.assertIn('围绕一个育人主线',ai.call_args.args[0])
+        save(pages=self.p['pages'],outline_confirmed=True)
+        self.assertEqual(self.job('style_options')['status'],'done')
+        save(style=self.p['style_options'][0]['description'])
+        self.assertEqual(self.job('master')['status'],'done')
+        save(master_confirmed=True)
+        with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
+            self.assertEqual(self.job('storyboard')['status'],'done')
+            self.assertIn('教室后排',ai.call_args.args[0])
+        version={'id':self.p['id'],'version':self.p['version']}
+        opening=self.s.export(dict(version,kind='opening_prompt'),binary=True)['data'].decode('utf-8-sig')
+        slides=self.s.export(dict(version,kind='slide_prompts'),binary=True)['data'].decode('utf-8-sig')
+        self.assertIn('P01 到 P02',opening)
+        self.assertIn('P02 结束',slides)
+        with patch.object(Client,'request',autospec=True,side_effect=Client.request) as provider:
+            self.assertEqual(self.job('sample')['status'],'done')
+        sent=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
+        self.assertEqual(sent,page_image_prompt(self.p,self.p['pages'][0]))
+        self.assertIn(sent.replace('\n','\r\n'),slides)
+        with patch.object(self.s,'launch'):
+            self.assertEqual(start('companions')['job']['data']['template'],'class_meeting')
     def test_product_pdf_keeps_page_order_without_optional_companions(self):
         self.finished()
         for page,color in zip(self.p['pages'],['red','blue']):
@@ -117,6 +160,57 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(word['filename'],'教学设计.docx')
         with self.assertRaisesRegex(ValueError,'画风'):
             self.s.export({'id':self.p['id'],'version':self.p['version'],'reviewed':True})
+
+    def test_imported_class_meeting_uses_real_slide_order_and_exports_word(self):
+        source=io.BytesIO()
+        with zipfile.ZipFile(source,'w') as z:
+            z.writestr('ppt/slides/slide1.xml','<slide><t>第二页活动</t></slide>')
+            z.writestr('ppt/slides/slide2.xml','<slide><t>第一页标题</t></slide>')
+            z.writestr('ppt/slides/slide3.xml','<slide/>')
+            z.writestr('ppt/presentation.xml','<presentation xmlns:r="urn:rel"><sldIdLst><sldId r:id="r2"/><sldId r:id="r1"/><sldId r:id="r3"/></sldIdLst></presentation>')
+            z.writestr('ppt/_rels/presentation.xml.rels','<Relationships>'+''.join(
+                f'<Relationship Id="r{i}" Type="urn/test/slide" Target="slides/slide{i}.xml"/>' for i in range(1,4))+'</Relationships>')
+        admin={'role':'admin'}
+        _,project,_=route(self.s,admin,'POST','/api/production/import-courseware',{},
+                          {'name':'文明礼仪.pptx','data':base64.b64encode(source.getvalue()).decode()})
+        self.assertFalse(project['outline_confirmed'])
+        self.assertEqual([(page['number'],page['body']) for page in project['pages']],[(1,'第一页标题'),(2,'第二页活动'),(3,'')])
+        args={'id':project['id'],'version':project['version']}
+        with patch.object(self.s,'launch'):
+            with self.assertRaisesRegex(ValueError,'仅用于'):
+                self.s.start({**args,'kind':'outline'})
+            started=self.s.start({**args,'kind':'companions'})
+        self.assertEqual(started['job']['data']['template'],'class_meeting')
+        with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
+            self.s.run(started['job']['id'])
+        self.assertEqual(ai.call_args.args[1]['pages'][0]['body'],'第一页标题')
+        project=self.s.get(project['id'])
+        self.assertEqual(project['job']['status'],'done')
+        for kind,name in [('lesson_plan','教案设计.docx'),('script','逐字稿.docx')]:
+            result=self.s.export({'id':project['id'],'version':project['version'],'kind':'companion','companion':kind},binary=True)
+            self.assertEqual(result['filename'],name)
+            with zipfile.ZipFile(io.BytesIO(result['data'])) as doc:
+                root=ET.fromstring(doc.read('word/document.xml'))
+                self.assertEqual(root.find('.//{*}jc').attrib.popitem()[1],'center')
+                table=root.find('.//{*}tbl')
+                if kind=='lesson_plan':
+                    self.assertIsNotNone(table.find('.//{*}tblBorders/{*}top'))
+                    self.assertIn('    礼貌回应',[node.text for node in table.findall('.//{*}t')])
+                else:
+                    self.assertIsNone(table)
+                    self.assertIn('一、开场引入（对应课件第1-2页）',[node.text for node in root.findall('.//{*}t')])
+
+    def test_class_meeting_template_for_confirmed_outline_can_switch_back_to_general(self):
+        self.brief();self.job('outline')
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':self.p['pages'],'outline_confirmed':True})
+        for template,filename in [('class_meeting','教案设计.docx'),('general','教学设计.docx')]:
+            with patch.object(self.s,'launch'):
+                started=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'companions','template':template})
+            self.s.run(started['job']['id'])
+            self.p=self.s.get(self.p['id'])
+            self.assertEqual(self.p['job']['status'],'done')
+            result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'companion','companion':'lesson_plan'})
+            self.assertEqual(result['filename'],filename)
     def test_brief_change_invalidates_old_companions_and_listing_copy(self):
         self.brief();self.job('outline')
         self.p.update(companions={'lesson_plan':'旧教案','script':'旧讲稿'},packaging={'title':'旧标题','description':'旧详情'})

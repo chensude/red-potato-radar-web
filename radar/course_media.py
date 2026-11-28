@@ -2,6 +2,7 @@
 import base64
 import io
 import math
+import re
 import zipfile
 from xml.sax.saxutils import escape
 from PIL import Image, ImageOps
@@ -171,10 +172,71 @@ def neutral_screen(background,corners):
 
 
 def docx(title, text):
-    out = io.BytesIO()
     paragraphs = ''.join('<w:p><w:r><w:t xml:space="preserve">'+escape(line)+'</w:t></w:r></w:p>' for line in (title+'\n\n'+text).splitlines())
+    return document_package(paragraphs)
+
+
+def companion_label(companions, kind):
+    if companions.get('template')=='class_meeting':
+        return '教案设计' if kind=='lesson_plan' else '逐字稿'
+    return '教学设计' if kind=='lesson_plan' else '逐页讲稿'
+
+
+def companion_docx(companions, kind, title):
+    label=companion_label(companions,kind)
+    text=companions[kind]
+    if companions.get('template')!='class_meeting':
+        return label,docx(label,text)
+    return label,class_meeting_docx(f'{title} {label}',text,kind=='lesson_plan')
+
+
+def class_meeting_docx(title, text, lesson):
+    def paragraph(line, size=22, before=0, after=80, bold=False, center=False, keep_next=False):
+        line=escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '', line))
+        alignment='<w:jc w:val="center"/>' if center else ''
+        keep='<w:keepNext/>' if keep_next else ''
+        emphasis='<w:b/>' if bold else ''
+        return (
+            f'<w:p><w:pPr>{keep}<w:spacing w:before="{before}" w:after="{after}" w:line="290" w:lineRule="auto"/>'
+            f'{alignment}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体"/>{emphasis}'
+            f'<w:sz w:val="{size}"/></w:rPr><w:t xml:space="preserve">{line}</w:t></w:r></w:p>'
+        )
+
+    def board_box(lines):
+        borders=''.join(f'<w:{edge} w:val="single" w:sz="8" w:color="797979"/>' for edge in ('top','left','bottom','right'))
+        margins=''.join(f'<w:{edge} w:w="150" w:type="dxa"/>' for edge in ('top','left','bottom','right'))
+        contents=''.join(paragraph(line,after=30) for line in lines)
+        return (f'<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders>'
+                f'<w:tblCellMar>{margins}</w:tblCellMar></w:tblPr><w:tblGrid><w:gridCol w:w="9026"/></w:tblGrid>'
+                f'<w:tr><w:tc>{contents}</w:tc></w:tr></w:tbl>')
+
+    blocks=[paragraph(title, size=36, after=260, bold=True, center=True, keep_next=True)]
+    board=None
+    for line in text.splitlines():
+        line=line.rstrip()
+        if not line.strip() or line.lstrip().startswith('```'): continue
+        heading=re.fullmatch(r'(#{1,3})\s+(.+)',line)
+        if board is not None and heading and len(heading[1])<=2:
+            if board: blocks.append(board_box(board))
+            board=None
+        if board is not None:
+            board.append(line)
+        elif heading:
+            main=len(heading[1])<=2
+            blocks.append(paragraph(heading[2],size=26 if main else 23,before=155 if main else 80,bold=True,keep_next=True))
+            if lesson and main and re.fullmatch(r'(?:7[.、．]\s*)?板书设计',heading[2].strip()):
+                board=[]
+        else:
+            blocks.append(paragraph(re.sub(r'\*\*(.+?)\*\*',r'\1',line)))
+    if board: blocks.append(board_box(board))
+    section='<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1200" w:right="1440" w:bottom="1200" w:left="1440"/></w:sectPr>'
+    return document_package(''.join(blocks),section)
+
+
+def document_package(paragraphs, section='<w:sectPr/>'):
+    out = io.BytesIO()
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
         z.writestr('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
-        z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+'<w:sectPr/></w:body></w:document>')
+        z.writestr('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+paragraphs+section+'</w:body></w:document>')
     return out.getvalue()

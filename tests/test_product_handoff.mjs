@@ -14,10 +14,11 @@ function mount(name,{project=fixture(),disabled=false,downloadPromise}={}){
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:()=>({current:null}),
     DownloadStatus:'DownloadStatus',ArrowRight:'icon',ImagePlus:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
-    imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:'')});
+    imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
+    companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;return context[name]({project,disabled,
-    onStyle:value=>{calls.push(['style',value]);project.style=value;},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:kind=>calls.push(['generate',kind]),onConfirm:()=>calls.push(['confirm']),
+    onStyle:value=>{calls.push(['style',value]);project.style=value;},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
     onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
   return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
@@ -79,7 +80,7 @@ test('long documents are complete in bounded previews; download and copy match t
   ui.button('逐页讲稿').props.onClick();ui.button('复制全文').props.onClick();ui.button('下载 Word').props.onClick();
   await new Promise(setImmediate);
   assert.deepEqual(ui.calls.slice(-2),[['copy',ui.project.companions.script,'逐页讲稿'],['word','script']]);
-  ui.button('重新生成配套').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','companions']);
+  ui.button('重新生成配套').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','companions','general']);
 });
 
 test('listing has exact, separate title and description copy actions with no document wall below',()=>{
@@ -94,7 +95,7 @@ test('listing has exact, separate title and description copy actions with no doc
 test('optional content is never auto-generated and unfinished or locked deliveries cannot download',()=>{
   const ui=mount('ProductDelivery',{project:{...fixture(),companions:undefined,packaging:undefined}});
   assert.deepEqual(ui.calls,[]);
-  ui.button('生成配套 Word').props.onClick();assert.deepEqual(ui.calls,[['generate','companions']]);
+  ui.button('生成配套 Word').props.onClick();assert.deepEqual(ui.calls,[['generate','companions','general']]);
   ui.button('上架文案').props.onClick();ui.button('生成上架文案').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','packaging']);
   const incomplete=mount('ProductDelivery',{project:{...fixture(),outline_confirmed:false}});
   assert.equal(incomplete.button('下载完整商品交付包').props.disabled,true);
@@ -106,6 +107,23 @@ test('optional content is never auto-generated and unfinished or locked deliveri
   assert.equal(locked.button('下载 Word').props.disabled,true);
   assert.equal(locked.button('重新生成配套').props.disabled,true);
   assert.equal(locked.button('复制全文').props.disabled,undefined);
+});
+
+test('uploaded courseware defaults to class meeting and generates Word without an outline',()=>{
+  const project={...fixture(2),courseware_source:'班会.pptx',outline_confirmed:false,companions:undefined,packaging:undefined};
+  project.pages[0].body='第一页内容';
+  const ui=mount('ProductDelivery',{project});
+  assert.equal(ui.nodes().find(node=>node.type==='select').props.value,'class_meeting');
+  assert.ok(ui.button('教案设计'));
+  assert.equal(ui.button('下载完整商品交付包'),undefined);
+  assert.equal(ui.button('上架文案'),undefined);
+  assert.match(text(ui.nodes()),/第 2 页没有可读文字/);
+  ui.button('生成配套 Word').props.onClick();
+  assert.deepEqual(ui.calls,[['generate','companions','class_meeting']]);
+  ui.nodes().find(node=>node.type==='select').props.onChange({target:{value:'general'}});
+  assert.ok(ui.button('教学设计'));
+  ui.button('生成配套 Word').props.onClick();
+  assert.deepEqual(ui.calls.at(-1),['generate','companions','general']);
 });
 
 test('pending downloads show progress and prevent duplicate exports or simultaneous regeneration',async()=>{

@@ -16,6 +16,7 @@ export default function OutlineWorkspace({project:p,disabled,importText,onImport
   const directory=useRef<HTMLElement>(null);
   const index=Math.min(selected,Math.max(0,p.pages.length-1)),page=p.pages[index];
   const complete=p.pages.length>0&&p.pages.every(item=>item.title.trim()&&item.body.trim());
+  const classMeeting=p.production_template==='class_meeting';
   useEffect(()=>{
     const nav=directory.current,item=nav?.querySelector<HTMLElement>('[aria-current="page"]');
     if(nav&&item)nav.scrollTo({top:item.offsetTop-(nav.clientHeight-item.offsetHeight)/2,left:item.offsetLeft-(nav.clientWidth-item.offsetWidth)/2});
@@ -23,8 +24,8 @@ export default function OutlineWorkspace({project:p,disabled,importText,onImport
   return <div className="cp-outline-workspace">
     <section className="cp-panel cp-outline-brief">
       <h2>制作要求</h2>
-      <label>商品主题<input value={p.brief.title} maxLength={500} disabled={disabled} placeholder="例如：小学一年级第一次家长会" onChange={e=>onBrief({...p.brief,title:e.target.value})}/></label>
-      <div className="cp-form-grid">{([['audience','给谁用','小学班主任'],['grade','年级 / 阶段','一年级'],['subject','学科 / 品类','班级管理'],['scenario','使用场景','新生家长会']] as const).map(([key,label,hint])=><label key={key}>{label}<input value={p.brief[key]} maxLength={500} disabled={disabled} placeholder={hint} onChange={e=>onBrief({...p.brief,[key]:e.target.value})}/></label>)}</div>
+      <label>商品主题<input value={p.brief.title} maxLength={500} disabled={disabled} placeholder={classMeeting?'例如：圣诞节里的分享与感谢':'例如：小学一年级第一次家长会'} onChange={e=>onBrief({...p.brief,title:e.target.value})}/></label>
+      <div className="cp-form-grid">{([['audience','给谁用','小学班主任'],['grade','年级 / 阶段','一年级'],['subject','学科 / 品类','班级管理'],['scenario','使用场景','新生家长会']] as const).map(([key,label,hint])=><label key={key}>{classMeeting&&key==='grade'?'适用年级（必填）':label}<input value={p.brief[key]} maxLength={500} required={classMeeting&&key==='grade'} disabled={disabled} placeholder={hint} onChange={e=>onBrief({...p.brief,[key]:e.target.value})}/></label>)}</div>
       <div className="cp-outline-source" role="group" aria-label="页纲来源">
         <button aria-pressed={source==='generate'} onClick={()=>setSource('generate')}><Sparkles size={15}/>AI 生成</button>
         <button aria-pressed={source==='import'} onClick={()=>setSource('import')}><FileText size={15}/>导入页纲</button>
@@ -36,7 +37,7 @@ export default function OutlineWorkspace({project:p,disabled,importText,onImport
           <textarea id="outline-reference" aria-describedby="outline-reference-formats" rows={5} value={p.brief.reference_text} maxLength={16000} disabled={disabled} placeholder="粘贴教材、知识点，或填写制作要求（选填）" onChange={e=>onBrief({...p.brief,reference_text:e.target.value})}/>
           <small id="outline-reference-formats">PDF / Word / PPT / TXT / MD · 扫描件需先 OCR</small>
         </div>
-        <button className="cp-primary cp-outline-submit" disabled={disabled||!p.brief.title.trim()||!p.brief.audience.trim()} onClick={onGenerate}><Sparkles size={16}/>{p.pages.length?'重新生成页纲':'生成页纲'}</button>
+        <button className="cp-primary cp-outline-submit" disabled={disabled||!p.brief.title.trim()||!p.brief.audience.trim()||(classMeeting&&!p.brief.grade.trim())} onClick={onGenerate}><Sparkles size={16}/>{p.pages.length?'重新生成页纲':'生成页纲'}</button>
       </div>:<div className="cp-outline-source-body">
         <div className="cp-import-heading"><span>Markdown 页纲</span><button disabled={disabled} onClick={onTemplate}><Download size={14}/>格式模板</button></div>
         <textarea aria-label="粘贴 Markdown 页纲" rows={8} value={importText} maxLength={200000} disabled={disabled} onChange={e=>onImportText(e.target.value)} placeholder={'# 第1页｜封面标题\n这一页的文字\n\n# 第2页｜页面标题\n这一页的要点'}/>
@@ -50,7 +51,7 @@ export default function OutlineWorkspace({project:p,disabled,importText,onImport
         <nav ref={directory} className="cp-outline-directory" aria-label="页纲目录">{p.pages.map((item,i)=><button key={i} aria-label={`第${i+1}页：${item.title||'未命名'}`} aria-current={i===index?'page':undefined} onClick={()=>setSelected(i)}><span>{String(i+1).padStart(2,'0')}</span><strong>{item.title||'未命名'}</strong></button>)}</nav>
         <div className="cp-outline-detail"><div className="cp-outline-detail-heading"><span>第 {index+1} 页</span><small>{page.body.length} / 1800 字</small></div><label>页面标题<input aria-label={`第${index+1}页标题`} value={page.title} maxLength={120} disabled={disabled} onChange={e=>onEdit(index,'title',e.target.value)}/></label><label className="cp-outline-body">页面文字<textarea aria-label={`第${index+1}页文字`} value={page.body} maxLength={1800} disabled={disabled} onChange={e=>onEdit(index,'body',e.target.value)}/></label></div>
       </div></div>}
-      <footer className="cp-outline-review-footer"><small>{p.pages.length?`共 ${p.pages.length} 页`:'等待页纲'}</small><button className="cp-primary" disabled={disabled||!complete} onClick={onConfirm}>确认页纲，下一步<ArrowRight size={15}/></button></footer>
+      <footer className="cp-outline-review-footer"><small>{p.pages.length?`共 ${p.pages.length} 页`:'等待页纲'}</small><button className="cp-primary" disabled={disabled||!complete||(classMeeting&&!p.brief.grade.trim())} onClick={onConfirm}>确认页纲，下一步<ArrowRight size={15}/></button></footer>
     </section>
   </div>;
 }

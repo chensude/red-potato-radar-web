@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, Layers, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, FileText, Layers, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
 import { api, dateTime } from './api';
 import type { DownloadProgress } from './api';
 import { confirmAction } from './ConfirmDialog';
@@ -10,19 +10,33 @@ import PageProduction from './PageProduction';
 import OutlineWorkspace from './OutlineWorkspace';
 import ProductStyle from './ProductStyle';
 import ProductDelivery from './ProductDelivery';
-import { downloadCompanion, downloadPack, fileData, imageUrl, stage, useCourse, working } from './courseStudio';
-import type { CourseProject, CourseProps } from './courseStudio';
+import { downloadCompanion, downloadPack, downloadPromptFile, fileData, imageUrl, stage, useCourse, working } from './courseStudio';
+import type { CompanionKind, CompanionTemplate, CourseProject, CourseProps, ProductionTemplate, PromptFile } from './courseStudio';
 import './course-studio.css';
 const steps=['逐页页纲','主画面风格','制作页面','导出商品'];
 const PAGE_SIZE=9;
 export default function ProductProduction(props:CourseProps){
   const s=useCourse(props.initialProductId,props.report),p=s.project;
   const [tab,setTab]=useState(0),[preview,setPreview]=useState(''),[deleting,setDeleting]=useState('');
+  const uploadCoursewareInput=useRef<HTMLInputElement>(null);
+  const [importing,setImporting]=useState(false);
+  const [choosingTemplate,setChoosingTemplate]=useState(false);
+  const [downloadingPrompt,setDownloadingPrompt]=useState(false);
   const [query,setQuery]=useState(''),[listPage,setListPage]=useState(1),[outlineText,setOutlineText]=useState('');
   const locked=s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   useEffect(()=>{if(p)setTab(stage(p));},[p?.id]);
   useEffect(()=>setListPage(1),[query,s.projects.length]);
-  async function create(){const next=await s.action('save');if(!next)return;if(props.initialOpportunityId){try{const r=await api<{opportunity:{title:string;analysis?:{summary?:string}}}>('/opportunities/detail?id='+props.initialOpportunityId);const title=r.opportunity.title;const saved=await s.action('save',{id:next.id,version:next.version,brief:{...next.brief,title,reference_text:r.opportunity.analysis?.summary||''}});if(saved){s.guard.release();props.onSelect(saved.id);return;}}catch(e){props.report((e as Error).message);}}s.guard.release();props.onSelect(next.id);}
+  async function create(template:ProductionTemplate){const next=await s.action('save',{production_template:template});if(!next)return;setChoosingTemplate(false);if(props.initialOpportunityId){try{const r=await api<{opportunity:{title:string;analysis?:{summary?:string}}}>('/opportunities/detail?id='+props.initialOpportunityId);const title=r.opportunity.title;const saved=await s.action('save',{id:next.id,version:next.version,brief:{...next.brief,title,reference_text:r.opportunity.analysis?.summary||''}});if(saved){s.guard.release();props.onSelect(saved.id);return;}}catch(e){props.report((e as Error).message);}}s.guard.release();props.onSelect(next.id);}
+  async function importCourseware(file:File){
+    if(importing)return;
+    setImporting(true);
+    try{
+      const data=await fileData(file,'课件');
+      const next=await s.action('import-courseware',{name:file.name,data});
+      if(next){s.guard.release();props.onSelect(next.id);}
+    }catch(e){s.setError((e as Error).message);}
+    finally{setImporting(false);}
+  }
   async function removeProject(item:CourseProject){
     if(deleting)return;
     const title=item.brief.title||'未命名商品';
@@ -36,9 +50,9 @@ export default function ProductProduction(props:CourseProps){
   }
   async function save(extra:object={}){if(!p)return null;return s.action('save',{brief:p.brief,style:p.style,pages:p.pages,outline_confirmed:p.outline_confirmed,...extra});}
   function clearWrittenOutputs(next:CourseProject):CourseProject{return {...next,companions:undefined,packaging:undefined,notes:[],note_count:0,note_titles:[],note_images:[]};}
-  async function start(kind:string,index?:number,adjustment?:string){
+  async function start(kind:string,index?:number,adjustment?:string,template?:CompanionTemplate){
     if(!p)return false;
-    if(kind==='companions'&&p.companions&&!await confirmAction('将替换当前教学设计与逐页讲稿。',{title:'重新生成配套 Word？',confirmLabel:'重新生成',tone:'warning'}))return false;
+    if(kind==='companions'&&p.companions&&!await confirmAction('将替换当前的两份配套 Word。',{title:'重新生成配套 Word？',confirmLabel:'重新生成',tone:'warning'}))return false;
     if(kind==='packaging'&&p.packaging&&!await confirmAction('将替换当前商品标题与详情。',{title:'重新生成上架文案？',confirmLabel:'重新生成',tone:'warning'}))return false;
     if(kind==='storyboard'&&p.pages.some(x=>x.scene||x.image_id)&&!await confirmAction('重新设计会替换整套画面方案，已有样张需要重新生成。页纲文字保留，确定继续？',{title:'重新设计整套方案？',confirmLabel:'继续重新设计',tone:'warning'}))return false;
     if(kind==='page_design'&&p.pages[index??0]?.image_id&&!await confirmAction('调整设计后，这一页的样张需要重新生成。其他页面不变，确定？',{title:'调整这一页设计？',confirmLabel:'调整设计',tone:'warning'}))return false;
@@ -48,13 +62,21 @@ export default function ProductProduction(props:CourseProps){
       const count=kind==='pages'?current.pages.filter(x=>!x.image_id).length:1;
       if(!await confirmAction(`将生成 ${count} 张图片，此操作会产生图片生成费用。`,{title:'确认生成图片？',confirmLabel:'开始生成',tone:'warning'}))return false;
     }
-    return !!await s.action('start',{id:current.id,version:current.version,kind,index,adjustment});
+    return !!await s.action('start',{id:current.id,version:current.version,kind,index,adjustment,template});
   }
   async function confirmStyle(){if(!p)return;const complete=p.pages.length>0&&p.pages.every(x=>x.scene.trim()&&x.composition.trim());if(!complete&&p.pages.some(x=>x.scene||x.image_id)&&!await confirmAction('继续会重新设计整套方案，已有样张需要重新生成。',{title:'使用新风格？',confirmLabel:'继续并重新设计',tone:'warning'}))return;const saved=await save({master_confirmed:true});if(!saved)return;setTab(2);if(!complete)await s.action('start',{id:saved.id,version:saved.version,kind:'storyboard'});}
   async function backToProjects(){if(s.dirty&&!await confirmAction('修改尚未保存，返回后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃并返回',tone:'danger'}))return;s.guard.release();props.onSelect('');}
   async function regenerateOutline(){if(!p)return;if(p.pages.length&& !await confirmAction('重新生成会替换当前页纲和后续页面。',{title:'重新生成逐页页纲？',confirmLabel:'重新生成',tone:'warning'}))return;await start('outline');}
   async function downloadProduct(onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.master_confirmed||!current.pages.length||current.pages.some(page=>!page.image_id)){s.setError('当前修改已保存。请重新确认页纲、画风并完成全部页面后再下载交付包。');return;}if(!await confirmAction('请先确认已检查所有页面文字、事实与画面。',{title:'下载商品交付包？',confirmLabel:'确认并下载'}))return;try{await downloadPack(current,'product',undefined,onProgress);}catch(e){s.setError((e as Error).message);}}
-  async function downloadWord(kind:'lesson_plan'|'script',onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if(!current.outline_confirmed||!current.companions?.[kind]){s.setError('当前内容已保存。请确认页纲并重新生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind,onProgress);}catch(e){s.setError((e as Error).message);}}
+  async function downloadWord(kind:CompanionKind,onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if((!current.outline_confirmed&&!current.courseware_source)||!current.companions?.[kind]){s.setError('请生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind,onProgress);}catch(e){const message=(e as Error).message;s.setError(message);throw e;}}
+  async function downloadPrompt(kind:PromptFile){
+    if(!p||downloadingPrompt)return;
+    setDownloadingPrompt(true);
+    s.setError('');
+    try{const current=s.dirty?await save():p;if(current)await downloadPromptFile(current,kind);}
+    catch(e){s.setError((e as Error).message);}
+    finally{setDownloadingPrompt(false);}
+  }
   async function copyContent(value:string,label:string){try{props.notify(await copyText(value)?label+'已复制':'复制失败，请选择内容手动复制');}catch{props.notify('复制失败，请选择内容手动复制');}}
   async function applyOutline(raw:string){
     if(!p)return;
@@ -77,7 +99,18 @@ export default function ProductProduction(props:CourseProps){
   const pageCount=Math.max(1,Math.ceil(filteredProjects.length/PAGE_SIZE)),safePage=Math.min(listPage,pageCount),visibleProjects=filteredProjects.slice((safePage-1)*PAGE_SIZE,safePage*PAGE_SIZE);
   if(s.loading)return <section className="course-studio"><p>正在打开制作工作室…</p></section>;
   if(!p)return <section className="course-studio">
-    <div className="cp-page-title"><div><small>CREATE A PRODUCT</small><h1>制作商品</h1></div><button className="cp-primary" disabled={s.busy||!!deleting||!props.admin} onClick={()=>void create()}><Plus size={18}/>新建商品</button></div>
+    <div className="cp-page-title"><div><small>CREATE A PRODUCT</small><h1>制作商品</h1></div><div className="cp-actions">
+      <input ref={uploadCoursewareInput} type="file" accept=".pdf,.pptx" hidden onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void importCourseware(file);}}/>
+      <button disabled={importing||s.busy||!!deleting||!props.admin} onClick={()=>uploadCoursewareInput.current?.click()}><FileText size={16}/>{importing?'正在读取课件…':'上传课件生成讲稿和教案'}</button>
+      <button className="cp-primary" disabled={importing||s.busy||!!deleting||!props.admin} aria-expanded={choosingTemplate} onClick={()=>setChoosingTemplate(value=>!value)}><Plus size={18}/>新建商品</button>
+    </div></div>
+    {choosingTemplate&&<section className="cp-panel cp-template-picker" aria-label="课件模板">
+      <h2>选择课件模板</h2>
+      <div className="cp-actions">
+        <button className="cp-primary" disabled={importing||s.busy||!!deleting||!props.admin} onClick={()=>void create('general')}>通用课件</button>
+        <button disabled={importing||s.busy||!!deleting||!props.admin} onClick={()=>void create('class_meeting')}>小学主题班会</button>
+      </div>
+    </section>}
     {s.error&&<p role="alert" className="cp-error">{s.error}</p>}
     {!s.projects.length&&<div className="cp-welcome"><div><span>从一套真正能交付的课件开始</span><h2>把选品方向，做成你的商品。</h2><p>页纲 → 定风格 → 逐页制作 → 商品交付包</p></div><img src="/starter-covers/parent-meeting.webp" alt="家长会课件场景参考"/></div>}
     {!!s.projects.length&&<><div className="cp-library-toolbar"><h2 className="cp-section-title">我的商品 <small>{filteredProjects.length}/{s.projects.length} 个</small></h2><label className="cp-library-search"><Search size={16}/><input aria-label="搜索商品" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索标题、年级或品类"/></label></div><div className="cp-project-grid">{visibleProjects.map((item,index)=>{
@@ -85,8 +118,8 @@ export default function ProductProduction(props:CourseProps){
       const cover=item.pages.find(x=>x.image_id)?.image_id||item.master_id;
       return <article className="cp-project-card" key={item.id}>
         <button className="cp-project-main" onClick={()=>props.onSelect(item.id)}>
-          {cover?<img src={imageUrl(cover,480)} alt={title} loading={index<3?'eager':'lazy'} decoding="async" fetchPriority={index===0?'high':'auto'} width={480} height={270}/>:<span className="cp-project-placeholder"><Layers size={34}/><span>页纲创作中</span></span>}
-          <span className="cp-project-copy"><strong>{title}</strong><small>{item.pages.filter(x=>x.image_id).length}/{item.pages.length||item.brief.page_count} 页 · {dateTime(item.updated_at)}</small><span>{ready?'查看商品':steps[stage(item)]}<ArrowRight size={13}/></span></span>
+          {cover?<img src={imageUrl(cover,480)} alt={title} loading={index<3?'eager':'lazy'} decoding="async" fetchPriority={index===0?'high':'auto'} width={480} height={270}/>:<span className="cp-project-placeholder">{item.courseware_source?<FileText size={34}/>:<Layers size={34}/>}<span>{item.courseware_source?'已上传课件':'页纲创作中'}</span></span>}
+          <span className="cp-project-copy"><strong>{title}</strong><small>{item.courseware_source?item.pages.length:`${item.pages.filter(x=>x.image_id).length}/${item.pages.length||item.brief.page_count}`} 页 · {dateTime(item.updated_at)}</small><span>{item.courseware_source?'配套 Word':ready?'查看商品':steps[stage(item)]}<ArrowRight size={13}/></span></span>
         </button>
         <div className="cp-project-actions">
           {ready&&<button className="cp-note-action" onClick={()=>props.onNext(item.id)}><NotebookPen size={15}/>{item.note_count?`管理笔记（${item.note_count}）`:'创建笔记'}</button>}
@@ -95,13 +128,16 @@ export default function ProductProduction(props:CourseProps){
       </article>;
     })}</div>{!filteredProjects.length&&<div className="cp-panel cp-empty"><Search size={34}/><h3>没有找到相关商品</h3><p>换一个标题、年级或品类关键词试试。</p></div>}{pageCount>1&&<nav className="cp-pagination" aria-label="商品列表分页"><button disabled={safePage===1} onClick={()=>setListPage(page=>Math.max(1,page-1))}>上一页</button><span>第 {safePage} / {pageCount} 页</span><button disabled={safePage===pageCount} onClick={()=>setListPage(page=>Math.min(pageCount,page+1))}>下一页</button></nav>}</>}
   </section>;
+  const delivery=<ProductDelivery key={p.id} project={p} disabled={locked} error={s.error} onDownload={downloadProduct} onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)} onPreview={setPreview} onReview={()=>setTab(2)}/>;
   return <section className="course-studio"><div className="cp-page-title"><div><button className="cp-back" onClick={()=>void backToProjects()}><ArrowLeft size={14}/>全部制作项目</button><h1>{p.brief.title||'新建商品'}</h1></div>{s.dirty&&<div className="cp-actions"><span className="cp-save-state">有未保存修改</span><button disabled={locked} onClick={()=>void save()}>保存</button></div>}</div>
-    <nav className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label} className={tab===i?'current':''} onClick={()=>setTab(i)}><i>{i<stage(p)?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>
+    {!p.courseware_source&&<nav className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label} className={tab===i?'current':''} onClick={()=>setTab(i)}><i>{i<stage(p)?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>}
     <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p className="cp-error" role="alert">{s.error}</p>}
+    {p.courseware_source?delivery:<>
     {tab===0&&<OutlineWorkspace key={p.id} project={p} disabled={locked} importText={outlineText} onImportText={setOutlineText} onBrief={brief=>s.edit({...p,brief})} onEdit={editPage} onReference={file=>void reference(file)} onImportFile={file=>void importOutlineFile(file)} onImport={()=>void applyOutline(outlineText)} onTemplate={downloadOutlineTemplate} onGenerate={()=>void regenerateOutline()} onConfirm={async()=>{if(await save({outline_confirmed:true}))setTab(1);}}/>}
-    {tab===1&&<ProductStyle key={p.id} project={p} disabled={locked} onStyle={style=>s.edit({...p,style,master_confirmed:false})} onUpload={(file,kind)=>void upload(file,kind)} onGenerate={()=>void start('master')} onConfirm={()=>void confirmStyle()} onPreview={setPreview}/>}
-    {tab===2&&<PageProduction key={p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())setTab(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview}/>}
-    {tab===3&&<ProductDelivery key={p.id} project={p} disabled={locked} error={s.error} onDownload={downloadProduct} onWord={downloadWord} onGenerate={kind=>void start(kind)} onCopy={(value,label)=>void copyContent(value,label)} onPreview={setPreview} onReview={()=>setTab(2)}/>}
+    {tab===1&&<ProductStyle key={p.id} project={p} disabled={locked} onStyle={style=>s.edit({...p,style,master_confirmed:false,master_id:p.production_template==='class_meeting'&&style!==p.style?'':p.master_id})} onUpload={(file,kind)=>void upload(file,kind)} onGenerate={()=>void start('master')} onSuggest={()=>void start('style_options')} onConfirm={()=>void confirmStyle()} onPreview={setPreview}/>}
+    {tab===2&&<PageProduction key={p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())setTab(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview} promptBusy={downloadingPrompt} onDownloadPrompt={kind=>void downloadPrompt(kind)}/>}
+    {tab===3&&delivery}
     {preview&&<div className="cp-lightbox" role="dialog" aria-label="页面大图" aria-modal="true" onClick={()=>setPreview('')}><button autoFocus onClick={()=>setPreview('')} onKeyDown={e=>{if(e.key==='Escape')setPreview('');}}>关闭</button><img src={preview} alt="页面完整预览"/></div>}
+    </>}
   </section>;
 }
