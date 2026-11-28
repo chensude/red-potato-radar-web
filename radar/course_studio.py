@@ -134,6 +134,10 @@ def image_body(prompt, size, refs):
     return body
 
 
+def confirmed_visuals(project):
+    return project['master_confirmed'] or any(page.get('image_id') for page in project['pages'])
+
+
 def pages_valid(pages, count=None):
     if not isinstance(pages,list) or not 1<=len(pages)<=40 or (count and len(pages)!=count):
         raise ValueError('页纲数量不符；请检查页数后再生成')
@@ -225,6 +229,7 @@ class CourseStudio:
                 'message':row['job_message'],'updated_at':row['job_updated_at']}
             summary={k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','job')}
             if p.get('courseware_source'): summary['courseware_source']=p['courseware_source']
+            if p.get('style_parent_id'): summary['style_parent_id']=p['style_parent_id']
             summary['pages']=[{
                 'number':page.get('number',index+1),'title':'','body':'',
                 'scene':'1' if page.get('scene') else '',
@@ -357,6 +362,7 @@ class CourseStudio:
             if p.get('courseware_source'): raise ValueError('上传课件项目仅用于生成配套 Word')
             if p['job'] and p['job']['status'] in BLOCKING: raise PublishError(409,'请先处理未完成的制作任务，再编辑项目')
             if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新后重试')
+            keep_original = confirmed_visuals(p)
             if 'brief' in b:
                 brief=b['brief']
                 if not isinstance(brief,dict): raise ValueError('制作简报格式不正确')
@@ -391,6 +397,7 @@ class CourseStudio:
                     changed |= key!='keywords' and value!=p.get(key,'')
                     p[key]=value
             if changed:
+                if keep_original: raise PublishError(409,'已确认的画风和页面仍在，请刷新后另存为新画风')
                 p['master_confirmed']=False
                 if class_meeting:
                     p['master_id']=''
@@ -404,6 +411,29 @@ class CourseStudio:
             if 'notes' in b:
                 p['notes']=self.validate_notes(b['notes'],p,strict=False)
             return self.write(p)
+
+    def copy_style(self,b):
+        with self.lock:
+            original=self.get(b.get('id'))
+            if original.get('courseware_source'): raise ValueError('上传课件项目仅用于生成配套 Word')
+            if original['version']!=b.get('version'): raise PublishError(409,'项目已更新，请刷新后重试')
+            if original['job'] and original['job']['status'] in BLOCKING:
+                raise PublishError(409,'请先处理未完成的制作任务，再试新画风')
+            pid=uid()
+            data={key:original[key] for key in ('brief','outline_confirmed','production_template','companions') if key in original}
+            data.update(style_parent_id=original['id'],style=field(b,'style',3000),visual_guide=field(b,'visual_guide',1500),
+                        pages=[dict(number=page['number'],title=page['title'],body=page['body'],scene='',composition='') for page in original['pages']],
+                        master_id='',master_confirmed=False,reference_id='',notes=[],note_images=[],keywords='')
+            with self.db.connect() as conn:
+                conn.execute('INSERT INTO course_projects VALUES(?,?,1,?)',(pid,dump(data),stamp()))
+                if original.get('reference_id'):
+                    aid=uid()
+                    copied=conn.execute('INSERT INTO course_assets(id,project_id,data,mime) SELECT ?,?,data,mime FROM course_assets WHERE id=? AND project_id=?',
+                                        (aid,pid,original['reference_id'],original['id']))
+                    if copied.rowcount:
+                        data['reference_id']=aid
+                        conn.execute('UPDATE course_projects SET data=? WHERE id=?',(dump(data),pid))
+            return self.get(pid)
 
     def asset(self,aid,pid=None):
         row=self.db.rows('SELECT * FROM course_assets WHERE id=?'+(' AND project_id=?' if pid else ''),(aid,pid) if pid else (aid,))
@@ -448,6 +478,8 @@ class CourseStudio:
             raw=media.decode(b.get('data'))
             key=b.get('kind')
             if key not in ('reference_id','master_id','background_id'): raise ValueError('不支持的图片用途')
+            if key=='master_id' and confirmed_visuals(p):
+                raise PublishError(409,'原版画面仍在，请刷新后另存新版再上传主画面')
             aid=self.add_asset(p['id'],raw);p[key]=aid
             if key=='master_id':
                 p['master_confirmed']=False
@@ -506,6 +538,7 @@ class CourseStudio:
             if kind=='pages' and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先生成并检查一张样张')
             if kind in ('packaging','notes','note_background') and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先制作实际商品页面')
             if kind=='master' and not p.get('style'): raise ValueError('请先填写风格方向')
+            if kind=='master' and confirmed_visuals(p): raise PublishError(409,'原版画面仍在，请刷新后另存新版再生成主画面')
             index=b.get('index',0)
             if type(index)!=int or not 0<=index<max(1,len(p['pages'])): raise ValueError('页面编号不正确')
             adjustment=field(b,'adjustment',1000) if kind=='page_design' else ''
@@ -1016,7 +1049,7 @@ def route(store,user,method,path,q,b,env=None):
         if path=='/api/production/download':
             result=store.export(b,binary=True)
             return 200,result['data'],[('Content-Type',result['mime']),('Content-Disposition',"attachment; filename*=UTF-8''"+quote(result['filename'])),('Cache-Control','no-store')]
-        handlers={'save':store.save,'upload':store.upload,'reference':store.reference,'import-courseware':store.import_courseware,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export,
+        handlers={'save':store.save,'copy-style':store.copy_style,'upload':store.upload,'reference':store.reference,'import-courseware':store.import_courseware,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export,
                   'delete-project':store.delete_project,'delete-note':store.delete_note}
         action=path.rsplit('/',1)[-1]
         if action in handlers: return 200,handlers[action](b),[]

@@ -10,33 +10,35 @@ function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:
 function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
-  const states=[],calls=[];let cursor=0,reportProgress;
-  if(catalog)states[1]=catalog;
+  const states=[],refs=[],calls=[];let cursor=0,refIndex=0,reportProgress;
+  if(catalog)states[0]=catalog;
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
-    useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:()=>({current:null}),
+    useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial});},
     Modal:'Modal',DownloadStatus:'DownloadStatus',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
-  const render=()=>{cursor=0;return context[name]({project,disabled,
+  const render=()=>{cursor=0;refIndex=0;return context[name]({project,disabled,
     onStyle:(value,guide)=>{calls.push(['style',value]);project.style=value;if(guide)project.visual_guide=guide;},onVisualGuide:value=>{project.visual_guide=value;calls.push(['guide',value]);},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
     onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
   return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
 
-test('style reference and direct master upload are separate modes and target different asset fields',()=>{
+test('one upload entry lets you select either a style reference or a finished master',()=>{
   const ui=mount('ProductStyle');
+  assert.equal(ui.nodes().filter(node=>node.type==='input'&&node.props.type==='file').length,0);
+  const choose=label=>ui.nodes().find(node=>node.type==='button'&&text(node).startsWith(label)).props.onClick();
+  ui.button('上传图片').props.onClick();
   assert.equal(ui.nodes().filter(node=>node.type==='input'&&node.props.type==='file').length,1);
   const file={name:'reference.png'};
-  ui.nodes().find(node=>node.props['aria-label']==='选择画风参考图').props.onChange({target:{files:[file],value:'x'}});
-  ui.button('上传主画面').props.onClick();
-  assert.equal(ui.nodes().filter(node=>node.type==='textarea').length,0);
-  assert.equal(ui.nodes().filter(node=>node.type==='input'&&node.props.type==='file').length,1);
-  ui.nodes().find(node=>node.props['aria-label']==='选择主画面图片').props.onChange({target:{files:[file],value:'x'}});
+  choose('作为 AI 画风参考');
+  ui.nodes().find(node=>node.props['aria-label']==='选择图片').props.onChange({target:{files:[file],value:'x'}});
+  ui.button('上传图片').props.onClick();
+  choose('直接用作主画面');
+  ui.nodes().find(node=>node.props['aria-label']==='选择图片').props.onChange({target:{files:[file],value:'x'}});
   assert.deepEqual(ui.calls,[['upload',file,'reference_id'],['upload',file,'master_id']]);
   assert.equal(ui.calls.some(call=>call[0]==='generate'),false);
-  assert.equal(ui.nodes().filter(node=>node.type==='button'&&text(node)==='重新生成主画面').length,0);
-  ui.button('AI 生成').props.onClick();ui.button('清爽纸艺 · 蓝白校园').props.onClick();
+  ui.button('清爽纸艺 · 蓝白校园').props.onClick();
   assert.equal(ui.nodes().find(node=>node.type==='textarea').props.value,'清爽纸艺 · 蓝白校园');
   ui.button('重新生成主画面').props.onClick();
   assert.equal(ui.calls.at(-1)[0],'generate');

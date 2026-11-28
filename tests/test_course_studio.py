@@ -217,12 +217,37 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(sent,page_image_prompt(self.p,self.p['pages'][0]))
         self.assertIn(option['visual_guide'],sent)
         self.assertIn(sent.replace('\n','\r\n'),slides)
-        save(visual_guide='小雨穿蓝色毛衣，统一墨绿标题')
-        self.assertFalse(self.p['master_id'])
-        self.assertFalse(self.p['master_confirmed'])
-        self.assertFalse(any(page.get('image_id') or page['scene'] for page in self.p['pages']))
+        old=self.p
+        with self.assertRaises(PublishError):
+            save(visual_guide='小雨穿蓝色毛衣，统一墨绿标题')
+        self.assertEqual(self.s.get(old['id']),old)
+        self.assertIsNotNone(old['pages'][0].get('image_id'))
         with patch.object(self.s,'launch'):
             self.assertEqual(start('companions')['job']['data']['template'],'class_meeting')
+
+    def test_saved_class_meeting_can_copy_style_without_changing_original_pages_or_word(self):
+        self.finished()
+        reference=self.s.add_asset(self.p['id'],png())
+        self.p=self.s.write(dict(self.p,production_template='class_meeting',reference_id=reference,
+                                 companions={'lesson_plan':'原教案','script':'原讲稿','template':'class_meeting'}))
+        original=self.p
+        params={'id':original['id'],'version':original['version']}
+        with self.assertRaises(PublishError):
+            self.s.save(dict(params,style='新的立体书'))
+        with self.assertRaises(PublishError):
+            self.s.start(dict(params,kind='master'))
+        with self.assertRaises(PublishError):
+            self.s.upload(dict(params,kind='master_id',data=base64.b64encode(png()).decode()))
+        variant=self.s.copy_style(dict(params,style='新的立体书',visual_guide='衣服统一蓝色'))
+        self.assertEqual(self.s.get(original['id']),original)
+        self.assertEqual(variant['style_parent_id'],original['id'])
+        self.assertEqual(variant['companions'],original['companions'])
+        self.assertEqual([page['body'] for page in variant['pages']],[page['body'] for page in original['pages']])
+        self.assertFalse(variant['master_id'])
+        self.assertTrue(variant['outline_confirmed'])
+        self.assertTrue(all(not page.get('image_id') and not page['scene'] for page in variant['pages']))
+        self.assertNotEqual(variant['reference_id'],reference)
+        self.assertEqual(self.s.asset(variant['reference_id'],variant['id'])['data'],self.s.asset(reference,original['id'])['data'])
     def test_class_meeting_master_automatically_saves_empty_visual_guide_once(self):
         self.p=self.s.save({'production_template':'class_meeting'})
         self.brief()

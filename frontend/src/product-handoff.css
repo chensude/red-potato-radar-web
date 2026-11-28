@@ -1,29 +1,22 @@
 .cp-style-workspace,.cp-delivery-workspace{display:grid;grid-template-columns:minmax(290px,.85fr) minmax(0,1.35fr);gap:22px;align-items:start}
 .cp-delivery-workspace{align-items:stretch}.cp-delivery-overview{display:flex;flex-direction:column}.course-studio .cp-delivery-overview .cp-delivery-download{margin-top:auto}
-.cp-style-workspace{align-items:stretch}.cp-style-controls,.cp-style-result{display:flex;flex-direction:column}.cp-style-controls>div:not(.cp-handoff-switch){display:flex;flex-direction:column;flex:1}.course-studio .cp-style-controls .cp-style-generate{margin-top:auto}.course-studio .cp-style-result footer{margin:auto 0 0;padding:18px 0 0;width:auto;max-width:none;flex-shrink:0}
+.cp-style-workspace{align-items:stretch}.cp-style-controls,.cp-style-result{display:flex;flex-direction:column}.cp-style-controls>div{display:flex;flex-direction:column;flex:1}.course-studio .cp-style-controls .cp-style-generate{margin-top:auto}.course-studio .cp-style-result footer{margin:auto 0 0;padding:18px 0 0;width:auto;max-width:none;flex-shrink:0}
 .cp-handoff-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
 .cp-handoff-panel-heading>small{font-size:11px}
-.course-studio .cp-handoff-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:#f3f5f8;border-radius:10px;margin:20px 0}
-.course-studio .cp-handoff-switch button{border:1px solid transparent;background:transparent;color:#7c8798;padding:10px 8px;font-size:13px}
-.course-studio .cp-handoff-switch button[aria-pressed=true]{background:#fff;border-color:#e9eaf0;color:#d92450;box-shadow:0 2px 5px #18233408}
 .cp-style-controls textarea{font-size:13px;line-height:1.8;max-height:240px}
 .cp-style-presets{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0 22px}
 .course-studio .cp-style-presets button{font-size:11px;padding:7px 9px;color:#6a778b;background:#fafbfc}
 .course-studio .cp-style-presets button[aria-pressed=true]{color:#d92450;border-color:#ffd1de;background:#fff5f8}
 .cp-style-reference{display:flex;align-items:center;gap:11px;padding:13px 0;border-top:1px solid var(--cp-border);border-bottom:1px solid var(--cp-border);margin:18px 0}
-.cp-style-reference>div{flex:1;min-width:0}
-.cp-style-reference strong{display:block;font-size:12px;font-weight:500}
-.cp-style-reference strong small{font-size:10px;margin-left:5px;color:#9ba5b4}
-.cp-style-reference>div>span{display:block;font-size:10px;color:#8b96a6;margin-top:5px;line-height:1.6}
-.cp-style-reference-icon{width:45px;height:45px;display:grid;place-items:center;border-radius:8px;background:#f5f7fa;color:#9aa7b7}
-.course-studio .cp-style-reference>button{padding:6px 10px;font-size:12px}
+.cp-style-reference>div{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.course-studio .cp-style-reference>div>button{padding:6px 10px;font-size:12px}
 .course-studio .cp-style-reference .cp-style-reference-image{width:64px;padding:0;border:0;background:#f4f5f7;overflow:hidden;flex-shrink:0}
 .cp-style-reference-image img{width:64px;height:45px;object-fit:cover;display:block}
 .course-studio .cp-style-generate{width:100%;margin-top:4px}
-.course-studio .cp-style-upload-target{display:flex;flex-direction:column;gap:14px;padding:35px 20px;width:100%;min-height:280px;background:#fafbfc;border:1px dashed #d9dfe8;color:#8996a8}
-.cp-style-upload-target strong{font-size:14px;color:#435269}
-.cp-style-upload-target>span{font-size:12px}
-.cp-style-upload-target>small{font-size:10px}
+.cp-style-draft{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.course-studio .cp-style-draft button{padding:5px 8px;font-size:12px}
+.cp-style-upload-choices{display:grid;gap:10px}
+.course-studio .cp-style-upload-choices button{flex-direction:column;align-items:flex-start;text-align:left}
 .course-studio .cp-style-preview{padding:0;display:block;width:100%;border:0;overflow:hidden;border-radius:10px;background:#f5f6f8}
 .cp-style-preview img{display:block;width:100%;height:auto;max-height:480px;aspect-ratio:16/9;object-fit:contain}
 .cp-style-result footer{display:flex;justify-content:flex-end;border-top:1px solid var(--cp-border);margin-top:20px;padding-top:18px}
