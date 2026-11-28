@@ -189,13 +189,13 @@ def companion_docx(companions, kind, title):
 
 
 def course_companion_docx(title, text, lesson):
-    def paragraph(line, size=22, before=0, after=80, bold=False, center=False, keep_next=False):
+    def paragraph(line, size=22, before=0, after=65, bold=False, center=False, keep_next=False):
         line=escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]', '', line))
         alignment='<w:jc w:val="center"/>' if center else ''
         keep='<w:keepNext/>' if keep_next else ''
         emphasis='<w:b/>' if bold else ''
         return (
-            f'<w:p><w:pPr>{keep}<w:spacing w:before="{before}" w:after="{after}" w:line="290" w:lineRule="auto"/>'
+            f'<w:p><w:pPr>{keep}<w:spacing w:before="{before}" w:after="{after}" w:line="280" w:lineRule="auto"/>'
             f'{alignment}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="宋体"/>{emphasis}'
             f'<w:sz w:val="{size}"/></w:rPr><w:t xml:space="preserve">{line}</w:t></w:r></w:p>'
         )
