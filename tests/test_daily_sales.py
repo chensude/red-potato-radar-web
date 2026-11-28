@@ -60,6 +60,26 @@ class DailySalesTest(unittest.TestCase):
         rows = analytics.prepare(self.db.rows('SELECT * FROM snapshots WHERE product_id=?', (PID,)))
         return analytics.metrics(rows, at or self.current, analytics.calibration_map(self.db, PID))
 
+    def test_monitor_week_matches_daily_chart_even_when_baselines_are_delayed(self):
+        pid = 'b' * 24
+        self.db.add_pending(pid)
+        sales = [50, 79, 67, 77, 64, 74]
+        sold = 1
+        for offset, increment in zip(range(6, 0, -1), sales):
+            at = self.mid - timedelta(days=offset)
+            self.db.save_sample(pid, {'title': '趋势商品', 'sold': sold, 'price': 8}, stamp(at),
+                                'test', kind='formal', observed_at=stamp(at + timedelta(minutes=5)))
+            sold += increment
+        self.add(sold, self.mid, pid)
+        self.add(sold + 27, self.current, pid)
+        with patch('radar.analytics.now', return_value=self.current):
+            product = next(p for p in analytics.products(self.db) if p['id'] == pid)
+            chart = analytics.series(self.db, pid=pid, days=7)['points']
+        self.assertEqual(product['week_points'], chart)
+        self.assertEqual([point['sales'] for point in chart], sales + [27])
+        self.assertEqual(product['complete_days'], 0)
+        self.assertIsNone(product['avg7'])
+
     def test_thirteen_to_three_and_scores_update_without_rewriting_samples(self):
         before = self.db.rows('SELECT * FROM snapshots ORDER BY captured_at')
         self.assertEqual(self.metric()['today'], 13)

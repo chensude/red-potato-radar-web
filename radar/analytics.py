@@ -14,12 +14,16 @@ def selection_scores(sold, today, price):
     return {"hot_score": round(sold / today, 4), "value_score": round(value, 4) if value is not None else None}
 
 
-def recent_trend(rows, midnight, current, calibrations=None):
+def recent_trend(rows, midnight, current, today, calibrations=None):
     days = []
+    week_points = []
     for offset in range(7, 0, -1):
         start = midnight - timedelta(days=offset)
         delta = day_delta(rows, start, current, calibrations)
-        trustworthy = not delta['partial'] and not delta_evidence(rows, delta)['suspect']
+        suspect = delta_evidence(rows, delta)['suspect']
+        if offset < 7:
+            week_points.append(series_point(start, [{**delta, 'suspect': suspect}]))
+        trustworthy = not delta['partial'] and not suspect
         manual = bool(delta.get('calibration'))
         days.append({"date": start.date().isoformat(), "sales": delta["sales"] if trustworthy or manual else None, 'manual': manual})
     values = [None if day['manual'] else day["sales"] for day in days]
@@ -41,7 +45,8 @@ def recent_trend(rows, midnight, current, calibrations=None):
         else:
             direction = 'starting' if recent > 0 else 'steady'
             rate = 0 if recent == 0 else None
-    return {"recent_days": days, "avg3": recent, "avg7": average(values),
+    week_points.append(series_point(midnight, [today]))
+    return {"recent_days": days, "week_points": week_points, "avg3": recent, "avg7": average(values),
             "growth_days": growth_days, "trend": direction, "growth_rate": rate,
             "complete_days": sum(v is not None for v in values)}
 
@@ -90,7 +95,7 @@ def delta_evidence(rows, delta):
     calibration = delta.get('calibration')
     base = next((row for row in rows if row['captured_at'] == delta['from']), None)
     end = next((row for row in rows if row['captured_at'] == delta['to']), None)
-    selected = [row for row in rows if base and end and base['dt'] <= row['dt'] <= end['dt']]
+    selected = [row for row in rows if base['dt'] <= row['dt'] <= end['dt']] if base and end else []
     regression = any(row.get('raw_sold') is not None and row['raw_sold'] < row['sold'] for row in selected)
     recovered = bool(regression and end and end.get('raw_sold') is not None and end['raw_sold'] >= end['sold'])
     delayed = False
@@ -162,7 +167,8 @@ def metrics(rows, current=None, calibrations=None):
             **scores, 'today_basis': basis, 'today_suspect': basis['suspect'], 'today_manual': basis['manual'],
             'today_recovered': basis['raw_recovered'] and not basis['delayed_baseline'],
             'raw_sold': latest.get('raw_sold'),
-            "score_partial": today['partial'] or basis['suspect'], **recent_trend(rows, midnight, current, calibrations)}
+            "score_partial": today['partial'] or basis['suspect'],
+            **recent_trend(rows, midnight, current, {**today, 'suspect': basis['suspect']}, calibrations)}
 
 
 def products(db, keyword="", state="active", shop=None):
@@ -194,8 +200,9 @@ def products(db, keyword="", state="active", shop=None):
         for item in db.rows(f'SELECT * FROM sales_calibrations WHERE product_id IN ({marks})',batch):
             calibrations[item['product_id']][item['day']] = item
     result = []
+    current = now()
     for p in selected:
-        p.update(metrics(prepare(histories[p["id"]]), calibrations=calibrations[p['id']]))
+        p.update(metrics(prepare(histories[p["id"]]), current, calibrations[p['id']]))
         p["status"] = "已下架" if p["delisted_at"] else "超上限" if p.get("excluded_reason") else "异常" if p["last_error"] else "正常" if p["sold"] is not None else "待采集"
         result.append(p)
     return sorted(result, key=lambda p: (p["today"] is not None, p["today"] or 0), reverse=True)
@@ -204,6 +211,14 @@ def products(db, keyword="", state="active", shop=None):
 def sum_known(values):
     vals = list(values)
     return sum(vals) if vals and all(v is not None for v in vals) else None
+
+
+def series_point(start, entries):
+    return {"time": stamp(start), "sales": sum_known(e["sales"] for e in entries),
+            "amount": sum_known(e["amount"] for e in entries), "partial": any(e["partial"] for e in entries),
+            "manual": any(bool(e.get("calibration")) for e in entries),
+            "suspect": any(e.get("suspect", False) for e in entries),
+            "coverage": sum(e["sales"] is not None for e in entries), "total": len(entries)}
 
 
 def shops(db):
@@ -239,11 +254,14 @@ def series(db, pid=None, shop=None, day=None, days=7):
         slots = [(end - timedelta(days=n), end - timedelta(days=n-1)) for n in reversed(range(days))]
     points = []
     for a, b in slots:
-        entries = [difference(exact(rs, a), exact(rs, b)) if day else day_delta(rs, a, current, calibrations[item]) for item,rs in histories.items()]
-        points.append({"time": stamp(a), "sales": sum_known(e["sales"] for e in entries),
-                       "amount": sum_known(e["amount"] for e in entries), "partial": any(e["partial"] for e in entries),
-                       "manual": any(bool(e.get('calibration')) for e in entries),
-                       "coverage": sum(e["sales"] is not None for e in entries), "total": len(entries)})
+        if day:
+            entries = [difference(exact(rs, a), exact(rs, b)) for rs in histories.values()]
+        else:
+            entries = []
+            for item, rows in histories.items():
+                delta = day_delta(rows, a, current, calibrations[item])
+                entries.append({**delta, 'suspect': delta_evidence(rows, delta)['suspect']})
+        points.append(series_point(a, entries))
     return {"points": points, "methodology": METHODOLOGY, "data_time": stamp(), "product_count": len(ids)}
 
 

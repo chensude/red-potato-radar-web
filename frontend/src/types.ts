@@ -12,6 +12,7 @@ export interface Product {
   avg3: number | null; avg7: number | null; growth_days: number | null;
   trend: 'rising'|'falling'|'steady'|'starting'|'insufficient'; growth_rate: number | null;
   complete_days: number; recent_days: {date:string;sales:number|null;manual?:boolean}[];
+  week_points?: Point[];
   research_status: 'observing'|'testing'|'producing'|'archived'; research_note: string;
   is_focus: number; research_updated_at: string | null;
 }
@@ -28,7 +29,7 @@ export interface SalesAuditData {
   records:{captured_at:string;observed_at:string|null;raw_sold:number|null;sold:number;method:string|null;kind:string|null}[];
 }
 export interface Shop { id: string; name: string; count: number; today: number | null; hour: number | null; sold: number | null; partial: boolean }
-export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; manual?:boolean; coverage: number; total: number }
+export interface Point { time: string; sales: number | null; amount: number | null; partial: boolean; manual?:boolean; suspect?:boolean; coverage: number; total: number }
 export interface Series { points: Point[]; methodology: string; data_time: string; product_count: number }
 export interface PreviewRecord {
   input: string; id: string | null; state: string; error?: string; method?: string;
