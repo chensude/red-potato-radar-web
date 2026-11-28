@@ -248,16 +248,16 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
           })}
         </div>
         {draft&&selected&&play===undefined&&<fieldset disabled={!!busy}>
-          {currentText?<><label>文字<textarea value={currentText.text} maxLength={300} rows={2} onChange={event=>editText({text:event.target.value})}/></label>
+          {currentText?<><label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2} onChange={event=>editText({text:event.target.value})}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))})}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onChange={event=>editText({color:event.target.value.slice(1)})}/></label></div>
-            <label>字体<select value={currentText.font??'default'} onChange={event=>editText({font:event.target.value as CourseFont})}>
+            <label>字体<select aria-label="字体" value={currentText.font??'default'} onChange={event=>editText({font:event.target.value as CourseFont})}>
               {Object.entries(courseFonts).map(([key,font])=><option key={key} value={key}>{font.label}</option>)}
             </select></label>
             <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>应用到本页文字</button>
             {'file' in currentFont&&<a href={'/course-fonts/'+currentFont.file} download>下载字体</a>}</>:
             <button type="button" onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>撤销提取这个主体</button>}
-          <label>出现时机<select value={animationIndex<0?'opening':String(animationIndex)} disabled={!!currentText&&!currentText.text.trim()}
+          <label>出现时机<select aria-label="出现时机" value={animationIndex<0?'opening':String(animationIndex)} disabled={!!currentText&&!currentText.text.trim()}
             onChange={event=>animate(selected,event.target.value)}>
             <option value="opening">开场显示</option>
             {steps.map((_,i)=><option key={i} value={i}>第 {i+1} 次点击</option>)}
