@@ -88,3 +88,5 @@
 .cp-word-controls select:focus-visible{outline:2px solid #ff9bb4;outline-offset:2px}
 @media(max-width:600px){.cp-delivery-tabs{gap:22px;padding:0 17px}.cp-delivery-pane{padding:18px 17px}.cp-delivery-content>.cp-handoff-panel-heading{padding:19px 17px 0}.cp-delivery-pane-heading{gap:8px}.course-studio .cp-handoff-regenerate{font-size:10px}.cp-document-preview{height:300px;padding:15px;font-size:12px}.cp-listing-preview{height:350px}.cp-handoff-empty{height:330px}.cp-style-result footer .cp-primary{width:100%}.cp-delivery-manifest li{gap:9px}.cp-style-upload-target>span{line-height:1.7}}
 .cp-style-controls select{width:100%;padding:10px 11px;border:1px solid #dce2eb;border-radius:8px;background:#fff;color:#26344b;font:inherit}
+.course-studio .cp-style-controls label:focus-within{outline:none}
+.course-studio .cp-style-controls select:focus,.course-studio .cp-style-controls textarea:focus{outline:2px solid #ffe1e9;outline-offset:0;border-color:#f887a2}

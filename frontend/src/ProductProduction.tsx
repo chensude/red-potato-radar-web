@@ -65,7 +65,9 @@ export default function ProductProduction(props:CourseProps){
     if(s.dirty){const saved=await save();if(!saved)return false;current=saved;}
     if(['master','sample','pages'].includes(kind)){
       const count=kind==='pages'?current.pages.filter(x=>!x.image_id).length:1;
-      if(!await confirmAction(`将生成 ${count} 张图片，此操作会产生图片生成费用。`,{title:'确认生成图片？',confirmLabel:'开始生成',tone:'warning'}))return false;
+      const autoGuide=kind==='master'&&current.production_template==='class_meeting'&&!current.visual_guide?.trim();
+      const message=autoGuide?'将先生成全套画面设定，再生成 1 张主画面，按文字及图片服务计费。':`将生成 ${count} 张图片，此操作会产生图片生成费用。`;
+      if(!await confirmAction(message,{title:'确认生成图片？',confirmLabel:'开始生成',tone:'warning'}))return false;
     }
     return !!await s.action('start',{id:current.id,version:current.version,kind,index,adjustment,template});
   }

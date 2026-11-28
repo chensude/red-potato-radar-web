@@ -21,8 +21,8 @@ export default function ProductStyle({project:p,disabled,onStyle,onVisualGuide,o
       .catch(()=>{if(!controller.signal.aborted)setCatalogMessage('风格库读取失败，可手动填写风格描述。');});
     return ()=>controller.abort();
   },[classMeeting]);
-  const guide=classMeeting&&<label>全套画面设定 <small>固定角色、场景和配色</small>
-    <textarea rows={3} maxLength={1500} value={p.visual_guide??''} disabled={disabled} placeholder="例如：冬日小学教室；小雨是黑色双辫、穿红色毛衣；小宇是短发、穿绿色马甲；统一暖白背景和墨绿标题。" onChange={e=>onVisualGuide(e.target.value)}/>
+  const guide=classMeeting&&<label>全套画面设定
+    <textarea rows={3} maxLength={1500} value={p.visual_guide??''} disabled={disabled} placeholder={mode==='generate'?'留空时，生成主画面会自动填写。':'可补充固定角色、服装、场景和配色。'} onChange={e=>onVisualGuide(e.target.value)}/>
   </label>;
   return <div className="cp-style-workspace">
     <section className="cp-panel cp-style-controls"><h2>主画面风格</h2>

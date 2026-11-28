@@ -666,6 +666,17 @@ class CourseStudio:
             if data.get('cancel') and key not in data['tasks']: return
             if key not in data['tasks']:
                 if data.get('submitting') is not None: raise ValueError('上次提交结果未知，请先核对原任务编号')
+                if kind=='master' and p.get('production_template')=='class_meeting' and not p.get('visual_guide'):
+                    self.update_job(j['id'],message='正在拟定全套画面设定')
+                    context={'brief':p['brief'],'style':p['style'],
+                             'pages':[{key:page[key] for key in ('number','title','body')} for page in p['pages']]}
+                    guide=field(client.analyze(prompts.VISUAL_GUIDE,dump(context)),'visual_guide',1500)
+                    if not guide: raise ValueError('全套画面设定未生成，请重试或填写你的设定')
+                    with self.lock:
+                        data=self.job(j['id'])['data']
+                        if data.get('cancel'): return
+                        p['visual_guide']=guide
+                        p=self.write(p)
                 refs=[]
                 aid=None if kind=='note_background' else p.get('reference_id') if index==-1 else p.get('master_id')
                 if aid: refs=[self.upload_provider(client,self.asset(aid,p['id'])['data'])]

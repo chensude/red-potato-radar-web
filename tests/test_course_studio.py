@@ -40,6 +40,8 @@ class Client:
             return {'pages':[{'number':i+1,'title':f'页面{i+1}','body':'这是一项具体的教学任务。'} for i in range(p['brief']['page_count'])]}
         if 'styles 必须恰好有三项' in system:
             return {'styles':[{'name':name,'description':f'{name}，暖光课堂，中文留白','visual_guide':'小雨穿红色毛衣，统一墨绿标题'} for name in ('水彩绘本','纸艺剪纸/纸雕','手绘蜡笔')]}
+        if '"visual_guide":"全套画面设定"' in system:
+            return {'visual_guide':'小雨穿红色毛衣，统一墨绿标题'}
         if '完整主画面' in system:
             return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
         if '4篇不同' in system:
@@ -143,6 +145,20 @@ class CourseTests(unittest.TestCase):
         self.assertFalse(any(page.get('image_id') or page['scene'] for page in self.p['pages']))
         with patch.object(self.s,'launch'):
             self.assertEqual(start('companions')['job']['data']['template'],'class_meeting')
+    def test_class_meeting_master_automatically_saves_empty_visual_guide_once(self):
+        self.p=self.s.save({'production_template':'class_meeting'})
+        self.brief()
+        self.job('outline')
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'pages':self.p['pages'],'outline_confirmed':True,'style':'3D黏土软萌'})
+        with patch.object(Client,'analyze',autospec=True,side_effect=Client.analyze) as analyze, patch.object(Client,'request',autospec=True,side_effect=Client.request) as provider:
+            self.assertEqual(self.job('master')['status'],'done')
+            self.assertEqual(analyze.call_count,1)
+            self.assertIn('3D黏土软萌',analyze.call_args.args[2])
+            sent=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
+            self.assertIn(self.p['visual_guide'],sent)
+            self.assertEqual(self.job('master')['status'],'done')
+            self.assertEqual(analyze.call_count,1)
+        self.assertEqual(self.p['visual_guide'],'小雨穿红色毛衣，统一墨绿标题')
     def test_product_pdf_keeps_page_order_without_optional_companions(self):
         self.finished()
         for page,color in zip(self.p['pages'],['red','blue']):
