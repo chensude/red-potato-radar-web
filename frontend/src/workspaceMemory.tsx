@@ -28,7 +28,7 @@ export function useListScroll(name:string,ready:boolean){
   return ref;
 }
 
-const pages=new Set(['home','opportunities','assets','discovery','keywords','board','collection','content','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers']);
+const pages=new Set(['home','opportunities','assets','discovery','keywords','board','collection','content','pending','accounts','settings','logs','add','shops','failed','delisted','bloggers','editable-pptx']);
 export type WorkspaceRoute={page:string;word?:string;view?:string;opportunity?:string;product?:string;note?:number};
 export function readRoute():WorkspaceRoute{
   const [path,query='']=location.hash.replace(/^#\/?/,'').split('?');

@@ -17,6 +17,7 @@
 .workbench-v2 .workspace-nav-group>button.is-current {background:#ffeef1;color:#ed254c}
 .workbench-v2 .workspace-nav-group>button.is-current svg {color:#ed254c}
 .workbench-v2 .workspace-nav-group>button.is-current i {display:none}
+.workbench-v2 .workspace-nav-group>button[data-section="editable-pptx"] {font-size:14px;gap:9px;padding-inline:12px;white-space:nowrap}
 .workbench-v2 .workspace-sidebar-bottom {padding:14px 17px 16px;border-top:0}
 .workbench-v2 .workspace-settings-entry {font-size:12px;white-space:nowrap}
 .workbench-v2 .workspace-member {border-top:1px solid #eceef3;padding-top:17px}

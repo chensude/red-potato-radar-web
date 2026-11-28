@@ -6,7 +6,6 @@ import { confirmAction } from './ConfirmDialog';
 import { copyText } from './publishingHelpers';
 import { outlineTemplate, parseOutlineMarkdown } from './outlineImport';
 import CourseJobBar from './CourseJobBar';
-import EditablePptx from './EditablePptx';
 import PageProduction from './PageProduction';
 import OutlineWorkspace from './OutlineWorkspace';
 import ProductStyle from './ProductStyle';
@@ -16,10 +15,9 @@ import type { CompanionKind, CompanionTemplate, CourseProject, CourseProps, Prod
 import './course-studio.css';
 const steps=['逐页页纲','主画面风格','制作页面','导出商品'];
 const PAGE_SIZE=9;
-export default function ProductProduction(props:CourseProps){
+export default function ProductProduction(props:CourseProps&{onEditable:(id:string,index?:number)=>void}){
   const s=useCourse(props.initialProductId,props.report),p=s.project;
   const [tab,setTab]=useState(0),[preview,setPreview]=useState(''),[deleting,setDeleting]=useState('');
-  const [editable,setEditable]=useState<{index:number;open:boolean}>();
   const uploadCoursewareInput=useRef<HTMLInputElement>(null);
   const styleAction=useRef(false);
   const [importing,setImporting]=useState(false);
@@ -169,17 +167,15 @@ export default function ProductProduction(props:CourseProps){
       </article>;
     })}</div>{!filteredProjects.length&&<div className="cp-panel cp-empty"><Search size={34}/><h3>没有找到相关商品</h3><p>换一个标题、年级或品类关键词试试。</p></div>}{pageCount>1&&<nav className="cp-pagination" aria-label="商品列表分页"><button disabled={safePage===1} onClick={()=>setListPage(page=>Math.max(1,page-1))}>上一页</button><span>第 {safePage} / {pageCount} 页</span><button disabled={safePage===pageCount} onClick={()=>setListPage(page=>Math.min(pageCount,page+1))}>下一页</button></nav>}</>}
   </section>;
-  const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} disabled={locked} error={s.error} onDownload={downloadProduct} onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)} onPreview={setPreview} onReview={()=>setTab(2)} onEditable={()=>setEditable({index:p.pages.findIndex(page=>!!page.image_id),open:true})}/>;
+  const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} disabled={locked} error={s.error} onDownload={downloadProduct} onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)} onPreview={setPreview} onReview={()=>setTab(2)} onEditable={()=>props.onEditable(p.id)}/>;
   return <section className="course-studio"><div className="cp-page-title"><div><button className="cp-back" onClick={()=>void backToProjects()}><ArrowLeft size={14}/>全部制作项目</button><h1>{p.brief.title||'新建商品'}{p.style_parent_id&&<small>换画风版</small>}</h1></div>{s.dirty&&<div className="cp-actions"><span className="cp-save-state">有未保存修改</span><button disabled={locked} onClick={()=>void save()}>保存</button></div>}</div>
     {!p.courseware_source&&<nav className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label} className={tab===i?'current':''} onClick={()=>setTab(i)}><i>{i<stage(p)?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>}
     <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p className="cp-error" role="alert">{s.error}</p>}
     {p.courseware_source?delivery:<>
     {tab===0&&<OutlineWorkspace key={p.id} project={p} disabled={locked} importText={outlineText} onImportText={setOutlineText} onBrief={brief=>s.edit({...p,brief})} onEdit={editPage} onReference={file=>void reference(file)} onImportFile={file=>void importOutlineFile(file)} onImport={()=>void applyOutline(outlineText)} onTemplate={downloadOutlineTemplate} onGenerate={()=>void regenerateOutline()} onConfirm={async()=>{if(await save({outline_confirmed:true}))setTab(1);}}/>}
     {tab===1&&<ProductStyle key={p.id} project={styleDraft?{...p,...styleDraft}:p} disabled={locked} draft={!!styleDraft} preserveStyle={preserveStyle} onRevert={()=>setStyleDraft(undefined)} onStyle={editStyle} onVisualGuide={value=>editStyle(styleDraft?.style??p.style,value)} onUpload={(file,kind)=>void upload(file,kind)} onGenerate={()=>void generateMaster()} onSuggest={()=>void start('style_options')} onConfirm={()=>void confirmStyle()} onPreview={setPreview}/>}
-    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())setTab(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview} onEditable={index=>setEditable({index,open:true})}/>}
+    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())setTab(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview} onEditable={index=>props.onEditable(p.id,index)}/>}
     {tab===3&&delivery}
-    {editable&&<EditablePptx key={'editable-'+p.id} project={p} initial={editable.index} open={editable.open}
-      onClose={()=>setEditable({...editable,open:false})}/>}
     {preview&&<div className="cp-lightbox" role="dialog" aria-label="页面大图" aria-modal="true" onClick={()=>setPreview('')}><button autoFocus onClick={()=>setPreview('')} onKeyDown={e=>{if(e.key==='Escape')setPreview('');}}>关闭</button><img src={preview} alt="页面完整预览"/></div>}
     </>}
   </section>;
