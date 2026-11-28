@@ -12,7 +12,7 @@ const children=node=>Array.isArray(node)?node.flatMap(children):node&&typeof nod
 function mount(initial){
   let cursor=0,pending=true,tree,props=initial;
   const slots=[],effects=[];
-  const context=vm.createContext({...helpers,FileImage:'FileImage',
+  const context=vm.createContext({...helpers,FileImage:'FileImage',lazy:()=> 'CourseCalendar',
     React:{createElement:(type,props,...nodes)=>({type,props:{...props,children:nodes}}),Fragment:'fragment'},
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return[slots[i],value=>{slots[i]=typeof value==='function'?value(slots[i]):value;pending=true;}];},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))effects.push(()=>{old?.cleanup?.();slots[i]={deps,cleanup:run()};});},

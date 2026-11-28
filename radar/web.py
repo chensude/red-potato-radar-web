@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
-from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery, opportunities, studio, studio_images, course_studio
+from . import accounts, analytics, security, wecom, publishing, profile_links, note_tracking, discovery, opportunities, studio, studio_images, course_studio, course_calendar
 from .timeutil import now, stamp
 
 
@@ -83,7 +83,8 @@ class Application:
         except ValueError: raise HTTPError(400, "无效请求长度")
         path = env.get('PATH_INFO')
         limit = (40 * 1024 * 1024 if path in ('/api/studio/export', '/api/studio/product-import') else
-                 12 * 1024 * 1024 if path in ('/api/note-image-upload', '/api/studio/material-upload', '/api/production/upload', '/api/production/reference', '/api/production/import-courseware') else 256000)
+                 12 * 1024 * 1024 if path in ('/api/note-image-upload', '/api/studio/material-upload', '/api/production/upload', '/api/production/reference', '/api/production/import-courseware') else
+                 3 * 1024 * 1024 if path in ('/api/course-calendar/preview', '/api/course-calendar/import') else 256000)
         if length < 0 or length > limit: raise HTTPError(413, "单次提交过大")
         if env.get("CONTENT_TYPE", "").split(";")[0] != "application/json": raise HTTPError(400, "请使用 JSON 请求")
         try: body = json.loads(env["wsgi.input"].read(length))
@@ -179,6 +180,8 @@ class Application:
         user, token = self.auth(env, write=method == "POST" and path not in ("/api/logout", "/api/password"))
         if path.startswith('/api/production/'):
             return course_studio.route(self.production, user, method, path, q, body, env)
+        if path.startswith('/api/course-calendar/'):
+            return 200, course_calendar.route(self, method, path, body), []
         if path.startswith(('/api/studio/image-', '/api/studio/images/')):
             return studio_images.route(self.studio_images, user, method, path, q, body)
         if path == '/api/studio' or path.startswith('/api/studio/'):

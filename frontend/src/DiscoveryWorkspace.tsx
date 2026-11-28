@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Bookmark, Check, CheckCircle2, ChevronRight, Compass, FileImage, Heart, Layers3, Lightbulb, LoaderCircle, MessageCircle, Package, RefreshCw, Search, Sparkles, Target } from 'lucide-react';
 import { api, dateTime, money, num } from './api';
 import { Modal } from './components';
@@ -9,10 +9,13 @@ import { coverOptions, directionVisual, discoveryCategories, discoverySeeds, inf
 import type { CoverCandidate, DiscoveryCategory, ResearchCoverage } from './discoveryWorkspaceHelpers';
 import './discovery-workspace.css';
 
+const CourseCalendar=lazy(()=>import('./CourseCalendar'));
+
 type Props = {
-  initialOpportunityId?:string;initialKeyword?:string;admin:boolean;
+  initialOpportunityId?:string;initialKeyword?:string;initialCalendar?:boolean;admin:boolean;
   notify:(message:string)=>void;report:(message:string)=>void;
   onOpenResearch:(id:string)=>void;onCreateNote:(id:string)=>void;
+  onCreateCourse:(id:string)=>void;
   onFindProducts:(word:string,id?:string)=>void;onMonitor:()=>void;
 };
 type Direction=Opportunity&{cover?:string|null;cover_candidates?:CoverCandidate[];origin?:string;generated_cover?:string|null;cover_status?:string;cover_task_id?:string};
@@ -62,13 +65,13 @@ function JobProgress({job}:{job:TrackedJob}){
 export default function DiscoveryWorkspace(props:Props){
   const {initialOpportunityId,initialKeyword,admin}=props;
   const [input,setInput]=useState(initialKeyword||''),[category,setCategory]=useState<DiscoveryCategory>('全部方向');
-  const [view,setView]=useState<'directions'|'starters'|'archived'>('directions');
+  const [view,setView]=useState<'directions'|'starters'|'calendar'|'archived'>(props.initialCalendar?'calendar':'directions');
   const [directions,setDirections]=useState<Direction[]>([]),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
   const [detail,setDetail]=useState<Detail|null>(null),[detailLoading,setDetailLoading]=useState(false),[detailError,setDetailError]=useState('');
   const [confirmation,setConfirmation]=useState<Confirmation|null>(null),[busy,setBusy]=useState(false),[job,setJob]=useState<TrackedJob|null>(null);
   const [pendingNavigation,setPendingNavigation]=useState<string|null>(null);
   const [actionError,setActionError]=useState(''),[revision,setRevision]=useState(0),[showAllNotes,setShowAllNotes]=useState(false),[showAllComments,setShowAllComments]=useState(false);
-  const mounted=useRef(true),lock=useRef(false),viewChosen=useRef(false),handledJobs=useRef(new Set<string>()),propsRef=useRef(props);
+  const mounted=useRef(true),lock=useRef(false),viewChosen=useRef(!!props.initialCalendar),handledJobs=useRef(new Set<string>()),propsRef=useRef(props);
   propsRef.current=props;
   // Only the submission must stay on this page. Persisted background jobs are safe to leave.
   usePublishingGuard(false,busy,'研究请求正在提交，请等待完成');
@@ -238,7 +241,8 @@ export default function DiscoveryWorkspace(props:Props){
     <div className="dw-heading"><h1>发现下一个值得做的产品</h1></div>
     <form className="dw-search" onSubmit={event=>{event.preventDefault();askResearch(input);}}><Search size={22}/><input aria-label="产品想法或小红书笔记链接" value={input} maxLength={4096} onChange={event=>setInput(event.target.value)} placeholder="输入产品方向，或粘贴小红书笔记链接"/><button className="dw-primary" disabled={!admin||blocked||!input.trim()}>{blocked?<LoaderCircle className="spin" size={17}/>:<Sparkles size={17}/>}开始研究</button></form>
     {job&&isActiveResearch(job.status)&&<JobProgress job={job}/>} {actionError&&!confirmation&&<p className="dw-error" role="alert">{actionError}</p>}
-    <nav className="dw-view-tabs" aria-label="研究视图">{([['directions','我的研究'],['starters','参考方向'],['archived','暂不考虑']] as const).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} className={view===key?'is-active':''} onClick={()=>{viewChosen.current=true;setView(key);}}>{label}</button>)}</nav>
+    <nav className="dw-view-tabs" aria-label="研究视图">{([['directions','我的研究'],['starters','参考方向'],['calendar','课件日历'],['archived','暂不考虑']] as const).map(([key,label])=><button type="button" key={key} aria-pressed={view===key} className={view===key?'is-active':''} onClick={()=>{viewChosen.current=true;setView(key);}}>{label}</button>)}</nav>
+    {view==='calendar'?<Suspense fallback={<p role="status">正在打开课件日历…</p>}><CourseCalendar admin={admin} researchBusy={blocked} onResearch={word=>{setInput(word);askResearch(word);}} onProduce={props.onCreateCourse} notify={props.notify}/></Suspense>:<>
     <div className="dw-category-tabs" aria-label="方向分类">{discoveryCategories.map(item=><button key={item} className={category===item?'is-active':''} aria-pressed={category===item} onClick={()=>setCategory(item)}>{item}</button>)}</div>
     <section className="dw-panel dw-candidates" aria-label={view==='starters'?'参考方向':view==='archived'?'暂不考虑':'我的研究'}>
       <div className="dw-section-heading"><h2>{view==='starters'?'参考方向':view==='archived'?'暂不考虑':'我的研究'}</h2><span>{view==='starters'?'预设示例 · 尚未验证':visibleDirections.length+' 个方向'}</span></div>
@@ -248,6 +252,6 @@ export default function DiscoveryWorkspace(props:Props){
         <button className="dw-cover-link" onClick={()=>props.onOpenResearch(item.id)} aria-label={'查看 '+item.title+' 的研究'}><Cover src={item.cover} candidates={item.cover_candidates} generated={item.generated_cover} illustration={item.generated_cover||visual.src} illustrationTone={visual.tone} title={item.title}/></button>
         <div className="dw-direction-body"><div className="dw-card-title"><h3>{item.title}</h3><span className="dw-tag">{inferDiscoveryCategory(item.title)}</span></div><p>{item.plan?.audience||item.target_audience||'待确认使用人群'}</p><div className="dw-card-evidence"><BookOpen size={13}/>{item.source_count} 篇来源<span>·</span><MessageCircle size={13}/>{item.evidence_count} 条评论依据</div><div className="dw-card-footer"><span className={'dw-tag '+(item.status==='approved'?'dw-tag-green':'dw-tag-neutral')}>{statusText[item.status]}</span>{admin&&<button className="dw-text-button" disabled={['queued','running','submitting'].includes(item.cover_status||'')} onClick={()=>void generateCover(item)}>{['queued','running','submitting'].includes(item.cover_status||'')?'封面生成中':item.cover_status==='unknown'||item.cover_status==='paused'?'继续封面':item.generated_cover?'换封面':'生成封面'}</button>}<button className="dw-small-button" onClick={()=>props.onOpenResearch(item.id)}>继续研究<ArrowRight size={13}/></button></div></div>
       </article>})}</div>:<div className="dw-state"><Compass size={33}/><h3>{view==='archived'?'暂无记录':category==='全部方向'?'还没有研究记录':'该分类暂无研究'}</h3>{view!=='archived'&&<p>输入产品方向开始，或在「参考方向」里选一个示例。</p>}</div>}
-    </section>{confirmDialog}
+    </section></>}{confirmDialog}
   </div>;
 }

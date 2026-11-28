@@ -1,0 +1,32 @@
+.cc-panel{padding:20px;color:#26344b}
+.cc-heading,.cc-heading>div,.cc-actions,.cc-filters,.cc-row-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.cc-heading{justify-content:space-between;gap:14px;margin-bottom:16px}
+.cc-heading h2{font-size:17px;margin:0}
+.cc-filters{padding:0 0 14px}
+.cc-search{display:flex;align-items:center;gap:8px;min-width:190px;max-width:320px;flex:1;color:#68778e}
+.cc-search,.cc-filters select,.cc-form input:not([type=checkbox]),.cc-form select,.cc-form textarea{padding:8px 10px;border:1px solid #dce3ee;border-radius:8px;background:white;color:#26344b;font:inherit}
+.cc-search input{border:0;width:100%;min-width:0;color:#26344b;background:transparent;font:inherit}
+.cc-search input:focus{outline:none}
+.cc-search:focus-within{outline:2px solid #ff9ab3}
+.cc-table-wrap{overflow:auto}
+.cc-table{width:100%;min-width:760px;border-collapse:collapse;text-align:left;font-size:13px}
+.cc-table th{color:#58677e;font-weight:600;background:#f6f8fb;white-space:nowrap}
+.cc-table th,.cc-table td{padding:11px 9px;border-bottom:1px solid #edf0f5}
+.cc-table td:nth-child(n+3){white-space:nowrap}
+.cc-table td strong{overflow-wrap:anywhere}
+.cc-table td small,.cc-preview small{display:block;margin-top:4px;color:#62718a;white-space:normal;font-size:12px}
+.cc-row-actions{gap:2px 8px}
+.cc-row-actions .dw-text-button{padding:3px 0;white-space:nowrap}
+.cc-row-actions .cc-delete{color:#9c4155}
+.cc-message,.cc-count{color:#65758b;font-size:13px}
+.cc-form{display:grid;gap:14px}
+.cc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cc-form label{display:grid;gap:5px;color:#36455c;font-size:13px}
+.cc-form input,.cc-form textarea{min-width:0}
+.cc-form textarea{resize:vertical}
+.cc-form .cc-actions{justify-content:flex-end}
+.cc-preview{max-height:47vh;overflow:auto}
+.cc-preview-selection{display:flex;gap:12px}
+.cc-preview label{display:flex;align-items:flex-start;gap:10px;padding:9px 6px;border-bottom:1px solid #edf0f5}
+.cc-preview label input{margin-top:3px;accent-color:#f52052}
+@media(max-width:700px){.cc-panel{padding:13px}.cc-heading{align-items:flex-start}.cc-grid{grid-template-columns:1fr}}

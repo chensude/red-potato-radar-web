@@ -27,6 +27,7 @@ function mount({opportunities=[]}={}){
   const icons=Object.fromEntries(source.match(/import \{ (.+) \} from 'lucide-react'/)[1].split(',').map(name=>[name.trim(),name.trim()]));
   const context=vm.createContext({...helpers,...icons,window,Event,console,useState,useRef,useEffect,useMemo,registerNavigationGuard,
     React:{createElement:(type,props,...nodes)=>({type,props:{...props,children:nodes}}),Fragment:'fragment'},Modal:'dialog',
+    lazy:()=> 'CourseCalendar',Suspense:'Suspense',
     api:(path,body)=>{requests.push({path,body});if(path==='/opportunities/create')return created.promise;if(path==='/opportunities/research')return submitted.promise;return Promise.resolve(path.includes('jobs')?{jobs:[]}:{opportunities:opportunities.filter(item=>item.status===path.split('status=')[1])});},
     dateTime:value=>value,money:value=>value,num:value=>value,
   });
@@ -60,15 +61,22 @@ test('forced unmount after create does not submit a new paid research request',a
 });
 
 const direction=(id,title,status)=>({id,title,status,updated_at:'2026-11-18',source_count:4,evidence_count:12,plan:{},target_audience:'班主任'});
-test('discovery has one research entry, three plain view tabs before categories, and no duplicate rail',async()=>{
+test('discovery has one research entry, a calendar alongside research views, and no duplicate rail',async()=>{
   const app=mount({opportunities:[direction('a','家长会PPT','candidate')]});await app.settle();
   const nodes=app.nodes(),views=nodes.find(n=>n.props?.['aria-label']==='研究视图'),categories=nodes.find(n=>n.props?.['aria-label']==='方向分类');
   assert.equal(nodes.filter(n=>n.type==='form').length,1);
   assert.ok(nodes.indexOf(views)<nodes.indexOf(categories));
-  for(const name of ['我的研究','参考方向','暂不考虑'])assert.ok(app.button(name));
+  for(const name of ['我的研究','参考方向','课件日历','暂不考虑'])assert.ok(app.button(name));
   assert.equal(app.button('我的研究').props['aria-pressed'],true);
   for(const name of ['发现新方向','市场搜索','课程与经验','场景起点','我的线索'])assert.equal(app.button(name),undefined);
-  assert.equal(nodes.some(n=>n.type==='aside'),false);app.unmount();
+  assert.equal(nodes.some(n=>n.type==='aside'),false);
+  app.button('课件日历').props.onClick();app.render();
+  const calendar=app.nodes().find(node=>node.type==='CourseCalendar');
+  assert.ok(calendar);
+  calendar.props.onResearch('圣诞节分享与感谢');app.render();
+  assert.ok(app.button('确认研究'));
+  assert.ok(app.requests.every(request=>request.body===undefined));
+  app.unmount();
 });
 test('approved-only research remains the default and archive/category switches still filter records',async()=>{
   const app=mount({opportunities:[direction('a','家长会PPT','approved'),direction('b','亲子研学手册','archived')]});await app.settle();

@@ -72,6 +72,9 @@ class Database:
               shop_sold INTEGER, price REAL, fans INTEGER, stock_status TEXT,
               deliverable INTEGER, PRIMARY KEY(product_id,captured_at));
             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS course_calendar (
+                id TEXT PRIMARY KEY, version INTEGER NOT NULL, import_key TEXT UNIQUE,
+                topic_key TEXT NOT NULL UNIQUE, data TEXT NOT NULL, updated_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS logs (
               id INTEGER PRIMARY KEY AUTOINCREMENT,time TEXT,level TEXT,source TEXT,
               product_id TEXT,product_title TEXT,message TEXT,details TEXT);

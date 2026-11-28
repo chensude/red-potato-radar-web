@@ -310,7 +310,7 @@ class CourseStudio:
             self.thumbnail.cache_clear()
             return self.get(pid)
 
-    def create_project(self, source=None, parts=(), template='general'):
+    def create_project(self, source=None, parts=(), template='general', brief=None):
         pid=uid()
         data={'brief':{'title':'','audience':'','grade':'','subject':'','scenario':'','page_count':20,'reference_text':''},
               'pages':[],'style':'','outline_confirmed':False,'master_id':'','master_confirmed':False,
@@ -323,6 +323,8 @@ class CourseStudio:
         if template == 'class_meeting':
             data['production_template'] = template
             data['brief'].update(audience='小学班主任', subject='主题班会', scenario='小学主题班会')
+        if brief:
+            data['brief'].update(brief)
         self.db.execute('INSERT INTO course_projects VALUES(?,?,1,?)',(pid,dump(data),stamp()))
         return self.get(pid)
 
