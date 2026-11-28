@@ -155,7 +155,8 @@ export default function App(){
   async function logout(){try{await api('/logout',{});setDialog(null);setUser(null);setCsrf('');}catch(e){report(e);}}
   async function password(form:HTMLFormElement){const f=new FormData(form);try{await api('/password',{old_password:f.get('old_password'),password:f.get('password')});setDialog(null);setUser(null);notify('密码已修改，请重新登录');}catch(e){report(e);}}
   const admin=user?.can_edit??user?.role==='admin';const filtered=products.filter(p=>`${p.title} ${p.shop_name||''} ${p.id}`.toLowerCase().includes(query.toLowerCase()));
-  const displayedJob=job&&job.id!==hiddenJob?job:status?.active&&status.active.id!==hiddenJob?status.active:null;
+  const displayedJob=[job,status?.active].find(item=>item&&item.id!==hiddenJob&&
+    !(item.kind==='collect'&&item.status==='done'))??null;
   const running=displayedJob?.status==='running'||displayedJob?.status==='queued';
   const title=tab==='home'?'选品发现':tab==='opportunities'?'选品研究':tab==='assets'?'制作商品':tab==='content'?'商品笔记':tab==='discovery'?'对标商品':tab==='keywords'?'关键词':tab==='board'?'市场监控':tab==='bloggers'?'博主监控':tab==='accounts'?'旧版发布账号':tab==='pending'?'历史发布记录':tab==='collection'?'笔记监控':tab==='add'?'添加监控商品':tab==='failed'?'采集失败列表':tab==='delisted'?'下架商品档案':tab==='shops'?'店铺观察':tab==='settings'?'设置':'运行日志';
   if(!booted)return <div className="initial-loading"><Radar size={30}/><p>正在打开小红书工作台…</p></div>;
