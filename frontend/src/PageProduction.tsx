@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { ArrowRight, ChevronDown, Layers, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { imageUrl } from './courseStudio';
-import type { CourseProject, PromptFile } from './courseStudio';
+import type { CourseProject } from './courseStudio';
 import './page-production.css';
 
-type Props={project:CourseProject;disabled:boolean;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void;promptBusy:boolean;onDownloadPrompt:(kind:PromptFile)=>void};
+type Props={project:CourseProject;disabled:boolean;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void};
 const GROUP_SIZE=10;
-export default function PageProduction({project:p,disabled,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview,promptBusy,onDownloadPrompt}:Props){
+export default function PageProduction({project:p,disabled,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview}:Props){
   const [selected,setSelected]=useState(0),[requests,setRequests]=useState<Record<number,string>>({});
   const index=Math.min(selected,Math.max(0,p.pages.length-1)),page=p.pages[index];
   const start=Math.floor(index/GROUP_SIZE)*GROUP_SIZE;
@@ -38,13 +38,6 @@ export default function PageProduction({project:p,disabled,onPrerequisite,onGene
           <label>修改要求<textarea rows={3} maxLength={1000} disabled={disabled||!designed} value={requests[index]||''} placeholder="例如：人物小一点，标题留白更多" onChange={event=>setRequests({...requests,[index]:event.target.value})}/></label>
           <div className="cp-page-adjust-actions"><button disabled={disabled||!designed||!requests[index]?.trim()} onClick={async()=>{if(await onAdjust(index,requests[index].trim()))setRequests(values=>({...values,[index]:''}));}}><Sparkles size={14}/>调整设计</button>{page.image_id&&<small>调整后需重新生成本页图片。</small>}</div>
         </section><section><label>画面内容<textarea rows={3} maxLength={3000} disabled={disabled} value={page.scene} onChange={event=>onEdit(index,'scene',event.target.value)}/></label><label>排版与文字位置<textarea rows={3} maxLength={2000} disabled={disabled} value={page.composition} onChange={event=>onEdit(index,'composition',event.target.value)}/></label><button disabled={disabled} onClick={onGenerate}>重新设计整套</button></section></div>
-        {classMeeting&&allDesigned&&<section className="cp-prompt-downloads" aria-label="在 ChatGPT 出图">
-          <h3>在 ChatGPT 出图（可选）</h3>
-          <div className="cp-actions">
-            <button disabled={disabled||promptBusy} onClick={()=>onDownloadPrompt('opening_prompt')}>下载 GPT 开场提示词</button>
-            <button disabled={disabled||promptBusy} onClick={()=>onDownloadPrompt('slide_prompts')}>下载逐页生图提示词</button>
-          </div>
-        </section>}
       </details>
       <footer className="cp-production-footer"><small>{finished} / {p.pages.length} 页完成</small>{complete?<button className="cp-primary" disabled={disabled} onClick={onContinue}>检查并导出<ArrowRight size={15}/></button>:<button className="cp-primary" disabled={disabled||!finished||!allDesigned} onClick={onBatch}><Layers size={15}/>样张满意，制作剩余 {p.pages.length-finished} 页</button>}</footer>
     </section>

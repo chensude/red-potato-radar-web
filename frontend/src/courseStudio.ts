@@ -9,9 +9,9 @@ export type CourseNote={title:string;body:string;tags:string[];page_refs:number[
 export type CourseJob={id:string;kind:string;status:string;message:string;data:{tasks:Record<string,string>;done:string[];model:string;submitting?:number;index?:number}};
 export type CompanionTemplate='general'|'class_meeting';
 export type ProductionTemplate='general'|'class_meeting';
-export type PromptFile='opening_prompt'|'slide_prompts';
+export type CourseStyle={name:string;description:string;visual_guide?:string};
 export type CompanionKind='lesson_plan'|'script';
-export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;courseware_source?:string|null;production_template?:ProductionTemplate;style_options?:{name:string;description:string}[];companions?:{lesson_plan:string;script:string;template?:CompanionTemplate};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_count?:number;note_titles?:string[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
+export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;visual_guide?:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;courseware_source?:string|null;production_template?:ProductionTemplate;style_options?:CourseStyle[];companions?:{lesson_plan:string;script:string;template?:CompanionTemplate};packaging?:{title:string;description:string};keywords:string;notes:CourseNote[];note_count?:number;note_titles?:string[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
 export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
 export type AssetWidth=320|480|960;
 const THUMBNAIL_VERSION=2;
@@ -25,7 +25,6 @@ export function companionTitle(kind:CompanionKind,template:CompanionTemplate='ge
   return kind==='lesson_plan'?'教学设计':'逐页讲稿';
 }
 export async function downloadCompanion(p:CourseProject,companion:CompanionKind,onProgress?:(progress:DownloadProgress)=>void){await downloadFile('/production/download',{id:p.id,version:p.version,kind:'companion',companion},{filename:companionTitle(companion,p.companions?.template)+'.docx',onProgress});}
-export async function downloadPromptFile(p:CourseProject,kind:PromptFile){await downloadFile('/production/download',{id:p.id,version:p.version,kind},{filename:kind==='opening_prompt'?'GPT开场提示词.txt':'逐页生图提示词.txt'});}
 export function useCourse(id:string|undefined,report:(s:string)=>void){
   const [projects,setProjects]=useState<CourseProject[]>([]),[project,setProject]=useState<CourseProject|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[busy,setBusy]=useState(false),[dirty,setDirty]=useState(false);
   const mounted=useRef(true),requesting=useRef(false),current=useRef(id);current.current=id;
@@ -50,7 +49,7 @@ export function useCourse(id:string|undefined,report:(s:string)=>void){
   function edit(next:CourseProject){
     if(project){
       const briefChanged=JSON.stringify(next.brief)!==JSON.stringify(project.brief);
-      const styleChanged=next.style!==project.style;
+      const styleChanged=next.style!==project.style||next.visual_guide!==project.visual_guide;
       let pageContentChanged=next.pages.length!==project.pages.length;
       let outlineChanged=briefChanged||next.pages.length!==project.pages.length;
       const pages=next.pages.map((page,index)=>{

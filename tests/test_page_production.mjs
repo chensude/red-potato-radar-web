@@ -49,13 +49,13 @@ test('sample and explicit design are required before batch, no automatic provide
   assert.equal(noDesign.button('生成本页样张'),undefined);assert.deepEqual(noDesign.calls,[]);
   noDesign.button('准备整套设计').props.onClick();assert.deepEqual(noDesign.calls,[['design']]);
 });
-test('APIMart sample is in the empty preview and optional ChatGPT downloads stay inside advanced settings',()=>{
+test('APIMart sample is the only image-generation path visible on the page',()=>{
   const ui=mount({images:false});ui.p.production_template='class_meeting';
   const nodes=ui.nodes(),preview=nodes.find(node=>node.props.className==='cp-page-result-empty');
   assert.ok(text(preview).includes('生成本页样张'));
   assert.equal(walk(preview).find(node=>node.type==='button').props.className,'cp-primary');
-  assert.ok(text(nodes.find(node=>node.type==='details')).includes('下载逐页生图提示词'));
-  assert.ok(!text(preview).includes('ChatGPT'));
+  assert.ok(!text(nodes[0]).includes('下载逐页生图提示词'));
+  assert.ok(!text(nodes[0]).includes('ChatGPT'));
   ui.p.job={kind:'sample',status:'running',data:{index:0}};
   assert.ok(ui.nodes().some(node=>node.props.role==='status'&&text(node).includes('正在生成本页样张')));
   assert.equal(ui.button('生成本页样张'),undefined);

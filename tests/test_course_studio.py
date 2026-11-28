@@ -39,7 +39,7 @@ class Client:
         if '逐页页纲' in system:
             return {'pages':[{'number':i+1,'title':f'页面{i+1}','body':'这是一项具体的教学任务。'} for i in range(p['brief']['page_count'])]}
         if 'styles 必须恰好有三项' in system:
-            return {'styles':[{'name':name,'description':f'{name}，暖光课堂，中文留白'} for name in ('绘本','剪纸','水彩')]}
+            return {'styles':[{'name':name,'description':f'{name}，暖光课堂，中文留白','visual_guide':'小雨穿红色毛衣，统一墨绿标题'} for name in ('水彩绘本','纸艺剪纸/纸雕','手绘蜡笔')]}
         if '完整主画面' in system:
             return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
         if '4篇不同' in system:
@@ -110,15 +110,22 @@ class CourseTests(unittest.TestCase):
         save(brief=dict(brief,grade='三年级'))
         with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
             self.assertEqual(self.job('outline')['status'],'done')
-            self.assertIn('围绕一个育人主线',ai.call_args.args[0])
+            self.assertIn('贯穿整课的故事或任务',ai.call_args.args[0])
         save(pages=self.p['pages'],outline_confirmed=True)
-        self.assertEqual(self.job('style_options')['status'],'done')
-        save(style=self.p['style_options'][0]['description'])
-        self.assertEqual(self.job('master')['status'],'done')
+        with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
+            self.assertEqual(self.job('style_options')['status'],'done')
+            self.assertEqual(len(ai.call_args.args[1]['style_catalog']),15)
+        option=self.p['style_options'][0]
+        save(style=option['description'],visual_guide=option['visual_guide'])
+        with patch.object(Client,'request',autospec=True,side_effect=Client.request) as provider:
+            self.assertEqual(self.job('master')['status'],'done')
+        master=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
+        self.assertIn(option['visual_guide'],master)
         save(master_confirmed=True)
         with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
             self.assertEqual(self.job('storyboard')['status'],'done')
-            self.assertIn('教室后排',ai.call_args.args[0])
+            self.assertIn('行动页用任务卡',ai.call_args.args[0])
+            self.assertEqual(ai.call_args.args[1]['visual_guide'],option['visual_guide'])
         version={'id':self.p['id'],'version':self.p['version']}
         opening=self.s.export(dict(version,kind='opening_prompt'),binary=True)['data'].decode('utf-8-sig')
         slides=self.s.export(dict(version,kind='slide_prompts'),binary=True)['data'].decode('utf-8-sig')
@@ -128,7 +135,12 @@ class CourseTests(unittest.TestCase):
             self.assertEqual(self.job('sample')['status'],'done')
         sent=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
         self.assertEqual(sent,page_image_prompt(self.p,self.p['pages'][0]))
+        self.assertIn(option['visual_guide'],sent)
         self.assertIn(sent.replace('\n','\r\n'),slides)
+        save(visual_guide='小雨穿蓝色毛衣，统一墨绿标题')
+        self.assertFalse(self.p['master_id'])
+        self.assertFalse(self.p['master_confirmed'])
+        self.assertFalse(any(page.get('image_id') or page['scene'] for page in self.p['pages']))
         with patch.object(self.s,'launch'):
             self.assertEqual(start('companions')['job']['data']['template'],'class_meeting')
     def test_product_pdf_keeps_page_order_without_optional_companions(self):

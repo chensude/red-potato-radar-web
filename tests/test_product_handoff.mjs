@@ -11,14 +11,14 @@ function mount(name,{project=fixture(),disabled=false,downloadPromise}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
   const states=[],calls=[];let cursor=0,reportProgress;
-  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
+  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:()=>({current:null}),
     DownloadStatus:'DownloadStatus',ArrowRight:'icon',ImagePlus:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;return context[name]({project,disabled,
-    onStyle:value=>{calls.push(['style',value]);project.style=value;},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
+    onStyle:(value,guide)=>{calls.push(['style',value]);project.style=value;if(guide)project.visual_guide=guide;},onVisualGuide:value=>{project.visual_guide=value;calls.push(['guide',value]);},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
     onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
   return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
@@ -51,6 +51,15 @@ test('style confirmation and billable action stay locked but image previews rema
   const css=readFileSync(new URL('../frontend/src/product-handoff.css',import.meta.url),'utf8');
   assert.match(css,/\.cp-style-workspace\{align-items:stretch/);
   assert.match(css,/\.course-studio \.cp-style-result footer\{margin:auto 0 0;padding:18px 0 0/);
+});
+
+test('choosing a recommended class meeting style fills the editable shared visual guide',()=>{
+  const ui=mount('ProductStyle',{project:{...fixture(),production_template:'class_meeting',style_options:[{name:'水彩绘本',description:'暖色透明水彩',visual_guide:'小雨，红毛衣和黑色双辫。'}]}});
+  ui.button('首推 · 水彩绘本').props.onClick();
+  const guide=ui.nodes().find(node=>node.type==='textarea'&&node.props.value==='小雨，红毛衣和黑色双辫。');
+  assert.ok(guide);
+  guide.props.onChange({target:{value:'小雨改穿绿色毛衣。'}});
+  assert.equal(ui.project.visual_guide,'小雨改穿绿色毛衣。');
 });
 
 test('delivery shows exactly one thumbnail for thirty pages and provides review and original preview',()=>{
