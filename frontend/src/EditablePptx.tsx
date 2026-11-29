@@ -9,6 +9,7 @@ import type { DraftSave } from './editable-draft-storage';
 import { canCurveText, courseFontFamily, courseFonts, courseFontSamples, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
+import { courseParagraphs, normalizeBodySizes } from './courseParagraphs';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
 import CourseThumbnail from './CourseThumbnail';
@@ -69,7 +70,7 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
 }
 
 export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy,draftSave}:Props) {
-  const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
+  const [selected,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [brush,setBrush]=useState<EraserStroke>();
   const [guides,setGuides]=useState<{x:boolean;y:boolean}>();
@@ -82,12 +83,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const editGroup=useRef<{key:string;last:number}>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
-  const selected=chosenLayer??(texts.length?'text-0':subjects.length?'subject-0':undefined);
   const processing=disabled||!!busy||batching||draftSave.loading;
   const canUndo=!!draft?.undo?.length&&!disabled&&!busy&&play===undefined&&!showOriginal;
   const available=project.pages.filter(p=>p.image_id).length;
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
-  const currentText=selected?.startsWith('text-')?texts[layerIndex(selected)]:undefined;
+  const selectedTextIndex=selected?.startsWith('text-')?layerIndex(selected):-1;
+  const currentText=texts[selectedTextIndex];
   const steps=draft?.animations??[];
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
@@ -97,6 +98,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const selectedFont=currentText&&fontFor(currentText);
   const selectedSample=fontSamples.find(([font])=>font===selectedFont)?.[1];
   const selectedFontStatus=selectedFont?loadedFonts[selectedFont]:undefined;
+  const paragraph=currentText&&courseParagraphs(texts,page.title).find(group=>group.includes(selectedTextIndex));
+  const paragraphSize=paragraph?Math.min(...paragraph.map(i=>
+    fittedCourseFontSize(courseTextBox(texts[i],page.title),fontFor(texts[i])))):undefined;
+  const canUnifySize=paragraphSize!==undefined&&paragraph?.some(i=>texts[i].size!==paragraphSize);
 
   useEffect(()=>{
     let current=true;
@@ -124,26 +129,31 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       if (!history||!previous||current?.imageId!==page?.image_id) return items;
       return {...items,[index]:{...previous,undo:history.slice(0,-1)}};
     });
-    if (chosenLayer?.startsWith('subject-')) setSelected(undefined);
+    if (selected?.startsWith('subject-')) setSelected(undefined);
     editGroup.current=undefined;
     setMode(undefined);
     setSuggestions([]);
     setError('');
-  },[canUndo,chosenLayer,index,page?.image_id,setDrafts]);
+  },[canUndo,selected,index,page?.image_id,setDrafts]);
 
   useEffect(()=>{
-    if (!canUndo) return;
     function onKeyDown(event:KeyboardEvent) {
-      if (!(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey||event.key.toLowerCase()!=='z') return;
-      if (event.defaultPrevented||event.target instanceof HTMLElement&&event.target!==document.body&&(
-        !workspace.current?.contains(event.target)||event.target.closest('textarea,input:not([type="color"]),[contenteditable="true"]')
-      )) return;
+      const target=event.target instanceof HTMLElement?event.target:undefined;
+      if (event.defaultPrevented||target&&target!==document.body&&!workspace.current?.contains(target)) return;
+      if (event.key==='Escape'&&selected&&play===undefined&&!gesture.current&&!target?.closest('select')) {
+        event.preventDefault();
+        setSelected(undefined);
+        editGroup.current=undefined;
+        return;
+      }
+      if (!canUndo||!(event.ctrlKey||event.metaKey)||event.shiftKey||event.altKey||event.key.toLowerCase()!=='z'||
+        target?.closest('textarea,input:not([type="color"]),[contenteditable="true"]')) return;
       event.preventDefault();
       undo();
     }
     window.addEventListener('keydown',onKeyDown);
     return ()=>window.removeEventListener('keydown',onKeyDown);
-  },[canUndo,undo]);
+  },[canUndo,play,selected,undo]);
 
   function setBusy(status:string) {
     setStatus(status);
@@ -255,8 +265,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         setSplitting(pages=>[...pages,index]);
         try {
           const layers=await splitPage(index,imageId,[]);
-          const animations=index===0?[]:classroomSteps(layers.texts,project.pages[index].title);
-          setDrafts(items=>({...items,[index]:{...layers,imageId,boxes:[],animations}}));
+          const title=project.pages[index].title;
+          const animations=index===0?[]:classroomSteps(layers.texts,title);
+          const texts=normalizeBodySizes(layers.texts,title);
+          setDrafts(items=>({...items,[index]:{...layers,texts,imageId,boxes:[],animations}}));
         } catch {
           failed.push(index+1);
         } finally {
@@ -292,9 +304,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       gesture.current={start};
       setBox({...start,w:0,h:0});
     } else {
+      event.currentTarget.focus({preventScroll:true});
       setSelected(layer);
       if (!layer) return;
-      event.currentTarget.focus({preventScroll:true});
       if (layer.startsWith('text-')) {
         const text=texts[layerIndex(layer)];
         const textBox=courseTextBox(text,page.title);
@@ -516,6 +528,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
+            {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
+              texts:current.texts.map((text,i)=>paragraph.includes(i)?{...text,size:paragraphSize}:text),
+            }))}>统一段落字号</button>}
             <div className="cp-editable-tools" key={`${index}-${selected}`}>
               <TextNumberInput label="旋转" unit="°" min={-180} max={180} step={0.1} value={currentText.rotation??0}
                 onChange={rotation=>editText({rotation},'rotation')} onDone={()=>{editGroup.current=undefined;}}/>
