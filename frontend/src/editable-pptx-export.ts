@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { courseFonts, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
+import { courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -92,9 +92,10 @@ export async function exportEditablePptx(
       })):layer.text;
       const fontKey=resolveCourseFont(layer,page.title,project.style);
       const font=courseFonts[fontKey];
+      const textBox=courseTextBox(layer,page.title);
       slide.addText(runs, {
-        ...place(layer),margin:0,fontFace:font.family,fontSize:fittedCourseFontSize(layer,fontKey),bold:font.bold,
-        valign:'middle',color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
+        ...place(textBox),margin:0,fontFace:font.family,fontSize:fittedCourseFontSize(textBox,fontKey),bold:font.bold,
+        align:textBox.align,valign:'middle',color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
       });
     });
   }

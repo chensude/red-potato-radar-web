@@ -10,12 +10,25 @@ export const courseFonts = {
 
 export type CourseFont = keyof typeof courseFonts;
 
+function isHeading(layer:{text:string;size:number;y:number},title:string) {
+  return layer.size >= 42 && layer.y < .42 ||
+    layer.size >= 28 && !!title.trim() && layer.text.trim() === title.trim();
+}
+
 export function resolveCourseFont(layer:{font?:CourseFont;text:string;size:number;y:number},title:string,style:string):CourseFont {
   if (layer.font) return layer.font;
-  const heading = layer.size >= 42 && layer.y < .42 ||
-    layer.size >= 28 && !!title.trim() && layer.text.trim() === title.trim();
-  if (!heading) return 'default';
+  if (!isHeading(layer,title)) return 'default';
   return /黏土|粘土|毛毡|立体书|微缩|卡通|软萌|玩偶|童话|绘本/.test(style) ? 'round' : 'hei';
+}
+
+export function courseTextBox(layer:{text:string;size:number;x:number;y:number;w:number;h:number},title:string) {
+  if (!isHeading(layer,title)) return {...layer,align:'left' as const};
+  // OCR adds width only on the right. Center the heading within the
+  // inferred original text span, rather than inside that padded hit area.
+  const paddedWidth=layer.w*960;
+  const inkHeight=layer.h*540/1.28;
+  const inkWidth=Math.max(paddedWidth*.8,Math.min(paddedWidth/1.12,paddedWidth-inkHeight*.25));
+  return {...layer,w:inkWidth/960,align:'center' as const};
 }
 
 export const courseFontFamily = (font:CourseFont) => `"${courseFonts[font].preview}", "Microsoft YaHei", sans-serif`;

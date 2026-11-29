@@ -100,6 +100,7 @@
 .cp-editable-layer { position: absolute; display: block; cursor: move; }
 .cp-editable-layer[data-selected="true"] { outline: 2px solid #f62456; outline-offset: -1px; }
 .cp-editable-text { display: flex; align-items: center; font-family: "Microsoft YaHei", sans-serif; font-weight: bold; white-space: pre; line-height: 1.05; }
+.cp-editable-text > span { width: 100%; }
 .cp-editable-slide[data-mode] { cursor: crosshair; }
 .cp-editable-slide[data-playing="true"], .cp-editable-slide[data-playing="true"] .cp-editable-layer { cursor: pointer; }
 .cp-editable-slide[data-mode] .cp-editable-layer { pointer-events: none; }

@@ -5,7 +5,7 @@ import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
-import { courseFontFamily, courseFonts, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
+import { courseFontFamily, courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
@@ -301,10 +301,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             const id=`text-${i}` as const;
             const fontKey=fontFor(item);
             const font=courseFonts[fontKey];
+            const textBox=courseTextBox(item,page.title);
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selected===id} className="cp-editable-layer cp-editable-text"
-              data-entrance={playingEffect(id)} style={{...geometry(item),fontSize:`${fittedCourseFontSize(item,fontKey)/9.6}cqw`,color:'#'+item.color,
-                fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400}}>{item.colors?.length?
-                <span>{Array.from(item.text,(char,key)=><span key={key} style={{color:'#'+(item.colors?.[key]||item.color)}}>{char}</span>)}</span>:item.text}</span>;
+              data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${fittedCourseFontSize(textBox,fontKey)/9.6}cqw`,color:'#'+item.color,
+                fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400,textAlign:textBox.align}}>
+              <span>{item.colors?.length?Array.from(item.text,(char,key)=><span key={key} style={{color:'#'+(item.colors?.[key]||item.color)}}>{char}</span>):item.text}</span>
+            </span>;
           })}
           {!showOriginal&&play===undefined&&steps.flatMap((step,i)=>step.layers.map(id=>{
             const item=id.startsWith('text-')?texts[layerIndex(id)]:subjects[layerIndex(id)];
