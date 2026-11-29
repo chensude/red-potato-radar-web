@@ -59,6 +59,7 @@
 .cp-editable-viewport[data-zoomed="true"] { max-height: min(70vh, 720px); }
 .cp-editable-zoom { display: flex; gap: 4px; margin-top: 6px; justify-content: flex-end; }
 .cp-editable-workspace .cp-editable-zoom button { padding: 4px 8px; }
+.cp-editable-workspace .cp-editable-brush-size { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 auto 0 0; }
 .cp-editable-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cp-editable-workspace .cp-editable-tools label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
 .cp-editable-workspace button {

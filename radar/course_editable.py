@@ -16,6 +16,7 @@ _subject_processing = BoundedSemaphore(1)
 _ocr_engines = LifoQueue(maxsize=_parallel_pages)
 _opencv_lock = Lock()
 MAX_SUBJECTS = 12
+ERASER_RADII = {'fine': 0.004, 'normal': 0.008, 'wide': 0.022}
 
 
 @lru_cache(maxsize=1)
@@ -61,17 +62,30 @@ def _validate_boxes(boxes):
         raise ValueError(f'每页最多提取 {MAX_SUBJECTS} 个主体')
 
 
-def prepare(image, boxes, models_dir, strokes=None):
-    _validate_boxes(boxes)
+def _eraser_strokes(strokes):
     strokes = [] if strokes is None else strokes
-    if not isinstance(strokes, list) or len(strokes) > 64 or any(
-        not isinstance(stroke, list) or not 1 <= len(stroke) <= 256 or any(
+    message = '擦除笔迹无效或超出本页上限'
+    if not isinstance(strokes, list) or len(strokes) > 64:
+        raise ValueError(message)
+    result = []
+    for stroke in strokes:
+        size = stroke.get('size') if isinstance(stroke, dict) else 'normal'
+        points = stroke.get('points') if isinstance(stroke, dict) else stroke
+        if not isinstance(size, str) or size not in ERASER_RADII:
+            raise ValueError(message)
+        if not isinstance(points, list) or not 1 <= len(points) <= 256 or any(
             not isinstance(point, list) or len(point) != 2 or any(
                 type(value) not in (int, float) or not 0 <= value <= 1 for value in point
-            ) for point in stroke
-        ) for stroke in strokes
-    ):
-        raise ValueError('擦除笔迹无效或超出本页上限')
+            ) for point in points
+        ):
+            raise ValueError(message)
+        result.append((points, ERASER_RADII[size]))
+    return result
+
+
+def prepare(image, boxes, models_dir, strokes=None):
+    _validate_boxes(boxes)
+    strokes = _eraser_strokes(strokes)
     with _processing_slot(bool(boxes)):
         return _prepare(image, boxes, models_dir, strokes)
 
@@ -118,8 +132,8 @@ def _prepare(image, boxes, models_dir, strokes):
         course_editable_models.fill_subject_holes(models_dir,clean,covered)
     if strokes:
         mask = np.zeros((height, width), np.uint8)
-        radius = max(3, round(width * 0.008))
-        for stroke in strokes:
+        for stroke, relative_radius in strokes:
+            radius = max(3, round(width * relative_radius))
             points = [(round(x * (width - 1)), round(y * (height - 1))) for x, y in stroke]
             cv2.circle(mask, points[0], radius, 255, -1)
             for previous, point in zip(points, points[1:]):

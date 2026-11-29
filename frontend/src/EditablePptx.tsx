@@ -4,7 +4,7 @@ import { AlignLeft, ArrowDown, ArrowUp, Eraser, Minus, Play, Plus, Save, ScanLin
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
+import type { AnimationStep, EditablePage, EraserPath, EraserSize, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
 import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
@@ -16,7 +16,7 @@ import CourseThumbnail from './CourseThumbnail';
 import './editable-pptx.css';
 
 type Point = {x:number;y:number};
-type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserStroke};
+type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserPath};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
 export type EditableDrafts = Record<number,PageDraft>;
 type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void;draftSave:DraftSave};
@@ -25,6 +25,7 @@ const clamp = (n:number,max=1)=>Math.min(max,Math.max(0,n));
 const layerIndex = (id:LayerId)=>Number(id.split('-')[1]);
 const selection = (a:Point,b:Point)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
 const parallelPages = 2;
+const eraserRadius:Record<EraserSize,number>={fine:.004,normal:.008,wide:.022};
 
 function withUndo(current:PageDraft,next:EditablePage,record:boolean) {
   const {undo=[],...previous}=current;
@@ -82,7 +83,8 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
 export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy,draftSave}:Props) {
   const [selected,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
-  const [brush,setBrush]=useState<EraserStroke>();
+  const [brush,setBrush]=useState<EraserPath>();
+  const [brushSize,setBrushSize]=useState<EraserSize>('normal');
   const [zoom,setZoom]=useState(1);
   const [guides,setGuides]=useState<{x:boolean;y:boolean}>();
   const [batching,setBatching]=useState(false),[splitting,setSplitting]=useState<number[]>([]);
@@ -248,9 +250,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   function splitPage(index:number,imageId:string,boxes:Selection[],strokes?:EraserStroke[]) {
     return requestLayers<PreparedPage>({id:project.id,index,image_id:imageId,boxes,strokes});
   }
-  async function erase(stroke:EraserStroke) {
+  async function erase(points:EraserPath) {
     if (!draft) return;
-    const strokes=[...(draft.strokes??[]),stroke];
+    const strokes=[...(draft.strokes??[]),{points,size:brushSize}];
     setBusy('正在擦除…');
     setError('');
     try {
@@ -360,7 +362,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     const layer=(event.target as HTMLElement).closest<HTMLElement>('[data-layer]')?.dataset.layer as LayerId|undefined;
     if (mode==='erase') {
       const start=point(event);
-      const stroke:EraserStroke=[[start.x,start.y]];
+      const stroke:EraserPath=[[start.x,start.y]];
       gesture.current={start,stroke};
       setBrush(stroke.slice());
       event.currentTarget.focus({preventScroll:true});
@@ -589,8 +591,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           {guides?.x&&<span className="cp-editable-guide" data-axis="x" aria-hidden="true"/>}
           {guides?.y&&<span className="cp-editable-guide" data-axis="y" aria-hidden="true"/>}
           {brush&&<svg aria-hidden="true" className="cp-editable-brush" viewBox="0 0 1600 900" preserveAspectRatio="none">
-            <circle cx={brush[0][0]*1600} cy={brush[0][1]*900} r={12.8}/>
-            <polyline points={brush.map(([x,y])=>`${x*1600},${y*900}`).join(' ')} fill="none" strokeWidth={25.6} strokeLinecap="round" strokeLinejoin="round"/>
+            <circle cx={brush[0][0]*1600} cy={brush[0][1]*900} r={eraserRadius[brushSize]*1600}/>
+            <polyline points={brush.map(([x,y])=>`${x*1600},${y*900}`).join(' ')} fill="none"
+              strokeWidth={eraserRadius[brushSize]*3200} strokeLinecap="round" strokeLinejoin="round"/>
           </svg>}
           {!showOriginal&&suggestions.map((candidate,i)=><button key={i} type="button" className="cp-subject-suggestion" style={geometry(candidate)}
             disabled={processing} onPointerDown={event=>event.stopPropagation()}
@@ -600,6 +603,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         </div>
         </div>
         {draft&&<div className="cp-editable-zoom" role="group" aria-label="画布缩放">
+          {mode==='erase'&&<label className="cp-editable-brush-size">笔刷
+            <select aria-label="笔刷大小" value={brushSize} disabled={!!busy}
+              onChange={event=>setBrushSize(event.currentTarget.value as EraserSize)}>
+              <option value="fine">小</option><option value="normal">中</option><option value="wide">大</option>
+            </select>
+          </label>}
           <button type="button" aria-label="缩小画布" disabled={zoom===1} onClick={()=>zoomCanvas(zoom-.25)}><Minus size={14}/></button>
           <button type="button" aria-label="恢复画布原始大小" title="画布缩放 · Ctrl + 滚轮" onClick={()=>zoomCanvas(1)}>{Math.round(zoom*100)}%</button>
           <button type="button" aria-label="放大画布" disabled={zoom===4} onClick={()=>zoomCanvas(zoom+.25)}><Plus size={14}/></button>

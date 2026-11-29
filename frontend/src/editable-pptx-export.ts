@@ -11,7 +11,9 @@ import type { EntranceEffect } from './course-effects';
 
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
-export type EraserStroke = [number,number][];
+export type EraserPath = [number,number][];
+export type EraserSize = 'fine'|'normal'|'wide';
+export type EraserStroke = EraserPath|{points:EraserPath;size:EraserSize};
 export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;
   rotation?:number;curve?:number;letterSpacing?:number;lineHeight?:number};
 export type SubjectLayer = Rect & {image:string};
