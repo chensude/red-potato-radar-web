@@ -1,4 +1,10 @@
 @import './course-font-previews.css';
+@font-face {
+  font-family: "课件圆润数字";
+  src: url("/course-fonts/fredoka-bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
 .cp-editable-workspace {
   container-type: inline-size;
   min-width: 0;

@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, courseFonts, courseFontSamples, courseTextBox, courseTextWidth, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
+import { canCurveText, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -34,7 +34,7 @@ function place({x,y,w,h}:Rect) {
 }
 
 function wordArtBox(box:ReturnType<typeof courseTextBox<TextLayer>>,font:CourseFont,size:number,curve:number,rotation:number):Rect {
-  const inkWidth=Math.max(1/960,Math.min(box.w,courseTextWidth(box.text,size,font,box.letterSpacing)/960));
+  const inkWidth=Math.max(1/960,Math.min(box.w,courseLineWidth(box,box.text,size,font)/960));
   const w=inkWidth*1.06;
   const rise=Math.abs(curve)*inkWidth*960/100;
   const h=rise*3/540;
@@ -89,7 +89,7 @@ export async function exportEditablePptx(
   ppt.title = project.brief.title || '课件';
   const usedFonts = courseFontSamples(project.pages.flatMap((page,i)=>
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts
-      .map(text=>[resolveCourseFont(text,page.title,project.style),text.text] as const):[]));
+      .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style))):[]));
   await Promise.allSettled(usedFonts.map(([font,sample])=>loadCourseFont(font,sample)));
   const slideEdits:{order:AnimationStep[];curves:Map<string,number>}[] = [];
   for (const [index,page] of project.pages.entries()) {
@@ -106,13 +106,20 @@ export async function exportEditablePptx(
     draft.subjects.forEach((layer,i)=>slide.addImage({data:layer.image,...place(layer),objectName:`subject-${i}`}));
     draft.texts.forEach((layer,i)=>{
       if (!layer.text.trim()) return;
-      const runs=layer.colors?.length?Array.from(layer.text,(char,index)=>({
-        text:char,options:{color:layer.colors?.[index]||layer.color},
-      })):layer.text;
       const fontKey=resolveCourseFont(layer,page.title,project.style);
       const font=courseFonts[fontKey];
       const textBox=courseTextBox(layer,page.title);
       const size=fittedCourseFontSize(textBox,fontKey);
+      const date=courseDateStyle(layer);
+      const chars=Array.from(layer.text);
+      const runs=date||layer.colors?.length?chars.map((char,index)=>{
+        const digit=!!date&&index<chars.length-1;
+        return {text:char,options:{color:layer.colors?.[index]||layer.color,
+          fontFace:digit?courseFonts.fredoka.family:font.family,
+          bold:digit||font.bold,
+          fontSize:date&&!digit?size*date.unitScale:size,
+        }};
+      }):layer.text;
       const rotation=layer.rotation??0;
       const curve=canCurveText(layer.text)?layer.curve??0:0;
       if (curve) curves.set(`text-${i}`,curve);
@@ -167,7 +174,7 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
   if(expected.some(file=>!zip.file(file))) throw new Error('交付包缺少课件 PDF 或配套 Word，请刷新项目后重试。');
   zip.file('可编辑课件.pptx',pptx);
   const used=new Set(project.pages.flatMap((page,i)=>drafts[i].texts.filter(text=>text.text.trim())
-    .map(text=>resolveCourseFont(text,page.title,project.style))));
+    .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style)).map(([font])=>font))));
   const fonts=[...used].map(key=>courseFonts[key]).filter(font=>'file' in font);
   if(fonts.length){
     await Promise.all(fonts.flatMap(font=>[font.file,font.license].map(async file=>{

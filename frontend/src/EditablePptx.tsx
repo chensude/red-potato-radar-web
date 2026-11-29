@@ -6,7 +6,7 @@ import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
-import { canCurveText, courseFontFamily, courseFonts, courseFontSamples, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
+import { canCurveText, courseDateStyle, courseFontFamily, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { courseParagraphs, normalizeBodySizes } from './courseParagraphs';
@@ -54,18 +54,24 @@ function TextNumberInput({label,value,min,max,step,unit,onChange,onDone}:{
 function textContents(item:TextLayer,font:CourseFont,size:number) {
   const curve=canCurveText(item.text)?item.curve??0:0;
   const chars=Array.from(item.text);
-  if (!curve) return item.colors?.length?chars.map((char,i)=>
+  const date=courseDateStyle(item);
+  if (!curve&&!date) return item.colors?.length?chars.map((char,i)=>
     <span key={i} style={{color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>):item.text;
-  const widths=chars.map(char=>Math.max(1,courseTextWidth(char,size,font,item.letterSpacing)));
-  const total=widths.reduce((sum,width)=>sum+width,0)||1;
+  const glyphs=chars.map((char,i)=>({
+    char,font:date&&i<chars.length-1?'fredoka' as const:font,scale:date&&i===chars.length-1?date.unitScale:1,
+  }));
+  const widths=glyphs.map(glyph=>Math.max(1,courseTextWidth(glyph.char,size*glyph.scale,glyph.font,item.letterSpacing)));
+  const total=widths.reduce((sum,width)=>sum+width,0);
   let before=0;
-  return chars.map((char,i)=>{
+  return glyphs.map((glyph,i)=>{
     const position=(before+widths[i]/2)/total;
     before+=widths[i];
     const offset=curve*total/960*(.5-4*position*(1-position));
     const angle=Math.atan(4*curve/100*(2*position-1))*180/Math.PI;
-    return <span key={i} style={{display:'inline-block',color:'#'+(item.colors?.[i]||item.color),
-      transform:`translateY(${offset}cqw) rotate(${angle}deg)`}}>{char}</span>;
+    return <span key={i} style={{display:curve?'inline-block':undefined,color:'#'+(item.colors?.[i]||item.color),
+      fontFamily:date?courseFontFamily(glyph.font):undefined,fontWeight:date&&courseFonts[glyph.font].bold?700:undefined,
+      fontSize:date?`${glyph.scale}em`:undefined,
+      transform:curve?`translateY(${offset}cqw) rotate(${angle}deg)`:undefined}}>{glyph.char}</span>;
   });
 }
 
@@ -93,11 +99,13 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
   const fontFor=(layer:TextLayer)=>resolveCourseFont(layer,page?.title??'',project.style);
-  const fontSamples=courseFontSamples(texts.map(text=>[fontFor(text),text.text]));
+  const fontSamples=courseFontSamples(texts.flatMap(text=>courseFontPairs(text,fontFor(text))));
   const pageFonts=JSON.stringify(fontSamples);
   const selectedFont=currentText&&fontFor(currentText);
-  const selectedSample=fontSamples.find(([font])=>font===selectedFont)?.[1];
-  const selectedFontStatus=selectedFont?loadedFonts[selectedFont]:undefined;
+  const selectedFonts=selectedFont&&currentText?new Set(courseFontPairs(currentText,selectedFont).map(([font])=>font)):undefined;
+  const selectedSamples=fontSamples.filter(([font])=>selectedFonts?.has(font));
+  const fontLoading=selectedSamples.some(([font,sample])=>loadedFonts[font]?.sample!==sample);
+  const fontError=selectedSamples.map(([font])=>loadedFonts[font]?.error).find(Boolean);
   const paragraph=currentText&&courseParagraphs(texts,page.title).find(group=>group.includes(selectedTextIndex));
   const paragraphSize=paragraph?Math.min(...paragraph.map(i=>
     fittedCourseFontSize(courseTextBox(texts[i],page.title),fontFor(texts[i])))):undefined;
@@ -312,7 +320,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         const textBox=courseTextBox(text,page.title);
         const font=fontFor(text);
         const size=fittedCourseFontSize(textBox,font);
-        const width=Math.max(...text.text.split('\n').map(line=>courseTextWidth(line,size,font,text.letterSpacing)))/960;
+        const width=Math.max(...text.text.split('\n').map(line=>courseLineWidth(text,line,size,font)))/960;
         const offset=textBox.align==='left'?(width-textBox.w)/2:0;
         const angle=(text.rotation??0)*Math.PI/180;
         const center={x:textBox.w/2+offset*Math.cos(angle),y:textBox.h/2+offset*960/540*Math.sin(angle)};
@@ -517,13 +525,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         {draft&&selected&&!showOriginal&&play===undefined&&<fieldset disabled={disabled||!!busy}>
           {currentText&&<label>字体<select aria-label="字体" value={currentText.font??''}
             onChange={event=>editText({font:(event.target.value||undefined) as CourseFont|undefined})}>
-              <option value="">自动 · {courseFonts[resolveCourseFont({...currentText,font:undefined},page.title,project.style)].label}</option>
+              <option value="">自动 · {courseDateStyle({...currentText,font:undefined})?'圆润日期':
+                courseFonts[resolveCourseFont({...currentText,font:undefined},page.title,project.style)].label}</option>
               <optgroup label="课件推荐">{recommendedCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
               <optgroup label="其他字体">{otherCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
           </select></label>}
-          {selectedSample&&
-            (selectedFontStatus?.sample!==selectedSample?<small aria-live="polite">字体加载中…</small>:
-              selectedFontStatus.error&&<small role="alert">{selectedFontStatus.error}</small>)}
+          {fontLoading?<small aria-live="polite">字体加载中…</small>:fontError&&<small role="alert">{fontError}</small>}
           {currentText?<><label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({text:event.target.value},'text')}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
