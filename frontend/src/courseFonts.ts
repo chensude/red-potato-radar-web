@@ -64,11 +64,39 @@ export function courseFontSamples(layers:Iterable<readonly [CourseFont,string]>)
   return Array.from(characters,([font,sample])=>[font,[...sample].sort().join('')] as const);
 }
 
+const fontDescriptor = (value:string) => value.toLowerCase().replace(/["'\s]/g,'');
+
+function resetFailedFontFaces(family:string) {
+  const name=fontDescriptor(family);
+  const failed=new Set(Array.from(document.fonts).filter(face=>face.status==='error'&&fontDescriptor(face.family)===name)
+    .map(face=>fontDescriptor(face.unicodeRange)));
+  if (!failed.size) return;
+  for (const sheet of document.styleSheets) {
+    if (sheet.href&&new URL(sheet.href).origin!==window.location.origin) continue;
+    for (const rule of Array.from(sheet.cssRules)) {
+      if (!(rule instanceof CSSFontFaceRule)) continue;
+      const style=rule.style;
+      const range=fontDescriptor(style.getPropertyValue('unicode-range')||'U+0-10FFFF');
+      if (fontDescriptor(style.getPropertyValue('font-family'))!==name||!failed.has(range)) continue;
+      const index=Array.from(sheet.cssRules).indexOf(rule);
+      const definition=rule.cssText;
+      sheet.deleteRule(index);
+      sheet.insertRule(definition,index);
+    }
+  }
+}
+
 export async function loadCourseFont(font:CourseFont,sample:string) {
+  const face=`${weight(font)} 20px "${courseFonts[font].preview}"`;
   try {
-    await document.fonts.load(`${weight(font)} 20px "${courseFonts[font].preview}"`,sample);
+    await document.fonts.load(face,sample);
   } catch {
-    throw new Error(`${courseFonts[font].label}加载失败`);
+    try {
+      resetFailedFontFaces(courseFonts[font].preview);
+      await document.fonts.load(face,sample);
+    } catch {
+      throw new Error(`${courseFonts[font].label}加载失败`);
+    }
   }
 }
 

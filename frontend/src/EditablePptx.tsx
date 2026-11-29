@@ -85,6 +85,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const [showOriginal,setShowOriginal]=useState(false);
   const [play,setPlay]=useState<number>();
   const [loadedFonts,setLoadedFonts]=useState<Partial<Record<CourseFont,{sample:string;error?:string}>>>({});
+  const [fontRetry,setFontRetry]=useState(0);
   const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const editGroup=useRef<{key:string;last:number}>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
@@ -120,7 +121,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       void loadCourseFont(font,sample).then(()=>finish(),error=>finish(error.message));
     }
     return ()=>{current=false;};
-  },[pageFonts]);
+  },[pageFonts,fontRetry]);
 
   useEffect(()=>{
     if (play===undefined||play>=steps.length) return;
@@ -530,7 +531,13 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               <optgroup label="课件推荐">{recommendedCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
               <optgroup label="其他字体">{otherCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
           </select></label>}
-          {fontLoading?<small aria-live="polite">字体加载中…</small>:fontError&&<small role="alert">{fontError}</small>}
+          {fontLoading?<small aria-live="polite">字体加载中…</small>:fontError&&<div className="cp-editable-tools">
+            <small role="alert">{fontError}</small>
+            <button type="button" onClick={()=>{
+              setLoadedFonts(previous=>Object.fromEntries(Object.entries(previous).filter(([,status])=>!status.error)));
+              setFontRetry(value=>value+1);
+            }}>重试字体</button>
+          </div>}
           {currentText?<><label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({text:event.target.value},'text')}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
