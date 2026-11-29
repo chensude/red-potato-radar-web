@@ -6,6 +6,7 @@ import type { DownloadProgress } from './api';
 import DownloadStatus from './DownloadStatus';
 import EditablePptx from './EditablePptx';
 import type { EditableDrafts } from './EditablePptx';
+import type { DraftSave } from './editable-draft-storage';
 import type { Dispatch, SetStateAction } from 'react';
 import './product-handoff.css';
 
@@ -25,6 +26,7 @@ type Props = {
   drafts: EditableDrafts;
   setDrafts: Dispatch<SetStateAction<EditableDrafts>>;
   onPptxBusy: (busy: boolean) => void;
+  draftSave: DraftSave;
 };
 const documentPanes = ['lesson_plan', 'script'] as const;
 
@@ -38,7 +40,7 @@ function renderWordPreview(text: string) {
 }
 
 export default function ProductDelivery({project:p, phase, disabled, editorBusy, error, onDownload, onWord, onGenerate,
-  onCopy, onPrepare, onExport, drafts, setDrafts, onPptxBusy}: Props) {
+  onCopy, onPrepare, onExport, drafts, setDrafts, onPptxBusy, draftSave}: Props) {
   const imported = !!p.courseware_source;
   const [pane, setPane] = useState<Pane>(imported ? 'lesson_plan' : 'pptx');
   const [selectedPage, setSelectedPage] = useState(0);
@@ -120,7 +122,7 @@ export default function ProductDelivery({project:p, phase, disabled, editorBusy,
     {error && <p className="cp-error" role="alert">{error}</p>}
     {pane === 'pptx' ? first >= 0 ?
       <EditablePptx project={p} disabled={disabled} index={p.pages[selectedPage]?.image_id ? selectedPage : first} onPageChange={setSelectedPage}
-        drafts={drafts} setDrafts={setDrafts} onBusy={onPptxBusy}/> :
+        drafts={drafts} setDrafts={setDrafts} onBusy={onPptxBusy} draftSave={draftSave}/> :
       <div className="cp-handoff-empty"><h3>请先完成页面制作</h3></div> :
       <div className="cp-delivery-pane cp-prep-doc">
         <div className="cp-word-controls">

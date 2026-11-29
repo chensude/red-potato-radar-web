@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
-import { ArrowDown, ArrowUp, Eraser, Play, ScanLine, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, Play, Save, ScanLine, Undo2 } from 'lucide-react';
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
+import type { DraftSave } from './editable-draft-storage';
 import { canCurveText, courseFontFamily, courseFonts, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFonts,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
@@ -17,7 +18,7 @@ type Point = {x:number;y:number};
 type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserStroke};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
 export type EditableDrafts = Record<number,PageDraft>;
-type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void};
+type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void;draftSave:DraftSave};
 const geometry = (r:Rect)=>({left:`${100*r.x}%`,top:`${100*r.y}%`,width:`${100*r.w}%`,height:`${100*r.h}%`});
 const clamp = (n:number,max=1)=>Math.min(max,Math.max(0,n));
 const layerIndex = (id:LayerId)=>Number(id.split('-')[1]);
@@ -67,7 +68,7 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
   });
 }
 
-export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy}:Props) {
+export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy,draftSave}:Props) {
   const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [brush,setBrush]=useState<EraserStroke>();
@@ -82,7 +83,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
   const selected=chosenLayer??(texts.length?'text-0':subjects.length?'subject-0':undefined);
-  const processing=disabled||!!busy||batching;
+  const processing=disabled||!!busy||batching||draftSave.loading;
   const canUndo=!!draft?.undo?.length&&!disabled&&!busy&&play===undefined&&!showOriginal;
   const available=project.pages.filter(p=>p.image_id).length;
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
@@ -403,9 +404,14 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     <header className="cp-editable-actions">
       <div className="cp-editable-tools">
         {edited<available&&<button type="button" className="cp-primary" disabled={processing||play!==undefined} onClick={()=>void splitRemaining()}><ScanLine size={16}/>{batching?'正在拆分…':edited?'拆分剩余页':'批量拆分文字'}</button>}
-        <span className="cp-editable-progress" role="status">{busy||`已拆分 ${edited} / ${available} 页`}</span>
+        <span className="cp-editable-progress" role="status">{draftSave.loading?'正在读取草稿…':busy||`已拆分 ${edited} / ${available} 页`}</span>
       </div>
-      {error&&<p role="alert">{error}</p>}
+      {edited>0&&<button type="button" disabled={processing||draftSave.saving||!draftSave.dirty}
+        className={draftSave.dirty&&edited===available?'cp-primary':undefined} title="保存到本机（Ctrl+S）"
+        aria-keyshortcuts="Control+s Meta+s" onClick={draftSave.save}>
+        <Save size={16}/>{draftSave.saving?'保存中…':draftSave.dirty?'保存':'已保存'}
+      </button>}
+      {(error||draftSave.error)&&<p role="alert">{error||draftSave.error}</p>}
     </header>
     <div className="cp-editable-main">
       <nav className="cp-editable-pages" aria-label="课件页面">

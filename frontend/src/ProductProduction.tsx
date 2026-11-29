@@ -11,19 +11,27 @@ import OutlineWorkspace from './OutlineWorkspace';
 import ProductStyle from './ProductStyle';
 import ProductDelivery from './ProductDelivery';
 import type { EditableDrafts } from './EditablePptx';
+import { loadEditableDrafts, removeEditableDrafts, storeEditableDrafts } from './editable-draft-storage';
 import { usePublishingGuard } from './usePublishingGuard';
 import { downloadCompanion, fileData, imageUrl, stage, useCourse, working } from './courseStudio';
 import type { CompanionKind, CompanionTemplate, CourseProject, CourseProps, ProductionTemplate } from './courseStudio';
 import './course-studio.css';
 const steps=['逐页页纲','主画面风格','制作页面','准备交付','导出商品'];
 const PAGE_SIZE=9;
-export default function ProductProduction(props:CourseProps&{initialEditable?:boolean}){
+export default function ProductProduction(props:CourseProps&{initialEditable?:boolean;draftScope:string}){
   const s=useCourse(props.initialProductId,props.report),p=s.project;
   const [tab,setTab]=useState(0),[preview,setPreview]=useState(''),[deleting,setDeleting]=useState('');
   const [pptxDrafts,setPptxDrafts]=useState<EditableDrafts>({});
-  const [exportedDrafts,setExportedDrafts]=useState<EditableDrafts>();
+  const [savedDrafts,setSavedDrafts]=useState<EditableDrafts>();
+  const [loadedDraftKey,setLoadedDraftKey]=useState<string>();
+  const [draftError,setDraftError]=useState<string>();
+  const [savingDraft,setSavingDraft]=useState(false);
   const [pptxBusy,setPptxBusy]=useState(false);
-  usePublishingGuard(Object.keys(pptxDrafts).length>0&&pptxDrafts!==exportedDrafts,pptxBusy,'还有未下载的 PPTX 修改，确定离开？');
+  const draftWrite=useRef(false);
+  const draftKey=p&&!p.courseware_source&&props.admin&&props.draftScope?props.draftScope+'/'+p.id:undefined;
+  const draftLoading=!!draftKey&&loadedDraftKey!==draftKey;
+  const draftDirty=!draftLoading&&Object.keys(pptxDrafts).length>0&&pptxDrafts!==savedDrafts;
+  usePublishingGuard(draftDirty,pptxBusy||savingDraft,'还有未保存的 PPTX 修改，确定离开？');
   const uploadCoursewareInput=useRef<HTMLInputElement>(null);
   const stepNavigation=useRef<HTMLElement>(null);
   const styleAction=useRef(false);
@@ -34,6 +42,34 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   const locked=s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   const preserveStyle=!!p&&(p.master_confirmed||p.pages.some(page=>!!page.image_id));
   useEffect(()=>{if(p){setTab(props.initialEditable?3:stage(p));setStyleDraft(undefined);}},[p?.id,props.initialEditable]);
+  useEffect(()=>{
+    if(!draftKey)return;
+    let active=true;
+    setDraftError(undefined);
+    void loadEditableDrafts(draftKey).then(saved=>{
+      if(!active)return;
+      const draft=saved??{};
+      setPptxDrafts(draft);
+      setSavedDrafts(draft);
+    }).catch(()=>{
+      if(active)setDraftError('暂时无法读取本机的 PPTX 草稿。');
+    }).finally(()=>{
+      if(active)setLoadedDraftKey(draftKey);
+    });
+    return ()=>{active=false;};
+  },[draftKey]);
+  useEffect(()=>{
+    if(!p||!props.admin)return;
+    function shortcut(event:KeyboardEvent){
+      if(!(event.ctrlKey||event.metaKey)||event.altKey||event.shiftKey||event.key.toLowerCase()!=='s')return;
+      event.preventDefault();
+      if(event.repeat||locked||pptxBusy||draftLoading)return;
+      if(s.dirty)void save();
+      if(draftDirty)void savePptx();
+    }
+    window.addEventListener('keydown',shortcut);
+    return ()=>window.removeEventListener('keydown',shortcut);
+  });
   useEffect(()=>setListPage(1),[query,s.projects.length]);
   function goToStep(next:number){
     setTab(next);
@@ -57,11 +93,28 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
     setDeleting(item.id);s.setError('');
     try{
       await api<{deleted:true;id:string}>('/production/delete-project',{id:item.id,version:item.version});
+      if(props.draftScope)void removeEditableDrafts(props.draftScope+'/'+item.id).catch(()=>undefined);
       s.setProjects(items=>items.filter(x=>x.id!==item.id));props.notify('商品已删除');
     }catch(e){s.setError((e as Error).message);props.report((e as Error).message);}
     finally{setDeleting('');}
   }
   async function save(extra:object={}){if(!p)return null;return s.action('save',{brief:p.brief,style:p.style,visual_guide:p.visual_guide,pages:p.pages,outline_confirmed:p.outline_confirmed,...extra});}
+  async function savePptx(){
+    if(!p||!draftKey||draftLoading||!draftDirty||pptxBusy||draftWrite.current)return;
+    draftWrite.current=true;
+    setSavingDraft(true);
+    setDraftError(undefined);
+    try{
+      const pages=Object.fromEntries(Object.entries(pptxDrafts).filter(([index,page])=>p.pages[Number(index)]?.image_id===page.imageId));
+      await storeEditableDrafts(draftKey,pages);
+      setSavedDrafts(pptxDrafts);
+    }catch{
+      setDraftError('PPTX 草稿保存失败，请再试一次。');
+    }finally{
+      draftWrite.current=false;
+      setSavingDraft(false);
+    }
+  }
   function editStyle(style:string,guide?:string){
     if(!p)return;
     const visual_guide=p.production_template==='class_meeting'?(guide??styleDraft?.visual_guide??p.visual_guide??''):'';
@@ -127,7 +180,6 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
     try{
       const {downloadCompletePack}=await import('./editable-pptx-export');
       await downloadCompletePack(current,pptxDrafts,onProgress);
-      setExportedDrafts(pptxDrafts);
     }catch(e){s.setError((e as Error).message);throw e;}finally{setPptxBusy(false);}
   }
   async function downloadWord(kind:CompanionKind,onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if((!current.outline_confirmed&&!current.courseware_source)||!current.companions?.[kind]){s.setError('请生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind,onProgress);}catch(e){const message=(e as Error).message;s.setError(message);throw e;}}
@@ -200,7 +252,8 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} phase={tab===4?'export':'prepare'} disabled={locked} editorBusy={pptxBusy}
     error={p.courseware_source||tab===4?s.error:undefined} onDownload={downloadProduct}
     onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)}
-    onPrepare={()=>goToStep(3)} onExport={()=>goToStep(4)} drafts={pptxDrafts} setDrafts={setPptxDrafts} onPptxBusy={setPptxBusy}/>;
+    onPrepare={()=>goToStep(3)} onExport={()=>goToStep(4)} drafts={pptxDrafts} setDrafts={setPptxDrafts} onPptxBusy={setPptxBusy}
+    draftSave={{loading:draftLoading,saving:savingDraft,dirty:draftDirty,error:draftError,save:()=>void savePptx()}}/>;
   return <section className="course-studio"><div className="cp-page-title"><div><button className="cp-back" onClick={()=>void backToProjects()}><ArrowLeft size={14}/>全部制作项目</button><h1>{p.brief.title||'新建商品'}{p.style_parent_id&&<small>换画风版</small>}</h1></div>{s.dirty&&<div className="cp-actions"><span className="cp-save-state">有未保存修改</span><button disabled={locked} onClick={()=>void save()}>保存</button></div>}</div>
     {!p.courseware_source&&<nav ref={stepNavigation} className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label}
       disabled={pptxBusy||(i===3&&artStage<3&&tab!==3)||(i===4&&!prepared&&tab!==4)}
