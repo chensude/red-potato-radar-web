@@ -10,7 +10,7 @@ export const courseFonts = {
   fredoka:{label:'Fredoka 圆体',family:'Fredoka',preview:'课件圆润数字',bold:true,file:'fredoka-bold.ttf',license:'fredoka-OFL.txt'},
   heiDigits:{label:'戏墨黑紧凑数字',family:'Radar Preview Xi Mo Hei Heavy Digits',preview:'课件戏墨黑数字',bold:false,file:'xi-mo-hei-heavy-digits.otf',license:'xi-mo-hei-OFL.txt'},
   songDigits:{label:'戏墨宋紧凑数字',family:'Radar Preview Xi Mo Song Digits',preview:'课件戏墨宋数字',bold:false,file:'xi-mo-song-digits.otf',license:'xi-mo-song-OFL.txt'},
-  puff:{label:'乐米泡芙体',family:'LemiPaoFuTI',preview:'课件乐米泡芙体',bold:false,local:true},
+  puff:{label:'乐米泡芙体',family:'LemiPaoFuTI',preview:'课件乐米泡芙体',bold:true,local:true},
   lemiBold:{label:'乐米厚黑体',family:'LemiHouHeiTi',preview:'课件乐米厚黑体',bold:false,local:true},
   quirky:{label:'小红奇趣体',family:'XiaoHongQiQvTi',preview:'课件小红奇趣体',bold:false,local:true},
 } as const;

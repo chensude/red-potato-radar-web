@@ -18,6 +18,7 @@ import './editable-pptx.css';
 type Point = {x:number;y:number};
 type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserPath};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
+type AppliedTypeface = {font:CourseFont;override:TextLayer['font']};
 export type EditableDrafts = Record<number,PageDraft>;
 type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void;draftSave:DraftSave};
 const geometry = (r:Rect)=>({left:`${100*r.x}%`,top:`${100*r.y}%`,width:`${100*r.w}%`,height:`${100*r.h}%`});
@@ -96,6 +97,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const viewport=useRef<HTMLDivElement>(null);
   const zoomAnchor=useRef<{point:Point;offset:Point}>(undefined);
+  const appliedFonts=useRef(new Map<string,AppliedTypeface>());
   const editGroup=useRef<{key:string;last:number}>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
@@ -109,6 +111,20 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
   const fontFor=(layer:TextLayer)=>resolveCourseFont(layer,page?.title??'',project.style);
+  const previewTypeface=texts.map((item,i)=>{
+    const key=`${draft?.imageId}:${i}`;
+    const requested=fontFor(item);
+    const ready=courseFontPairs(item,requested).every(([font,sample])=>courseFontIsReady(font,sample));
+    const previous=appliedFonts.current.get(key);
+    if (ready) return {key,ready,item,font:requested};
+    if (previous) {
+      const earlier={...item,font:previous.override};
+      if (courseFontPairs(earlier,previous.font).every(([font,sample])=>courseFontIsReady(font,sample))) {
+        return {key,ready,item:earlier,font:previous.font};
+      }
+    }
+    return {key,ready,item:{...item,font:'default' as const},font:'default' as const};
+  });
   const fontSamples=courseFontSamples(texts.flatMap(text=>courseFontPairs(text,fontFor(text))));
   const pageFonts=JSON.stringify(fontSamples);
   const selectedFont=currentText&&fontFor(currentText);
@@ -124,6 +140,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const paragraphSize=paragraph?Math.min(...paragraph.map(i=>
     fittedCourseFontSize(courseTextBox(texts[i],page.title),fontFor(texts[i])))):undefined;
   const canUnifySize=paragraphSize!==undefined&&paragraph?.some(i=>texts[i].size!==paragraphSize);
+
+  useLayoutEffect(()=>{
+    for (const entry of previewTypeface) {
+      if (entry.ready) appliedFonts.current.set(entry.key,{font:entry.font,override:entry.item.font});
+    }
+  });
 
   useEffect(()=>{
     let current=true;
@@ -568,10 +590,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           })}
           {texts.map((item,i)=>{
             const id=`text-${i}` as const;
-            const requested=fontFor(item);
-            const ready=courseFontPairs(item,requested).every(([font,sample])=>courseFontIsReady(font,sample));
-            const fontKey=ready?requested:'default';
-            const renderedItem=ready?item:{...item,font:'default' as const};
+            const {item:renderedItem,font:fontKey}=previewTypeface[i];
             const font=courseFonts[fontKey];
             const textBox=courseTextBox(renderedItem,page.title);
             const size=fittedCourseFontSize(textBox,fontKey);

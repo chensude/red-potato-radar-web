@@ -17,7 +17,8 @@
 }
 @font-face {
   font-family: "课件乐米泡芙体";
-  src: local("乐米泡芙体"), local("LemiPaoFuTI"), local("LemiPaoFuTI-Regular");
+  src: local("LemiPaoFuTI-Bold"), local("LemiPaoFuTI Bold"), local("乐米泡芙体"), local("LemiPaoFuTI");
+  font-weight: 700;
 }
 @font-face {
   font-family: "课件乐米厚黑体";
