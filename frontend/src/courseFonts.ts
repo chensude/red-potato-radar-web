@@ -22,8 +22,14 @@ export const courseFontFamily = (font:CourseFont) => `"${courseFonts[font].previ
 const weight = (font:CourseFont) => courseFonts[font].bold ? 700 : 400;
 
 export async function loadCourseFonts(fonts:Iterable<CourseFont>) {
-  await Promise.all(Array.from(new Set(fonts),font=>
-    document.fonts.load(`${weight(font)} 20px ${courseFontFamily(font)}`,'课堂标题').catch(()=>undefined)));
+  await Promise.all(Array.from(new Set(fonts),async font=>{
+    if (font==='default') return;
+    try {
+      await document.fonts.load(`${weight(font)} 20px "${courseFonts[font].preview}"`,'课堂标题');
+    } catch {
+      throw new Error(`${courseFonts[font].label}加载失败`);
+    }
+  }));
 }
 
 let canvas:CanvasRenderingContext2D|null|undefined;

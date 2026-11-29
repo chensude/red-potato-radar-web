@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowRight, Bookmark, LineChart, ChevronRight, Download, Filter, LayoutList, Pause, Play, Plus, Radar, RefreshCw, Search, ShieldCheck, Sparkles, Trash2, UserRound, X } from 'lucide-react';
-import { api, dateTime, isAbortError, setCsrf } from './api';
+import { api, ApiError, dateTime, isAbortError, setCsrf } from './api';
 import type { User, Product, Status, Job, Shop, DuplicateGroup, Log, CreatorProfile } from './types';
 import { Badge, Empty, Modal } from './components';
 import ProductTable from './ProductTable';
@@ -70,6 +70,7 @@ export default function App(){
   useEffect(()=>{
     if(!user)return;let alive=true,timer:number|undefined;const controller=new AbortController();
     const poll=async()=>{
+      let delay=15_000;
       try{
         const s=await api<Status>('/status',undefined,{signal:controller.signal,timeoutMs:15_000});if(!alive)return;setStatus(old=>sameStatus(old,s)?old:s);
         let current:Job|null=null;
@@ -82,8 +83,12 @@ export default function App(){
         if(current&&alive){setJob(old=>sameJob(old,current)?old:current);if(current.kind==='preview')setPreview(old=>sameJob(old,current)?old:current);
           if(['done','error','cancelled'].includes(current.status)&&lastFinished.current!==current.id){lastFinished.current=current.id;refresh();if(current.status==='error')notify(current.message,true);}
         }
-      }catch(e){if(alive&&!isAbortError(e))report(e);}
-      finally{if(alive)timer=window.setTimeout(()=>void poll(),3000);}
+        if(s.active||current&&!['done','error','cancelled'].includes(current.status))delay=3000;
+      }catch(e){
+        const transient=e instanceof ApiError&&[0,408,502,503,504].includes(e.status);
+        if(alive&&!transient&&!isAbortError(e))report(e);
+      }
+      finally{if(alive)timer=window.setTimeout(()=>void poll(),delay);}
     };
     void poll();return()=>{alive=false;if(timer!==undefined)window.clearTimeout(timer);controller.abort();};
   },[user?.id]);

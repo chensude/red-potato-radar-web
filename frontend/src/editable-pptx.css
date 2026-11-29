@@ -15,17 +15,17 @@
 }
 @font-face {
   font-family: "课件戏墨黑特粗";
-  src: url("/course-fonts/xi-mo-hei-heavy.otf") format("opentype");
+  src: url("/course-fonts/xi-mo-hei-heavy.woff2") format("woff2"), url("/course-fonts/xi-mo-hei-heavy.otf") format("opentype");
   font-display: swap;
 }
 @font-face {
   font-family: "课件文鼎楷体";
-  src: url("/course-fonts/ar-pl-ukai-cn.ttf") format("truetype");
+  src: url("/course-fonts/ar-pl-ukai-cn.woff2") format("woff2"), url("/course-fonts/ar-pl-ukai-cn.ttf") format("truetype");
   font-display: swap;
 }
 @font-face {
   font-family: "课件庆科黄油体";
-  src: url("/course-fonts/qingke-huangyou.ttf") format("truetype");
+  src: url("/course-fonts/qingke-huangyou.woff2") format("woff2"), url("/course-fonts/qingke-huangyou.ttf") format("truetype");
   font-display: swap;
 }
 .cp-editable-workspace {

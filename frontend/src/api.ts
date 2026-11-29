@@ -57,6 +57,7 @@ export async function fetchDownload(path:string,body:object,options:TransferOpti
   }catch(error){
     options.onProgress?.({phase:'error',loaded:0});
     if(controller.signal.aborted)throw new ApiError('下载超时，请重试；若再次超时，请联系管理员检查服务日志',408);
+    if(error instanceof TypeError)throw new ApiError('下载连接中断，请重新下载',0);
     throw error;
   }finally{window.clearTimeout(timer);}
 }
@@ -77,7 +78,10 @@ export async function api<T>(path: string, body?: object, options: ApiOptions = 
       body: body ? JSON.stringify(body) : undefined });
     let value: unknown;
     try { value = await r.json(); }
-    catch { throw new ApiError(r.ok ? '服务器返回格式异常' : `请求失败 (${r.status})`, r.status); }
+    catch (error) {
+      if (error instanceof TypeError && r.ok) throw error;
+      throw new ApiError(r.ok ? '服务器返回格式异常' : `请求失败 (${r.status})`, r.status);
+    }
     if (!r.ok) {
       if (r.status === 401 && path !== '/login') window.dispatchEvent(new Event('session-expired'));
       const message = value && typeof value === 'object' && 'error' in value ? String(value.error || '请求失败') : '请求失败';
@@ -87,6 +91,7 @@ export async function api<T>(path: string, body?: object, options: ApiOptions = 
   } catch (error) {
     if (timedOut) throw new ApiError('请求超时，请稍后重试', 408);
     if (options.signal?.aborted) throw cancelledError();
+    if (error instanceof TypeError) throw new ApiError('连接中断，请稍后重试', 0);
     throw error;
   } finally {
     if (timeout !== undefined) window.clearTimeout(timeout);

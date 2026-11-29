@@ -72,7 +72,7 @@ export async function exportEditablePptx(
   const usedFonts = new Set(project.pages.flatMap((page,i)=>
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts.filter(text=>text.text.trim())
       .map(text=>resolveCourseFont(text,page.title,project.style)):[]));
-  await loadCourseFonts(usedFonts);
+  await loadCourseFonts(usedFonts).catch(()=>undefined);
   const animationOrders:AnimationStep[][] = [];
   for (const [index,page] of project.pages.entries()) {
     const draft = drafts[index]?.imageId === page.image_id ? drafts[index] : undefined;
@@ -133,9 +133,20 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
   const fonts=[...used].map(key=>courseFonts[key]).filter(font=>'file' in font);
   if(fonts.length){
     await Promise.all(fonts.flatMap(font=>[font.file,font.license].map(async file=>{
-      const response=await fetch('/course-fonts/'+file);
-      if(!response.ok)throw new Error(`无法打包${font.label}，请重试。`);
-      zip.file('字体/'+file,await response.arrayBuffer());
+      const getFile=async()=>{
+        const response=await fetch('/course-fonts/'+file);
+        if(!response.ok)throw new Error();
+        return response.arrayBuffer();
+      };
+      try {
+        const bytes=await getFile().catch(error=>{
+          if(!(error instanceof TypeError))throw error;
+          return getFile();
+        });
+        zip.file('字体/'+file,bytes);
+      } catch {
+        throw new Error(`无法打包${font.label}，请重试。`);
+      }
     })));
     zip.file('字体/使用说明.txt','请安装本文件夹中的字体，再打开可编辑课件。文件夹内附有字体授权。\n');
   }

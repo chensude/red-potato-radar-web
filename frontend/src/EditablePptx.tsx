@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
 import { ArrowDown, ArrowUp, Play, ScanLine } from 'lucide-react';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
@@ -29,7 +29,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const [suggestions,setSuggestions]=useState<Selection[]>([]);
   const [showOriginal,setShowOriginal]=useState(false);
   const [play,setPlay]=useState<number>();
-  const [, refreshFonts]=useState(0);
+  const [loadedFonts,setLoadedFonts]=useState<{key:string;error?:string}>();
   const canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
@@ -47,7 +47,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   useEffect(()=>{
     if (!pageFonts) return;
     let current=true;
-    void loadCourseFonts(pageFonts.split(',') as CourseFont[]).then(()=>{if(current) refreshFonts(value=>value+1);});
+    loadCourseFonts(pageFonts.split(',') as CourseFont[]).then(
+      ()=>{if(current) setLoadedFonts({key:pageFonts});},
+      error=>{if(current) setLoadedFonts({key:pageFonts,error:error.message});},
+    );
     return ()=>{current=false;};
   },[pageFonts]);
 
@@ -73,8 +76,17 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       return current&&current.imageId===page?.image_id?{...items,[index]:change(current)}:items;
     });
   }
+  async function requestLayers<T>(body:object) {
+    const options={timeoutMs:90_000};
+    try {
+      return await api<T>('/production/editable-page',body,options);
+    } catch (error) {
+      if (!(error instanceof ApiError)||![0,502,503,504].includes(error.status)) throw error;
+      return api<T>('/production/editable-page',body,options);
+    }
+  }
   function splitPage(index:number,imageId:string,boxes:Selection[]) {
-    return api<PreparedPage>('/production/editable-page',{id:project.id,index,image_id:imageId,boxes});
+    return requestLayers<PreparedPage>({id:project.id,index,image_id:imageId,boxes});
   }
   async function prepare(boxes:Selection[],remove?:number,remainingSuggestions:Selection[]=[]) {
     const imageId=page?.image_id;
@@ -114,7 +126,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     setMode(undefined);
     setError('');
     try {
-      const result=await api<{suggestions:Selection[]}>('/production/editable-page',{
+      const result=await requestLayers<{suggestions:Selection[]}>({
         id:project.id,index,image_id:draft.imageId,boxes:draft.boxes,suggest_subjects:true,
       });
       setSuggestions(result.suggestions);
@@ -323,6 +335,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               <option value="">自动 · {courseFonts[resolveCourseFont({...currentText,font:undefined},page.title,project.style)].label}</option>
               {Object.entries(courseFonts).map(([key,font])=><option key={key} value={key}>{font.label}</option>)}
           </select></label>}
+          {currentText&&fontFor(currentText)!=='default'&&
+            (loadedFonts?.key!==pageFonts?<small aria-live="polite">字体加载中…</small>:
+              loadedFonts.error&&<small role="alert">{loadedFonts.error}</small>)}
           {currentText?<><label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2} onChange={event=>editText({text:event.target.value})}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))})}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onChange={event=>editText({color:event.target.value.slice(1)})}/></label></div>
