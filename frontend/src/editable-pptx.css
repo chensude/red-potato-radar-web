@@ -1,38 +1,4 @@
-@font-face {
-  font-family: "课件思源黑体";
-  src: url("/course-fonts/source-han-sans.otf") format("opentype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件戏墨宋";
-  src: url("/course-fonts/xi-mo-song.otf") format("opentype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件霞鹜文楷";
-  src: url("/course-fonts/lxgw-wenkai-lite.ttf") format("truetype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件戏墨黑特粗";
-  src: url("/course-fonts/xi-mo-hei-heavy.woff2") format("woff2"), url("/course-fonts/xi-mo-hei-heavy.otf") format("opentype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件猎人峻黑体";
-  src: url("/course-fonts/hunter-narrow-cn-heavy.ttf") format("truetype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件文鼎楷体";
-  src: url("/course-fonts/ar-pl-ukai-cn.woff2") format("woff2"), url("/course-fonts/ar-pl-ukai-cn.ttf") format("truetype");
-  font-display: swap;
-}
-@font-face {
-  font-family: "课件庆科黄油体";
-  src: url("/course-fonts/qingke-huangyou.woff2") format("woff2"), url("/course-fonts/qingke-huangyou.ttf") format("truetype");
-  font-display: swap;
-}
+@import './course-font-previews.css';
 .cp-editable-workspace {
   container-type: inline-size;
   min-width: 0;

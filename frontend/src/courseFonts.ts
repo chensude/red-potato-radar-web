@@ -40,15 +40,23 @@ export const courseFontFamily = (font:CourseFont) => `"${courseFonts[font].previ
 const weight = (font:CourseFont) => courseFonts[font].bold ? 700 : 400;
 export const defaultCourseLineHeight = 1.05;
 
-export async function loadCourseFonts(fonts:Iterable<CourseFont>) {
-  await Promise.all(Array.from(new Set(fonts),async font=>{
-    if (font==='default') return;
-    try {
-      await document.fonts.load(`${weight(font)} 20px "${courseFonts[font].preview}"`,'课堂标题');
-    } catch {
-      throw new Error(`${courseFonts[font].label}加载失败`);
-    }
-  }));
+export function courseFontSamples(layers:Iterable<readonly [CourseFont,string]>) {
+  const characters=new Map<CourseFont,Set<string>>();
+  for (const [font,text] of layers) {
+    if (font==='default'||!text.trim()) continue;
+    const sample=characters.get(font)??new Set<string>();
+    for (const letter of text) if (letter.trim()) sample.add(letter);
+    characters.set(font,sample);
+  }
+  return Array.from(characters,([font,sample])=>[font,[...sample].sort().join('')] as const);
+}
+
+export async function loadCourseFont(font:CourseFont,sample:string) {
+  try {
+    await document.fonts.load(`${weight(font)} 20px "${courseFonts[font].preview}"`,sample);
+  } catch {
+    throw new Error(`${courseFonts[font].label}加载失败`);
+  }
 }
 
 let canvas:CanvasRenderingContext2D|null|undefined;

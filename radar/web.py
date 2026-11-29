@@ -173,10 +173,15 @@ class Application:
             name = "index.html" if path in ('/', '/publish', '/publish/') else path.lstrip("/")
             f = (dist / name).resolve()
             if not f.is_relative_to(dist) or not f.is_file(): raise HTTPError(404, "未找到页面")
+            versioned_font = f.parent == dist / 'course-fonts' and re.fullmatch(
+                r'[a-z0-9-]+-common-[a-f0-9]{12}\.woff2', f.name,
+            )
             typ = mimetypes.guess_type(f)[0] or "application/octet-stream"
-            headers = [("Content-Type", typ + "; charset=utf-8")]
+            headers = [("Content-Type", "font/woff2" if versioned_font else typ + "; charset=utf-8")]
             if f.parent == dist / 'class-styles' and typ == 'image/webp':
                 headers.append(('Cache-Control','public, max-age=86400'))
+            if versioned_font:
+                headers.append(('Cache-Control','public, max-age=31536000, immutable'))
             return 200, f.read_bytes(), headers
         if path.startswith('/api/publish/'):
             return publishing.phone(self, env, method, path, q, body)

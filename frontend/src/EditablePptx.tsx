@@ -6,7 +6,7 @@ import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
-import { canCurveText, courseFontFamily, courseFonts, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFonts,
+import { canCurveText, courseFontFamily, courseFonts, courseFontSamples, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
@@ -77,7 +77,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const [suggestions,setSuggestions]=useState<Selection[]>([]);
   const [showOriginal,setShowOriginal]=useState(false);
   const [play,setPlay]=useState<number>();
-  const [loadedFonts,setLoadedFonts]=useState<{key:string;error?:string}>();
+  const [loadedFonts,setLoadedFonts]=useState<Partial<Record<CourseFont,{sample:string;error?:string}>>>({});
   const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const editGroup=useRef<{key:string;last:number}>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
@@ -92,15 +92,20 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
   const fontFor=(layer:TextLayer)=>resolveCourseFont(layer,page?.title??'',project.style);
-  const pageFonts=[...new Set(texts.map(fontFor))].sort().join(',');
+  const fontSamples=courseFontSamples(texts.map(text=>[fontFor(text),text.text]));
+  const pageFonts=JSON.stringify(fontSamples);
+  const selectedFont=currentText&&fontFor(currentText);
+  const selectedSample=fontSamples.find(([font])=>font===selectedFont)?.[1];
+  const selectedFontStatus=selectedFont?loadedFonts[selectedFont]:undefined;
 
   useEffect(()=>{
-    if (!pageFonts) return;
     let current=true;
-    loadCourseFonts(pageFonts.split(',') as CourseFont[]).then(
-      ()=>{if(current) setLoadedFonts({key:pageFonts});},
-      error=>{if(current) setLoadedFonts({key:pageFonts,error:error.message});},
-    );
+    for (const [font,sample] of JSON.parse(pageFonts) as [CourseFont,string][]) {
+      function finish(error?:string) {
+        if(current)setLoadedFonts(previous=>({...previous,[font]:{sample,error}}));
+      }
+      void loadCourseFont(font,sample).then(()=>finish(),error=>finish(error.message));
+    }
     return ()=>{current=false;};
   },[pageFonts]);
 
@@ -504,9 +509,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               <optgroup label="课件推荐">{recommendedCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
               <optgroup label="其他字体">{otherCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
           </select></label>}
-          {currentText&&fontFor(currentText)!=='default'&&
-            (loadedFonts?.key!==pageFonts?<small aria-live="polite">字体加载中…</small>:
-              loadedFonts.error&&<small role="alert">{loadedFonts.error}</small>)}
+          {selectedSample&&
+            (selectedFontStatus?.sample!==selectedSample?<small aria-live="polite">字体加载中…</small>:
+              selectedFontStatus.error&&<small role="alert">{selectedFontStatus.error}</small>)}
           {currentText?<><label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({text:event.target.value},'text')}/></label>
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>

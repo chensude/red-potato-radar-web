@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, courseFonts, courseTextBox, courseTextWidth, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
+import { canCurveText, courseFonts, courseFontSamples, courseTextBox, courseTextWidth, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -87,10 +87,10 @@ export async function exportEditablePptx(
   ppt.defineLayout({name:'COURSE',width:slideWidth,height:slideHeight});
   ppt.layout = 'COURSE';
   ppt.title = project.brief.title || '课件';
-  const usedFonts = new Set(project.pages.flatMap((page,i)=>
-    page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts.filter(text=>text.text.trim())
-      .map(text=>resolveCourseFont(text,page.title,project.style)):[]));
-  await loadCourseFonts(usedFonts).catch(()=>undefined);
+  const usedFonts = courseFontSamples(project.pages.flatMap((page,i)=>
+    page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts
+      .map(text=>[resolveCourseFont(text,page.title,project.style),text.text] as const):[]));
+  await Promise.allSettled(usedFonts.map(([font,sample])=>loadCourseFont(font,sample)));
   const slideEdits:{order:AnimationStep[];curves:Map<string,number>}[] = [];
   for (const [index,page] of project.pages.entries()) {
     const draft = drafts[index]?.imageId === page.image_id ? drafts[index] : undefined;
