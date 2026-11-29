@@ -130,6 +130,9 @@
 .course-studio button.cp-subject-suggestion:hover { background: #f6245630; }
 .cp-subject-suggestion span { padding: 2px 6px; border-radius: 0 0 4px 0; color: white; background: #b80e38; white-space: nowrap; }
 .cp-editable-layers { min-width: 0; border: 1px solid #dce3ed; border-radius: 10px; padding: 12px; }
+.cp-editable-layer-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cp-editable-layer-heading small { display: block; color: #52677f; font-weight: normal; margin-top: 2px; }
+.cp-editable-workspace .cp-editable-layer-heading button { padding: 4px 8px; white-space: nowrap; }
 .cp-editable-layer-list { display: grid; gap: 5px; max-height: min(21vh, 180px); overflow: auto; margin: 10px 0; }
 .cp-editable-layer-list button { justify-content: space-between; text-align: left; min-width: 0; }
 .cp-editable-layer-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -34,23 +34,25 @@ export function courseParagraphs(texts:TextLayer[],title:string,forLayout=false)
 }
 
 export function alignParagraph(
-  texts:TextLayer[],paragraph:number[],measure:(text:TextLayer)=>{width:number;fontSize:number},
+  texts:TextLayer[],paragraph:number[],measure:(text:TextLayer)=>{width:number;fontSize:number;leftInset:number},
 ) {
   const lines=paragraph.flatMap(index=>{
     const text=texts[index];
-    if (!text?.text.trim()||/[\r\n]/.test(text.text)) return [];
-    const {width,fontSize}=measure(text);
-    return [{index,text,width,inkHeight:fontSize*defaultCourseLineHeight/540,center:text.x+width/2}];
+    if (!text?.text.trim()) return [];
+    const {width,fontSize,leftInset}=measure(text);
+    const inkHeight=fontSize*(text.lineHeight??defaultCourseLineHeight)*text.text.split('\n').length/540;
+    const left=text.x+leftInset;
+    return [{index,text,width,left,leftInset,inkHeight,center:left+width/2}];
   }).sort((a,b)=>a.text.y+a.text.h/2-b.text.y-b.text.h/2);
   if (lines.length<2) return texts;
-  const lefts=lines.map(line=>line.text.x).sort((a,b)=>a-b);
+  const lefts=lines.map(line=>line.left).sort((a,b)=>a-b);
   const centers=lines.map(line=>line.center).sort((a,b)=>a-b);
   const spread=(values:number[])=>values[values.length-1]-values[0];
   const median=(values:number[])=>(values[Math.floor((values.length-1)/2)]+values[Math.ceil((values.length-1)/2)])/2;
   const centered=spread(centers)+.002<spread(lefts);
-  const widest=Math.max(...lines.map(line=>line.width));
-  const inset=centered?widest/2:0;
-  const anchor=Math.max(inset,Math.min(1-widest+inset,median(centered?centers:lefts)));
+  const minAnchor=Math.max(...lines.map(line=>line.leftInset+(centered?line.width/2:0)));
+  const maxAnchor=Math.min(...lines.map(line=>1-line.width+(centered?line.width/2:0)));
+  const anchor=Math.max(minAnchor,Math.min(maxAnchor,median(centered?centers:lefts)));
   const first=lines[0],last=lines[lines.length-1];
   const top=first.text.y+(first.text.h-first.inkHeight)/2;
   const bottom=last.text.y+(last.text.h+last.inkHeight)/2;
@@ -58,8 +60,8 @@ export function alignParagraph(
   const gap=Math.max(0,(bottom-top-ink)/(lines.length-1));
   let nextTop=Math.max(0,Math.min(top,1-ink-gap*(lines.length-1)));
   const aligned=[...texts];
-  for (const {index,text,width,inkHeight} of lines) {
-    const x=anchor-(centered?width/2:0);
+  for (const {index,text,width,leftInset,inkHeight} of lines) {
+    const x=anchor-(centered?width/2:0)-leftInset;
     const y=Math.max(0,Math.min(1-text.h,nextTop+(inkHeight-text.h)/2));
     aligned[index]={...text,x,y};
     nextTop+=inkHeight+gap;
