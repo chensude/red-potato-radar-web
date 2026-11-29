@@ -151,6 +151,11 @@ def pages_valid(pages, count=None):
 
 
 def note_issues(note):
+    if note.get('format')==2:
+        issues=[]
+        if len(note['body'])>600: issues.append('正文最多600字')
+        if not 8<=len(note['tags'])<=10: issues.append('标签需8—10个')
+        return issues
     title=note['title']; emoji=re.findall(r'[\U0001F300-\U0001FAFF\u2600-\u27BF]',title)
     length=len(title)+len(emoji)-title.count('\ufe0f')
     issues=[]
@@ -279,6 +284,8 @@ class CourseStudio:
         for page in p.get('pages',[]):
             value=page.get('image_id') if isinstance(page,dict) else None
             if isinstance(value,str) and value: result.add(value)
+        for page in p.get('note_pages',{}).values():
+            result.add(page['asset_id'])
         for value in p.get('note_images',[]):
             if isinstance(value,str) and value: result.add(value)
         for note in p.get('notes',[]):
@@ -538,6 +545,7 @@ class CourseStudio:
             if kind in ('sample','pages') and (not p.get('master_confirmed') or any(not x.get('scene') or not x.get('composition') for x in p['pages'])): raise ValueError('请先确认主画面并生成完整的逐页画面设计')
             if kind=='pages' and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先生成并检查一张样张')
             if kind in ('packaging','notes','note_background') and not any(x.get('image_id') for x in p['pages']): raise ValueError('请先制作实际商品页面')
+            if kind=='notes' and b.get('format')==2 and not p['pages'][0].get('image_id'): raise ValueError('请先完成课件第1页')
             if kind=='master' and not p.get('style'): raise ValueError('请先填写风格方向')
             if kind=='master' and confirmed_visuals(p): raise PublishError(409,'原版画面仍在，请刷新后另存新版再生成主画面')
             index=b.get('index',0)
@@ -554,6 +562,7 @@ class CourseStudio:
                     raise PublishError(409,'课件页面已有变化，请检查 PPTX 后再生成文案')
                 data['editable_pages']=current
             if kind=='page_design': data['adjustment']=adjustment
+            if kind=='notes' and b.get('format')==2: data['note_format']=2
             if kind=='note_background':
                 note_index=b.get('note_index');scene_mode=b.get('scene_mode')
                 if type(note_index)!=int or not 0<=note_index<len(p.get('notes',[])): raise ValueError('请选择要生成背景的笔记')
@@ -607,6 +616,9 @@ class CourseStudio:
                 if kind=='notes':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['keywords']=p.get('keywords') or ' '.join(filter(None,(p['brief'].get('title'),p['brief'].get('subject'))))
+                    if j['data'].get('note_format')==2:
+                        context['pages']=[{**page,**({'final_text':snapshot['text']} if (snapshot:=self.note_page_snapshot(p,page)) else {})}
+                                          for page in context['pages']]
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['actual_deliverables']=['完整课件PDF（按页纲顺序合并，图片版，文字不可单独编辑）']
@@ -616,6 +628,7 @@ class CourseStudio:
                     if p.get('companions',{}).get('script'):
                         context['actual_deliverables'].append('逐字稿DOCX' if p['companions'].get('template')=='class_meeting' else '逐页教师讲稿DOCX')
                 prompt=getattr(prompts,kind.upper())
+                if kind=='notes' and j['data'].get('note_format')==2: prompt=prompts.PRODUCT_NOTES
                 if p.get('production_template') == 'class_meeting':
                     if kind == 'outline': prompt = prompts.CLASS_MEETING_OUTLINE
                     elif kind in ('storyboard','page_design'): prompt += '\n' + prompts.CLASS_MEETING_LAYOUT
@@ -660,15 +673,17 @@ class CourseStudio:
                         p['notes']=[];p['note_images']=[]
                         p.pop('packaging',None)
                     elif kind=='notes':
-                        notes=self.validate_notes(raw.get('notes'),p,strict=True)
+                        format=j['data'].get('note_format')
+                        notes=self.validate_notes(raw.get('notes'),p,strict=True,format=format)
                         covers=set();used_scenes=set()
                         for index,note in enumerate(notes):
                             mode=('classroom','laptop')[index%2]
                             scene=note_scenes.choose(self.root,mode,exclude=used_scenes);used_scenes.add(scene['id'])
                             refs=note['page_refs']
-                            first=next((number for number in refs if number not in covers),refs[0])
+                            first=p['pages'][0]['number'] if format==2 else next((number for number in refs if number not in covers),refs[0])
                             covers.add(first)
-                            note.update(self.render_note_media(p,[first]+[number for number in refs if number!=first],mode,scene_id=scene['id']))
+                            numbers=[first]+[number for number in refs if number!=first]
+                            note.update(self.render_note_media(p,numbers,mode,scene_id=scene['id'],cover=format==2))
                         p['notes']=notes
                     elif kind=='companions':
                         p['companions']={k:field(raw,k,40000) for k in ('lesson_plan','script')}
@@ -874,17 +889,18 @@ class CourseStudio:
             if submit_error: raise submit_error
             raise ValueError('部分页面未能生成，已保存成功页面。可继续制作剩余页。')
 
-    def validate_notes(self,notes,p,strict):
-        expected=4 if strict else len(p.get('notes',[]))
-        valid_count=expected==4 if strict else 1<=expected<=8
-        if not isinstance(notes,list) or not valid_count or len(notes)!=expected: raise ValueError('应生成4篇不同搜索意图的笔记；编辑旧稿时请保留原有篇数')
+    def validate_notes(self,notes,p,strict,format=None):
+        expected=(5 if format==2 else 4) if strict else len(p.get('notes',[]))
+        if not isinstance(notes,list) or not 1<=expected<=8 or len(notes)!=expected: raise ValueError(f'请提供{expected}篇不同角度的笔记')
         result=[];allowed={x['number'] for x in p['pages'] if x.get('image_id')}
         for index,n in enumerate(notes):
             if not isinstance(n,dict): raise ValueError('笔记格式不正确')
             item={k:field(n,k,3000 if k=='body' else 300) for k in ('title','body','search_intent')}
+            if format==2 or not strict and p['notes'][index].get('format')==2: item['format']=2
             tags=n.get('tags');refs=n.get('page_refs')
             if not isinstance(tags,list) or not 1<=len(tags)<=15 or any(not isinstance(t,str) or not 1<=len(t)<=50 for t in tags): raise ValueError('笔记标签格式不正确')
-            if not isinstance(refs,list) or not 1<=len(refs)<=6 or any(type(v)!=int or v not in allowed for v in refs) or len(set(refs))!=len(refs): raise ValueError('笔记需引用1—6个不重复的已制作页号')
+            max_refs=5 if strict and format==2 else 6
+            if not isinstance(refs,list) or not 1<=len(refs)<=max_refs or any(type(v)!=int or v not in allowed for v in refs) or len(set(refs))!=len(refs): raise ValueError(f'笔记需引用1—{max_refs}个不重复的已制作页号')
             item.update(tags=[t.lstrip('#') for t in tags],page_refs=refs)
             if not item['title'] or not item['body']: raise ValueError('笔记标题或正文为空')
             item['issues']=note_issues(item);result.append(item)
@@ -904,15 +920,68 @@ class CourseStudio:
         return {'images':note.get('images',p.get('note_images',[])),
                 'image_pages':note.get('image_pages',p.get('note_image_pages',[])),
                 'image_mode':note.get('image_mode',p.get('note_mode','direct')),
-                **{key:note[key] for key in ('image_scene_id','image_background_id','image_corners') if key in note}}
+                **{key:note[key] for key in ('image_scene_id','image_background_id','image_corners','image_sources') if key in note}}
 
-    def render_note_media(self,p,numbers,mode,corners=None,scene_id=None,background_id=None):
+    @staticmethod
+    def note_page_snapshot(p,page):
+        snapshot=p.get('note_pages',{}).get(str(page['number']))
+        if snapshot and snapshot['source_id']==page.get('image_id'): return snapshot
+
+    def note_sources(self,p,numbers):
+        pages={page['number']:page for page in p['pages']}
+        return [snapshot['asset_id'] if (snapshot:=self.note_page_snapshot(p,pages[n])) else pages[n]['image_id'] for n in numbers]
+
+    def save_note_pages(self,b):
+        updates=b.get('pages')
+        if not isinstance(updates,list) or not 1<=len(updates)<=6: raise ValueError('请选择要同步的课件页面')
+        with self.lock:
+            p=self.get(b.get('id'))
+            if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新')
+            if p['job'] and p['job']['status'] in BLOCKING: raise PublishError(409,'请先处理制作任务')
+            current={page['number']:page.get('image_id') for page in p['pages']}
+            snapshots=p.setdefault('note_pages',{})
+            prepared=[];seen=set()
+            for item in updates:
+                if not isinstance(item,dict): raise ValueError('课件配图格式不正确')
+                number,source,digest=item.get('number'),item.get('source_id'),item.get('digest')
+                if type(number)!=int or number in seen or not source or source!=current.get(number):
+                    raise PublishError(409,'课件页面已更新，请刷新')
+                if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest): raise ValueError('课件配图格式不正确')
+                seen.add(number)
+                key=str(number)
+                old=snapshots.get(key)
+                if old and old['source_id']==source and old['digest']==digest: continue
+                prepared.append((key,source,digest,media.decode(item.get('data'),'JPEG'),field(item,'text',3000)))
+            if not prepared:return p
+            replaced=set()
+            with self.db.connect() as c:
+                for key,source,digest,raw,final_text in prepared:
+                    old=snapshots.get(key)
+                    if old: replaced.add(old['asset_id'])
+                    aid=uid()
+                    c.execute('INSERT INTO course_assets VALUES(?,?,?,?)',(aid,p['id'],raw,'image/jpeg'))
+                    snapshots[key]={'source_id':source,'asset_id':aid,'digest':digest,'text':final_text}
+                data={k:v for k,v in p.items() if k not in ('id','version','updated_at','job')}
+                cur=c.execute('UPDATE course_projects SET data=?,version=version+1,updated_at=? WHERE id=? AND version=?',
+                              (dump(data),stamp(),p['id'],p['version']))
+                if cur.rowcount!=1: raise PublishError(409,'项目已更新，请刷新')
+                for aid in replaced-self._asset_references(p):
+                    c.execute('DELETE FROM course_assets WHERE id=? AND project_id=?',(aid,p['id']))
+            return self.get(p['id'])
+
+    def render_note_media(self,p,numbers,mode,corners=None,scene_id=None,background_id=None,*,cover=False):
         available={x['number']:x for x in p['pages'] if x.get('image_id')}
         if not isinstance(numbers,list) or not 1<=len(numbers)<=6 or any(type(n)!=int or n not in available for n in numbers) or len(set(numbers))!=len(numbers):
             raise ValueError('请选择1—6个不重复的实际商品页')
-        images=[self.asset(available[n]['image_id'],p['id'])['data'] for n in numbers]
+        first=p['pages'][0]['number']
+        if cover and first not in available: raise ValueError('请先完成课件第1页')
+        evidence=[n for n in numbers if n!=first] if cover else numbers
+        source_ids=self.note_sources(p,([first]+evidence) if cover else numbers)
+        source_images=[self.asset(aid,p['id'])['data'] for aid in source_ids]
+        images=source_images[1:] if cover else source_images
+        output=[]
         metadata={'image_scene_id':'','image_background_id':'','image_corners':[]}
-        if mode=='collage': output=[media.collage(images,compact=True)]
+        if mode=='collage': output=[media.collage(images,compact=True)] if images else []
         elif mode=='direct': output=images
         elif mode in SCENES:
             scene=note_scenes.choose(self.root,mode,scene_id)
@@ -924,6 +993,17 @@ class CourseStudio:
             output=[media.screen_replace(background,image,corners) for image in images]
             metadata.update(image_background_id=background_id,image_corners=corners)
         else: raise ValueError('请选择展示方式')
+        if cover:
+            brief=p['brief']
+            cover_text=(self.note_page_snapshot(p,available[first]) or {}).get('text','').splitlines()
+            title=cover_text[0] if cover_text else available[first].get('title') or brief['title']
+            details=[f'{len(available)}页课件' if len(available)==len(p['pages']) else f'已制作{len(available)}页']
+            companions=p.get('companions',{})
+            if companions.get('lesson_plan'): details.append('配教案')
+            if companions.get('script'): details.append('配讲稿')
+            grade=' · '.join(filter(None,(brief.get('grade'),brief.get('subject'))))
+            output.insert(0,media.note_cover(source_images[0],title,grade,' · '.join(details)))
+            metadata['image_sources']=source_ids
         return {'images':[self.add_asset(p['id'],image) for image in output],'image_pages':numbers,'image_mode':mode,**metadata}
 
     def compose(self,b):
@@ -940,6 +1020,7 @@ class CourseStudio:
                 if not set(p['notes'][index]['page_refs']).issubset(set(numbers)): raise ValueError('图片需包含这篇文案引用的页面，可另加其他商品页')
             mode=b.get('mode')
             note=p['notes'][index] if p.get('notes') else {}
+            previous=self.note_media(p,note)['images']
             background_id=b.get('background_id');corners=b.get('corners');scene_id=b.get('scene_id')
             if mode in ('classroom','laptop') and not scene_id and note.get('image_mode')==mode:
                 scene_id=note.get('image_scene_id')
@@ -954,11 +1035,41 @@ class CourseStudio:
                 if not background_id or not (background_id==p.get('background_id') or (note.get('image_mode')=='custom' and background_id==note.get('image_background_id'))):
                     raise ValueError('请先上传背景')
                 if corners is None and background_id==note.get('image_background_id'): corners=note.get('image_corners')
-            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id)
+            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id,cover=b.get('format')==2 or bool(note.get('image_sources')))
             if p.get('notes'): p['notes'][index].update(rendered)
             else:
                 p['note_images']=rendered['images'];p['note_image_pages']=numbers;p['note_mode']=mode
-            return self.write(p)
+            result=self.write(p)
+            for aid in set(previous)-self._asset_references(p):
+                self.db.execute('DELETE FROM course_assets WHERE id=? AND project_id=?',(aid,p['id']))
+            return result
+
+    def refresh_note_media(self,b):
+        with self.lock:
+            p=self.get(b.get('id'))
+            if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新')
+            if p['job'] and p['job']['status'] in BLOCKING: raise PublishError(409,'请先处理制作任务')
+            notes=p['notes']
+            if not p['pages'] or not p['pages'][0].get('image_id'): raise ValueError('请先完成课件第1页')
+            indexes=b.get('indexes',list(range(len(notes))))
+            if not isinstance(indexes,list) or any(type(i)!=int or not 0<=i<len(notes) for i in indexes):
+                raise ValueError('请选择要更新的笔记')
+            replaced=set();changed=False
+            for index in dict.fromkeys(indexes):
+                note=notes[index];owned=self.note_media(p,note)
+                numbers=owned['image_pages'] or note['page_refs']
+                first=p['pages'][0]['number']
+                sources=self.note_sources(p,[first]+[n for n in numbers if n!=first])
+                if sources==owned.get('image_sources') and owned['images']: continue
+                note.update(self.render_note_media(p,numbers,owned['image_mode'],owned.get('image_corners'),
+                                                  owned.get('image_scene_id'),owned.get('image_background_id'),cover=True))
+                replaced.update(owned['images'])
+                changed=True
+            if not changed:return p
+            result=self.write(p)
+            for aid in replaced-self._asset_references(p):
+                self.db.execute('DELETE FROM course_assets WHERE id=? AND project_id=?',(aid,p['id']))
+            return result
 
     def export(self,b,binary=False):
         p=self.get(b.get('id'))
@@ -1078,6 +1189,7 @@ def route(store,user,method,path,q,b,env=None):
             result=store.export(b,binary=True)
             return 200,result['data'],[('Content-Type',result['mime']),('Content-Disposition',"attachment; filename*=UTF-8''"+quote(result['filename'])),('Cache-Control','no-store')]
         handlers={'save':store.save,'copy-style':store.copy_style,'upload':store.upload,'reference':store.reference,'import-courseware':store.import_courseware,'start':store.start,'resume':store.resume,'cancel':store.cancel,'compose':store.compose,'export':store.export,
+                  'note-pages':store.save_note_pages,'refresh-note-media':store.refresh_note_media,
                   'delete-project':store.delete_project,'delete-note':store.delete_note}
         action=path.rsplit('/',1)[-1]
         if action in handlers: return 200,handlers[action](b),[]

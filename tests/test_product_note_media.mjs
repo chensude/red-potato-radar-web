@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.mjs';
-import {canExportNote,noteMedia,noteModes,notePageMatches,selectedNotePages,toggleNotePage} from '../frontend/src/productNoteHelpers.ts';
+import {canExportNote,noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,notePageMatches,selectedNotePages,toggleNotePage} from '../frontend/src/productNoteHelpers.ts';
 const source=readFileSync(new URL('../frontend/src/ProductNotes.tsx',import.meta.url),'utf8');
 const compiled=transformSync('ProductNotes.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
@@ -19,7 +19,7 @@ function mount(project=p,extra={}){
     useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old[j]))){slots[i]=deps;effects.push(run);}},
     useCourse:()=>s,usePublishingGuard:()=>({}),api:async()=>({scenes}),isAbortError:()=>false,
-    working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),noteMedia,noteModes,canExportNote,notePageMatches,selectedNotePages,toggleNotePage,
+    working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,canExportNote,notePageMatches,selectedNotePages,toggleNotePage,
     CourseJobBar:'CourseJobBar',Modal:'Modal',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',ImageOff:'ImageOff',Search:'Search',Settings2:'Settings2',Sparkles:'Sparkles',Trash2:'Trash2',Layers3:'Layers3',LockKeyhole:'LockKeyhole',Monitor:'Monitor',Upload:'Upload',
     confirmAction:async message=>{confirmations.push(message);return confirmResult;},downloadPack:async(project,kind,indexes)=>calls.push({export:indexes}),fileData:async()=> 'image-data',});
   vm.runInContext(compiled,context);
@@ -45,7 +45,7 @@ test('note library searches product and note titles with nine cards per page',()
 
 test('editor removes product jump, raw image mode, keyword jargon and large generation panel',()=>{
   const app=mount();const allText=text(app.nodes());
-  assert.match(allText,/关联商品：家长会/);assert.doesNotMatch(allText,/笔记搜索词|长尾词|想覆盖|原页图片|查看商品|生成4篇笔记/);
+  assert.match(allText,/关联商品：家长会/);assert.doesNotMatch(allText,/笔记搜索词|长尾词|想覆盖|原页图片|查看商品|生成5篇笔记/);
   assert.deepEqual(noteModes.map(item=>item[0]),['classroom','laptop','collage','custom']);
   assert.equal(app.nodes().some(n=>n.props?.className==='cp-note-generate'),false);
   app.exactButton('重新生成').props.onClick();app.render();
@@ -69,7 +69,7 @@ test('only active note previews render and compose sends its scene and page IDs'
   assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='展示图片').props.src,'/api/production/assets/own1');
   app.modal('展示图片').props.close();app.render();
   app.button('应用配图').props.onClick();await app.settle();
-  assert.equal(app.calls[0].data.note_index,1);assert.equal(app.calls[0].data.mode,'laptop');assert.match(app.calls[0].data.scene_id,/^laptop-/);assert.deepEqual(Array.from(app.calls[0].data.pages),[2]);
+  assert.equal(app.calls[0].data.note_index,1);assert.equal(app.calls[0].data.mode,'laptop');assert.match(app.calls[0].data.scene_id,/^laptop-/);assert.deepEqual(Array.from(app.calls[0].data.pages),[1,2]);
 });
 
 test('30-page picker uses nine cards per page and exact page/title search, not a long editor grid',async()=>{
@@ -97,8 +97,8 @@ test('picker keeps required pages and max six; cancel leaves applied selection u
   for(let number=2;number<=6;number++){app.ariaButton('第'+number+'页，商品页'+number).props.onClick();app.render();}
   app.button('使用所选页面').props.onClick();app.render();
   assert.equal(app.button('导出本篇').props.disabled,true);assert.equal(app.button('全部导出').props.disabled,true);
-  app.ariaButton('第2页前移').props.onClick();app.render();app.button('应用配图').props.onClick();await app.settle();
-  assert.deepEqual(Array.from(app.calls[1].data.pages),[2,1,3,4,5,6]);assert.equal(app.button('导出本篇').props.disabled,false);
+  assert.equal(app.ariaButton('第2页前移').props.disabled,true);app.button('应用配图').props.onClick();await app.settle();
+  assert.deepEqual(Array.from(app.calls[1].data.pages),[1,2,3,4,5,6]);assert.equal(app.button('导出本篇').props.disabled,false);
 });
 
 test('selection helpers preserve order and reserve all required references under six-page limit',()=>{
@@ -160,22 +160,33 @@ test('reopening an applied AI note keeps its saved source even when a newer unus
   assert.equal(app.calls[0].data.background_id,'applied-ai');assert.deepEqual(JSON.parse(JSON.stringify(app.calls[0].data.corners)),corners);
 });
 
-test('single export sends current index and batch export leaves selection to server',async()=>{
-  const app=mount();await app.settle();app.button('笔记2').props.onClick();await app.settle();app.button('导出本篇').props.onClick();await app.settle();assert.deepEqual(Array.from(app.calls[0].export),[2]);
-  app.button('全部导出').props.onClick();await app.settle();assert.equal(app.calls[1].export,undefined);
+test('export refreshes legacy images and preserves the chosen note indexes',async()=>{
+  const app=mount();await app.settle();app.button('笔记2').props.onClick();await app.settle();app.button('导出本篇').props.onClick();await app.settle();
+  assert.equal(app.calls[0].path,'refresh-note-media');assert.deepEqual(Array.from(app.calls[0].data.indexes),[2]);assert.deepEqual(Array.from(app.calls[1].export),[2]);
+  app.button('全部导出').props.onClick();await app.settle();assert.deepEqual(Array.from(app.calls[2].data.indexes),[0,1,2,3]);assert.ok('export' in app.calls[3]);assert.equal(app.calls[3].export,undefined);
+});
+
+test('finished-page thumbnails are used only while they match the current slide',()=>{
+  const snapshot={source_id:'page1',asset_id:'finished1',digest:'saved',text:'修改后的标题'};
+  const project={...p,note_pages:{1:snapshot}};
+  const note={...p.notes[0],image_sources:['finished1']};
+  assert.equal(noteMediaNeedsRefresh(project,note),false);
+  assert.equal(notePageImage(project,project.pages[0]),'finished1');
+  assert.equal(notePageImage(project,{...project.pages[0],image_id:'replacement'}),'replacement');
+  assert.equal(noteMediaNeedsRefresh({...project,pages:[{...project.pages[0],image_id:'replacement'},project.pages[1]]},note),true);
 });
 
 test('legacy eight drafts are retained and regeneration confirms replacement',async()=>{
   const app=mount({...p,notes:[...p.notes,...p.notes]});assert.equal(app.nodes().filter(n=>n.props?.role==='tab').length,8);
-  app.exactButton('重新生成').props.onClick();app.render();app.button('重新生成4篇笔记').props.onClick();await app.settle();
+  app.exactButton('重新生成').props.onClick();app.render();app.button('重新生成5篇笔记').props.onClick();await app.settle();
   assert.match(app.confirmations[0],/现有 8 篇/);assert.equal(app.calls[0].path,'start');assert.equal(app.calls[0].data.kind,'notes');
 });
 
 test('first generation inherits product title when keywords are empty and cancellation does not save',async()=>{
-  const app=mount({...p,keywords:'',notes:[],note_images:[]});app.button('生成4篇笔记').props.onClick();app.render();
+  const app=mount({...p,keywords:'',notes:[],note_images:[]});app.button('生成5篇笔记').props.onClick();app.render();
   assert.equal(app.nodes().find(n=>n.type==='input'&&n.props.maxLength===2000).props.value,'家长会');
   app.button('取消').props.onClick();app.render();assert.equal(app.calls.length,0);
-  app.exactButton('生成笔记').props.onClick();app.render();const dialog=app.modal('生成笔记');walk(dialog).find(n=>n.type==='button'&&text(n)==='生成4篇笔记').props.onClick();await app.settle();
+  app.exactButton('生成笔记').props.onClick();app.render();const dialog=app.modal('生成笔记');walk(dialog).find(n=>n.type==='button'&&text(n)==='生成5篇笔记').props.onClick();await app.settle();
   assert.equal(app.calls[0].path,'save');assert.equal(app.calls[0].data.keywords,'家长会');assert.equal(app.calls[1].data.kind,'notes');
 });
 
@@ -195,7 +206,7 @@ test('generic virtual products generate notes without grade, subject or master c
   const app=mount({...p,brief:{...p.brief,title:'期中复盘',audience:'家长',grade:'',subject:''},master_confirmed:false,keywords:'',notes:[],note_images:[]});
   app.exactButton('生成笔记').props.onClick();app.render();
   app.nodes().find(node=>node.type==='input'&&node.props.maxLength===2000).props.onChange({target:{value:'期中复盘，无以规矩，不成方圆'}});app.render();
-  const submit=walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成4篇笔记');
+  const submit=walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成5篇笔记');
   assert.equal(submit.props.disabled,false);assert.doesNotMatch(text(app.modal('生成笔记')),/还缺少|年级|学科/);
   submit.props.onClick();await app.settle();
   assert.equal(app.calls[0].path,'save');assert.equal(app.calls[0].data.keywords,'期中复盘，无以规矩，不成方圆');
@@ -207,7 +218,7 @@ test('missing product prerequisites show exact reasons and link back without sub
   app.exactButton('生成笔记').props.onClick();app.render();
   const dialog=app.modal('生成笔记'),copy=text(dialog);
   assert.match(copy,/商品名称/);assert.match(copy,/使用人群/);assert.match(copy,/已确认的页纲/);assert.match(copy,/至少一张已制作的商品页面/);
-  const submit=walk(dialog).find(node=>node.type==='button'&&text(node)==='生成4篇笔记');
+  const submit=walk(dialog).find(node=>node.type==='button'&&text(node)==='生成5篇笔记');
   assert.equal(submit.props.disabled,true);submit.props.onClick();assert.equal(app.calls.length,0);
   app.exactButton('返回完善商品').props.onClick();app.render();
   assert.deepEqual(app.navigations,[{kind:'product',id:'p'}]);assert.equal(app.modal('生成笔记'),undefined);
@@ -217,5 +228,5 @@ test('confirmed outline still needs an actual product image before note generati
   const app=mount({...p,pages:p.pages.map(page=>({...page,image_id:''})),notes:[],note_images:[]});
   app.exactButton('生成笔记').props.onClick();app.render();
   assert.match(text(app.modal('生成笔记')),/至少一张已制作的商品页面/);
-  assert.equal(walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成4篇笔记').props.disabled,true);
+  assert.equal(walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成5篇笔记').props.disabled,true);
 });

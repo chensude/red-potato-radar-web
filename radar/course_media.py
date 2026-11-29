@@ -4,14 +4,15 @@ import io
 import math
 import re
 import zipfile
+from pathlib import Path
 from xml.sax.saxutils import escape
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 24_000_000
 MAX_FILE = 8 * 1024 * 1024
 
 
-def decode(value):
+def decode(value, output_format='PNG'):
     if not isinstance(value, str) or len(value) > MAX_FILE * 4 // 3 + 10:
         raise ValueError('图片最大8MB')
     try:
@@ -23,7 +24,8 @@ def decode(value):
             im = ImageOps.exif_transpose(im).convert('RGB')
             im.thumbnail((2400, 2400))
             out = io.BytesIO()
-            im.save(out, 'PNG')
+            if output_format=='JPEG': im.save(out,'JPEG',quality=90,subsampling=0)
+            else: im.save(out,'PNG')
             return out.getvalue()
     except Exception:
         raise ValueError('请选择有效的 PNG、JPEG 或 WebP 图片（最大2400万像素）') from None
@@ -37,6 +39,44 @@ def thumbnail(raw, width):
             height=max(1,round(preview.height*width/preview.width))
             preview=preview.resize((width,height),Image.Resampling.LANCZOS)
         out=io.BytesIO();preview.save(out,'WEBP',quality=86,method=3);return out.getvalue()
+
+
+def note_cover(raw, title, grade, details):
+    """Build a portrait cover from the finished first slide without redrawing it."""
+    slide=Image.open(io.BytesIO(raw)).convert('RGB')
+    canvas=ImageOps.fit(slide,(1200,1600)).filter(ImageFilter.GaussianBlur(42))
+    cream=Image.new('RGB',canvas.size,'#fff4de')
+    canvas=Image.blend(canvas,cream,.92)
+    draw=ImageDraw.Draw(canvas)
+    fonts=Path(__file__).resolve().parents[1]/'frontend'/'dist'/'course-fonts'
+    def font(size):
+        try: return ImageFont.truetype(str(fonts/'xi-mo-hei-heavy.otf'),size)
+        except OSError: return ImageFont.load_default(size=size)
+    if grade: draw.text((600,160),grade[:25],font=font(46),fill='#264537',anchor='mm')
+    title=title[:44]
+    split=len(title)>13
+    rows=[title[:math.ceil(len(title)/2)],title[math.ceil(len(title)/2):]] if split else [title]
+    title_font=font(104)
+    for size in range(104,42,-2):
+        title_font=font(size)
+        if max(draw.textlength(row,font=title_font) for row in rows)<=1030: break
+    for i,row in enumerate(rows):
+        highlight=row[:min(4,max(2,len(row)//2))] if i==0 else ''
+        left=600-draw.textlength(row,font=title_font)/2
+        if highlight:
+            draw.text((left,300+i*130),highlight,font=title_font,fill='#a02d25',anchor='lm')
+        draw.text((left+draw.textlength(highlight,font=title_font),300+i*130),row[len(highlight):],
+                  font=title_font,fill='#203b30',anchor='lm')
+    info_y=490 if split else 455
+    if details:
+        detail_font=font(40);width=draw.textlength(details,font=detail_font)+100
+        draw.rounded_rectangle((600-width/2,info_y-40,600+width/2,info_y+40),radius=36,fill='#f1dfb8')
+        draw.text((600,info_y),details,font=detail_font,fill='#82392e',anchor='mm')
+    hero=ImageOps.contain(slide,(1096,785),Image.Resampling.LANCZOS)
+    x=(1200-hero.width)//2;y=660+(785-hero.height)//2
+    draw.rounded_rectangle((x-10,y-10,x+hero.width+10,y+hero.height+10),radius=28,fill='#fff9ee')
+    canvas.paste(hero,(x,y))
+    out=io.BytesIO();canvas.save(out,'PNG');return out.getvalue()
 
 
 def pdf(images):

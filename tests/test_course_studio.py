@@ -44,9 +44,10 @@ class Client:
             return {'visual_guide':'小雨穿红色毛衣，统一墨绿标题'}
         if '完整主画面' in system:
             return {'pages':[{'number':x['number'],'scene':'森林课堂','composition':'右侧文字区'} for x in p['pages']]}
-        if '4篇不同' in system:
+        if '4篇不同' in system or '写5篇' in system:
+            count=5 if '写5篇' in system else 4
             body='一年级家长会PPT可以先从家校沟通目标开始整理。这套课件用具体的准备清单和交流任务，把会前准备与现场安排分开呈现。老师可以结合本班情况调整讲解，先用示例页梳理需要补充的内容，再检查设备与展示顺序。'
-            return {'notes':[{'title':f'一年级家长会PPT🌿新手老师准备单{i}','body':body,'tags':['一年级家长会','家长会PPT','班主任','课件','准备','小学','教育','家校沟通'],'page_refs':[p['pages'][i%len(p['pages'])]['number']],'search_intent':f'准备场景{i}'} for i in range(4)]}
+            return {'notes':[{'title':f'一年级家长会PPT🌿新手老师准备单{i}','body':body,'tags':['一年级家长会','家长会PPT','班主任','课件','准备','小学','教育','家校沟通'],'page_refs':[p['pages'][i%len(p['pages'])]['number']],'search_intent':f'准备场景{i}'} for i in range(count)]}
         return {'lesson_plan':'教案','script':'逐页讲稿','title':'商品标题','description':'实际商品说明'}
     def request(self,path,body=None):
         if body is not None:
@@ -361,6 +362,38 @@ class CourseTests(unittest.TestCase):
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
             self.assertIn('01/01.png',z.namelist());self.assertIn('一年级',z.read('01/笔记.txt').decode())
+    def test_saved_note_pages_feed_five_notes_and_first_export_image(self):
+        self.finished()
+        def upload(number,color,digest,text):
+            source=self.p['pages'][number-1]['image_id']
+            self.p=self.s.save_note_pages({'id':self.p['id'],'version':self.p['version'],'pages':[
+                {'number':number,'source_id':source,'digest':digest*64,'data':base64.b64encode(png(color)).decode(),'text':text}]})
+            return self.p['note_pages'][str(number)]['asset_id']
+        first=upload(1,'red','a','封面定稿');second=upload(2,'blue','b','内页定稿')
+        with patch.object(self.s,'launch'):
+            started=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'notes','format':2})
+        original=Client.analyze
+        def verify_model(client,system,user):
+            context=json.loads(user)
+            self.assertIn('使用建议',system)
+            self.assertEqual([page['final_text'] for page in context['pages']],['封面定稿','内页定稿'])
+            return original(client,system,user)
+        with patch.object(Client,'analyze',verify_model): self.s.run(started['job']['id'])
+        self.p=self.s.get(self.p['id']);notes=self.p['notes']
+        self.assertEqual(self.p['job']['status'],'done')
+        self.assertEqual(len(notes),5)
+        self.assertEqual(notes[1]['image_sources'],[first,second])
+        cover=Image.open(io.BytesIO(self.s.asset(notes[1]['images'][0])['data']))
+        self.assertEqual(cover.size,(1200,1600))
+        self.assertGreater(cover.getpixel((600,1000))[0],230)
+        replaced=upload(1,'yellow','c','新的封面定稿')
+        self.p=self.s.refresh_note_media({'id':self.p['id'],'version':self.p['version'],'indexes':[1]})
+        updated=self.p['notes'][1]
+        self.assertEqual(updated['body'],notes[1]['body'])
+        self.assertEqual(updated['image_sources'],[replaced,second])
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[1]},binary=True)
+        with zipfile.ZipFile(io.BytesIO(result['data'])) as z:
+            self.assertEqual(z.read('02/01.png'),self.s.asset(updated['images'][0])['data'])
     def test_generic_notes_start_without_grade_subject_or_master_confirmation(self):
         self.finished()
         self.p['brief'].update(title='期中复盘',audience='家长',grade='',subject='')

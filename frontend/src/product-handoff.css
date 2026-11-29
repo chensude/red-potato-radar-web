@@ -79,6 +79,11 @@
 .cp-listing-preview .cp-listing-title{background:#fafbfc;border:1px solid #edf0f4;border-radius:8px;padding:12px 14px;font-size:13px;line-height:1.8;max-height:94px;overflow:auto;overflow-wrap:anywhere}
 .cp-listing-description{display:flex;flex-direction:column;min-height:0;flex:1}
 .cp-listing-body{background:#fafbfc;border:1px solid #edf0f4;border-radius:8px;padding:15px;flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.9;color:#55637a}
+.cp-video-prompt{border-top:1px solid var(--cp-border);margin:0 24px;padding:16px 0}
+.cp-video-prompt>summary{cursor:pointer;font-size:14px;font-weight:600}
+.cp-video-prompt>div{display:grid;gap:10px;margin-top:12px}
+.cp-video-prompt button{justify-self:end}
+.cp-video-prompt pre{box-sizing:border-box;margin:0;max-height:340px;overflow:auto;overscroll-behavior:contain;padding:14px;background:#fafbfc;border:1px solid #edf0f4;border-radius:8px;font:inherit;font-size:13px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
 .cp-document-preview:focus-visible,.cp-listing-body:focus-visible,.cp-listing-title:focus-visible{outline:2px solid #ffd5e1;outline-offset:2px}
 .cp-download-feedback{margin-top:14px;padding:15px;border:1px solid #f4dce4;background:#fff8fa;border-radius:10px;color:#667389;font-size:12px}
 .cp-download-heading{display:flex;align-items:center;gap:8px}.cp-download-heading>svg{flex-shrink:0;color:#fa2455}.cp-download-heading>strong{font-size:12px;font-weight:500;color:#49566c}.cp-download-heading>small{margin-left:auto;font-variant-numeric:tabular-nums;font-size:10px;white-space:nowrap}

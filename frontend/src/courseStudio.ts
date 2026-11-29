@@ -5,15 +5,15 @@ import { usePublishingGuard } from './usePublishingGuard';
 export type CoursePage={number:number;title:string;body:string;scene:string;composition:string;image_id?:string};
 export type CourseNoteBackground={asset_id:string;mode:'classroom'|'laptop';corners:number[][];prompt:string};
 export type CourseScene={id:string;name:string;mode:'classroom'|'laptop';url:string;corners:number[][]};
-export type CourseNote={title:string;body:string;tags:string[];page_refs:number[];search_intent:string;issues:string[];images?:string[];image_pages?:number[];image_mode?:string;image_scene_id?:string;image_background_id?:string;image_corners?:number[][];background?:CourseNoteBackground};
+export type CourseNote={title:string;body:string;tags:string[];page_refs:number[];search_intent:string;issues:string[];images?:string[];image_pages?:number[];image_sources?:string[];image_mode?:string;image_scene_id?:string;image_background_id?:string;image_corners?:number[][];background?:CourseNoteBackground};
 export type CourseJob={id:string;kind:string;status:string;message:string;data:{tasks:Record<string,string>;done:string[];model:string;submitting?:number;index?:number;failed_pages?:string[]}};
 export type CompanionTemplate='general'|'class_meeting';
 export type ProductionTemplate='general'|'class_meeting';
 export type CourseStyle={name:string;description:string;visual_guide?:string};
 export type CourseStylePreview=CourseStyle&{preview_url:string;thumbnail_url:string};
 export type CompanionKind='lesson_plan'|'script';
-export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;visual_guide?:string;style_parent_id?:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;courseware_source?:string|null;production_template?:ProductionTemplate;style_options?:CourseStyle[];companions?:{lesson_plan:string;script:string;template?:CompanionTemplate};packaging?:{title:string;description:string;editable_pptx?:boolean};keywords:string;notes:CourseNote[];note_count?:number;note_titles?:string[];note_images:string[];note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
-export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
+export type CourseProject={id:string;version:number;updated_at:string;brief:{title:string;audience:string;grade:string;subject:string;scenario:string;page_count:number;reference_text:string};pages:CoursePage[];style:string;visual_guide?:string;style_parent_id?:string;master_id:string;master_confirmed:boolean;outline_confirmed:boolean;reference_id:string;background_id?:string;courseware_source?:string|null;production_template?:ProductionTemplate;style_options?:CourseStyle[];companions?:{lesson_plan:string;script:string;template?:CompanionTemplate};packaging?:{title:string;description:string;editable_pptx?:boolean};keywords:string;notes:CourseNote[];note_count?:number;note_titles?:string[];note_images:string[];note_pages?:Record<number,{source_id:string;asset_id:string;digest:string;text:string}>;note_image_pages?:number[];note_mode?:string;job:CourseJob|null};
+export type CourseProps={initialProductId?:string;initialOpportunityId?:string;admin:boolean;draftScope?:string;notify:(s:string)=>void;report:(s:string)=>void;onSelect:(id:string)=>void;onNext:(id:string)=>void};
 export type AssetWidth=320|480|960;
 const THUMBNAIL_VERSION=2;
 export const imageUrl=(id:string,width?:AssetWidth)=>'/api/production/assets/'+id+(width?'?w='+width+'&v='+THUMBNAIL_VERSION:'');
@@ -46,7 +46,7 @@ export function useCourse(id:string|undefined,report:(s:string)=>void){
     timer=window.setTimeout(()=>void poll(),2500);
     return()=>{alive=false;if(timer!==undefined)window.clearTimeout(timer);controller.abort();};
   },[id,project?.job?.status]);
-  async function action(path:string,data:object={}){if(requesting.current)return null;requesting.current=true;setBusy(true);setError('');try{const timeoutMs=['upload','reference','import-courseware'].includes(path)?120_000:undefined;const p=await api<CourseProject>('/production/'+path,{id:project?.id,version:project?.version,...data},{timeoutMs});if(mounted.current){setProject(p);setDirty(false);}return p;}catch(e){const message=(e as Error).message;if(mounted.current)setError(message);report(message);return null;}finally{requesting.current=false;if(mounted.current)setBusy(false);}}
+  async function action(path:string,data:object={}){if(requesting.current)return null;requesting.current=true;setBusy(true);setError('');try{const timeoutMs=['upload','reference','import-courseware','note-pages','refresh-note-media','compose'].includes(path)?120_000:undefined;const p=await api<CourseProject>('/production/'+path,{id:project?.id,version:project?.version,...data},{timeoutMs});if(mounted.current){setProject(p);setDirty(false);}return p;}catch(e){const message=(e as Error).message;if(mounted.current)setError(message);report(message);return null;}finally{requesting.current=false;if(mounted.current)setBusy(false);}}
   function edit(next:CourseProject){
     if(project){
       const briefChanged=JSON.stringify(next.brief)!==JSON.stringify(project.brief);

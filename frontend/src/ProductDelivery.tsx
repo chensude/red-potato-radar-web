@@ -8,6 +8,7 @@ import EditablePptx from './EditablePptx';
 import type { EditableDrafts } from './EditablePptx';
 import type { DraftSave } from './editable-draft-storage';
 import type { Dispatch, SetStateAction } from 'react';
+import videoPrompt from './class-meeting-video-prompt.txt?raw';
 import './product-handoff.css';
 
 type Pane = CompanionKind | 'pptx';
@@ -101,6 +102,13 @@ export default function ProductDelivery({project:p, phase, disabled, editorBusy,
             <button onClick={() => onCopy(p.packaging!.description,'商品详情')}>复制详情</button></div>
             <div className="cp-listing-body" role="region" aria-label="商品详情内容" tabIndex={0}>{p.packaging.description}</div></section>
         </div>}
+        <details className="cp-video-prompt">
+          <summary>情景教学视频提示词</summary>
+          <div>
+            <button type="button" onClick={() => onCopy(videoPrompt.trimEnd(),'情景教学视频提示词')}>复制提示词</button>
+            <pre tabIndex={0} aria-label="情景教学视频提示词全文">{videoPrompt}</pre>
+          </div>
+        </details>
       </section>
     </div>;
   }

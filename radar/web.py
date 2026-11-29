@@ -84,7 +84,7 @@ class Application:
         path = env.get('PATH_INFO')
         limit = (40 * 1024 * 1024 if path in ('/api/studio/export', '/api/studio/product-import') else
                  12 * 1024 * 1024 if path in ('/api/note-image-upload', '/api/studio/material-upload', '/api/production/upload', '/api/production/reference', '/api/production/import-courseware') else
-                 3 * 1024 * 1024 if path in ('/api/course-calendar/preview', '/api/course-calendar/import') else 256000)
+                 3 * 1024 * 1024 if path in ('/api/course-calendar/preview', '/api/course-calendar/import', '/api/production/note-pages') else 256000)
         if length < 0 or length > limit: raise HTTPError(413, "单次提交过大")
         if env.get("CONTENT_TYPE", "").split(";")[0] != "application/json": raise HTTPError(400, "请使用 JSON 请求")
         try: body = json.loads(env["wsgi.input"].read(length))

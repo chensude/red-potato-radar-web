@@ -15,6 +15,7 @@ function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,dr
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
     useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial});},
     Modal:'Modal',DownloadStatus:'DownloadStatus',EditablePptx:'EditablePptx',ScanLine:'icon',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
+    videoPrompt:readFileSync(new URL('../frontend/src/class-meeting-video-prompt.txt',import.meta.url),'utf8'),
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
@@ -101,6 +102,17 @@ test('delivery manifest lists editable PPTX and Word, with listing copy separate
   assert.doesNotMatch(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/教学设计 Word/);assert.match(copy,/逐页讲稿 Word/);
   assert.doesNotMatch(copy,/逐页 PNG|展示拼图|商品说明\.txt/);
   assert.ok(ui.button('复制标题'));
+});
+
+test('video prompt is collapsed on export and copies the supplied three-step text',()=>{
+  const ui=mount('ProductDelivery',{phase:'export'});
+  const details=ui.nodes().find(node=>node.type==='details'&&text(node).includes('情景教学视频提示词'));
+  assert.ok(details);assert.equal(details.props.open,undefined);
+  ui.button('复制提示词').props.onClick();
+  assert.equal(ui.calls[0][2],'情景教学视频提示词');
+  assert.match(ui.calls[0][1],/第一步：梳理主题班会情景教学视频脚本/);
+  assert.match(ui.calls[0][1],/场景编号 \| 对应对话脚本/);
+  assert.match(ui.calls[0][1],/第三步：罗列AI视频生成提示词/);
 });
 
 test('product documents can be reviewed without duplicate copy or download controls',()=>{
