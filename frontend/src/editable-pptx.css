@@ -13,6 +13,21 @@
   src: url("/course-fonts/lxgw-wenkai-lite.ttf") format("truetype");
   font-display: swap;
 }
+@font-face {
+  font-family: "课件戏墨黑特粗";
+  src: url("/course-fonts/xi-mo-hei-heavy.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件文鼎楷体";
+  src: url("/course-fonts/ar-pl-ukai-cn.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件庆科黄油体";
+  src: url("/course-fonts/qingke-huangyou.ttf") format("truetype");
+  font-display: swap;
+}
 .cp-editable-workspace {
   container-type: inline-size;
   min-width: 0;
@@ -127,10 +142,18 @@
   z-index: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .cp-editable-layer[data-fade="true"] { animation: cp-classroom-fade 500ms ease-out both; }
+  .cp-editable-layer[data-entrance="fade"] { animation: cp-classroom-fade 500ms ease-out both; }
+  .cp-editable-layer[data-entrance="wipe"] { animation: cp-classroom-wipe 500ms ease-out both; }
+  .cp-editable-layer[data-entrance="fly"] { animation: cp-classroom-fly 500ms ease-out both; }
+  .cp-editable-layer[data-entrance="zoom"] { animation: cp-classroom-zoom 500ms ease-out both; }
   @keyframes cp-classroom-fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes cp-classroom-wipe { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+  @keyframes cp-classroom-fly { from { transform: translateY(56.25cqw); } to { transform: translateY(0); } }
+  @keyframes cp-classroom-zoom { from { transform: scale(0); } to { transform: scale(1); } }
 }
 .cp-editable-timeline { margin-top: 12px; border-top: 1px solid #e4e8ef; padding-top: 10px; }
+.cp-editable-timeline summary { cursor: pointer; margin-bottom: 8px; }
+.cp-editable-main:not(:has(.cp-editable-timeline[open])) .cp-editable-animation-marker { display: none; }
 .cp-editable-step { padding: 8px 0; border-bottom: 1px solid #e4e8ef; }
 .cp-editable-step > p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 5px; }
 .cp-editable-workspace .cp-editable-step button { padding: 5px 8px; }

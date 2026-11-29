@@ -1,4 +1,4 @@
-import type { AnimationStep, LayerId, TextLayer } from './editable-pptx-export';
+import type { AnimationStep, LayerId, SubjectLayer, TextLayer } from './editable-pptx-export';
 
 const normalize = (value: string) => value.normalize('NFKC').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 
@@ -26,4 +26,15 @@ export function classroomSteps(texts: TextLayer[], title: string): AnimationStep
     }
   }
   return rows.map(row => ({effect:'fade', layers:row.layers}));
+}
+
+export function addSubjectAnimation(steps:AnimationStep[],texts:TextLayer[],source:SubjectLayer,index:number):AnimationStep[] {
+  const layer=`subject-${index}` as const;
+  const middle=(rect:{y:number;h:number})=>rect.y+rect.h/2;
+  const sameRow=steps.findIndex(step=>step.layers.some(id=>{
+    const text=id.startsWith('text-')?texts[Number(id.slice(5))]:undefined;
+    return text&&Math.abs(middle(text)-middle(source)) <= Math.max(.08,text.h);
+  }));
+  return sameRow>=0 ? steps.map((step,i)=>i===sameRow?{...step,layers:[...step.layers,layer]}:step) :
+    [...steps,{effect:'fly',layers:[layer]}];
 }

@@ -2,10 +2,12 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { courseFonts } from './courseFonts';
+import { courseFonts, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
+import { entranceEffects } from './course-effects';
+import type { EntranceEffect } from './course-effects';
 
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
@@ -13,7 +15,7 @@ export type TextLayer = Rect & {text:string;color:string;size:number;colors?:str
 export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
 export type PreparedPage = {background:string;texts:TextLayer[];subjects:SubjectLayer[]};
-export type AnimationStep = {effect:'appear'|'fade';layers:LayerId[]};
+export type AnimationStep = {effect:EntranceEffect;layers:LayerId[]};
 export type EditablePage = PreparedPage & {boxes:Selection[];animations:AnimationStep[];imageId:string};
 
 export function countEditablePages(project:CourseProject,drafts:Record<number,EditablePage>) {
@@ -35,14 +37,24 @@ function clickTiming(steps:{effect:AnimationStep['effect'];ids:string[]}[]) {
   const slideEvent = (name:'Prev'|'Next') =>
     `<p:${name.toLowerCase()}CondLst><p:cond evt="on${name}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:${name.toLowerCase()}CondLst>`;
   let node = 2;
+  function entrance(effect:EntranceEffect,target:string) {
+    if (effect==='appear') return '';
+    const timing = (hold=false) => `<p:cTn id="${++node}" dur="500"${hold?' fill="hold"':''}/>`;
+    const interpolation = (axis:string,from:string|number,to:string) =>
+      `<p:anim calcmode="lin" valueType="num"><p:cBhvr${effect==='fly'?' additive="base"':''}>${timing(true)}${target}<p:attrNameLst><p:attrName>${axis}</p:attrName></p:attrNameLst></p:cBhvr><p:tavLst><p:tav tm="0"><p:val><p:${typeof from==='number'?'fltVal':'strVal'} val="${from}"/></p:val></p:tav><p:tav tm="100000"><p:val><p:strVal val="${to}"/></p:val></p:tav></p:tavLst></p:anim>`;
+    if (effect==='fly') return interpolation('ppt_x','#ppt_x','#ppt_x')+interpolation('ppt_y','1+#ppt_h/2','#ppt_y');
+    if (effect==='zoom') return interpolation('ppt_w',0,'#ppt_w')+interpolation('ppt_h',0,'#ppt_h');
+    const filter = effect==='wipe'?'wipe(right)':'fade';
+    return `<p:animEffect transition="in" filter="${filter}"><p:cBhvr>${timing()}${target}</p:cBhvr></p:animEffect>`;
+  }
   const effects = steps.map(({effect,ids})=>{
     const group=++node, parallel=++node;
+    const {preset,subtype}=entranceEffects[effect];
     const actions=ids.map((shape,index)=>{
       const effectId=++node;
       const target=`<p:tgtEl><p:spTgt spid="${shape}"/></p:tgtEl>`;
       const set=`<p:set><p:cBhvr><p:cTn id="${++node}" dur="1" fill="hold">${condition('0')}</p:cTn>${target}<p:attrNameLst><p:attrName>style.visibility</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>`;
-      const fade=effect==='fade'?`<p:animEffect transition="in" filter="fade"><p:cBhvr><p:cTn id="${++node}" dur="500"/>${target}</p:cBhvr></p:animEffect>`:'';
-      return `<p:par><p:cTn id="${effectId}" presetID="${effect==='fade'?10:1}" presetClass="entr" presetSubtype="0" fill="hold" grpId="0" nodeType="${index?'withEffect':'clickEffect'}">${condition('0')}<p:childTnLst>${set}${fade}</p:childTnLst></p:cTn></p:par>`;
+      return `<p:par><p:cTn id="${effectId}" presetID="${preset}" presetClass="entr" presetSubtype="${subtype}" fill="hold" grpId="0" nodeType="${index?'withEffect':'clickEffect'}">${condition('0')}<p:childTnLst>${set}${entrance(effect,target)}</p:childTnLst></p:cTn></p:par>`;
     }).join('');
     return container(group,'indefinite',container(parallel,'0',actions));
   }).join('');
@@ -57,6 +69,10 @@ export async function exportEditablePptx(
   ppt.defineLayout({name:'COURSE',width:slideWidth,height:slideHeight});
   ppt.layout = 'COURSE';
   ppt.title = project.brief.title || '课件';
+  const usedFonts = new Set(project.pages.flatMap((page,i)=>
+    page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts.filter(text=>text.text.trim())
+      .map(text=>resolveCourseFont(text,page.title,project.style)):[]));
+  await loadCourseFonts(usedFonts);
   const animationOrders:AnimationStep[][] = [];
   for (const [index,page] of project.pages.entries()) {
     const draft = drafts[index]?.imageId === page.image_id ? drafts[index] : undefined;
@@ -74,9 +90,10 @@ export async function exportEditablePptx(
       const runs=layer.colors?.length?Array.from(layer.text,(char,index)=>({
         text:char,options:{color:layer.colors?.[index]||layer.color},
       })):layer.text;
-      const font=courseFonts[layer.font??'default'];
+      const fontKey=resolveCourseFont(layer,page.title,project.style);
+      const font=courseFonts[fontKey];
       slide.addText(runs, {
-        ...place(layer),margin:0,fontFace:font.family,fontSize:layer.size,bold:font.bold,
+        ...place(layer),margin:0,fontFace:font.family,fontSize:fittedCourseFontSize(layer,fontKey),bold:font.bold,
         valign:'middle',color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
       });
     });
@@ -111,7 +128,8 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
   const expected=['商品课件.pdf',...(['lesson_plan','script'] as const).map(kind=>companionTitle(kind,project.companions?.template)+'.docx')];
   if(expected.some(file=>!zip.file(file))) throw new Error('交付包缺少课件 PDF 或配套 Word，请刷新项目后重试。');
   zip.file('可编辑课件.pptx',pptx);
-  const used=new Set(project.pages.flatMap((_,i)=>drafts[i].texts.filter(text=>text.text.trim()).map(text=>text.font??'default')));
+  const used=new Set(project.pages.flatMap((page,i)=>drafts[i].texts.filter(text=>text.text.trim())
+    .map(text=>resolveCourseFont(text,page.title,project.style))));
   const fonts=[...used].map(key=>courseFonts[key]).filter(font=>'file' in font);
   if(fonts.length){
     await Promise.all(fonts.flatMap(font=>[font.file,font.license].map(async file=>{
@@ -119,7 +137,7 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
       if(!response.ok)throw new Error(`无法打包${font.label}，请重试。`);
       zip.file('字体/'+file,await response.arrayBuffer());
     })));
-    zip.file('字体/使用说明.txt','请先安装本文件夹中的字体，再打开可编辑课件。随附的 OFL 文件是字体授权。\n');
+    zip.file('字体/使用说明.txt','请安装本文件夹中的字体，再打开可编辑课件。文件夹内附有字体授权。\n');
   }
   const pack=await zip.generateAsync({type:'blob',mimeType:'application/zip'});
   saveDownload(pack,`${project.brief.title||'课件'}-商品交付包.zip`);
