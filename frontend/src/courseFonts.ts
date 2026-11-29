@@ -28,7 +28,11 @@ function isHeading(layer:{text:string;size:number;y:number},title:string) {
     layer.size >= 28 && !!title.trim() && layer.text.trim() === title.trim();
 }
 
-type CourseTextStyle = {text:string;size:number;font?:CourseFont;letterSpacing?:number};
+type CourseTextStyle = {text:string;size:number;font?:CourseFont;letterSpacing?:number;
+  bold?:boolean;boldChars?:Array<boolean|null>};
+
+export const courseTextBold = (layer:CourseTextStyle,font:CourseFont,index?:number) =>
+  (index===undefined?undefined:layer.boldChars?.[index])??layer.bold??courseFonts[font].bold;
 
 export function courseDateStyle(layer:CourseTextStyle) {
   if (layer.font||layer.size<40||!/^\d{1,2}[月日]$/.test(layer.text)) return;
@@ -119,14 +123,14 @@ export async function loadCourseFont(font:CourseFont,sample:string) {
 }
 
 let canvas:CanvasRenderingContext2D|null|undefined;
-export function courseTextWidth(text:string,size:number,font:CourseFont,letterSpacing=0) {
+export function courseTextWidth(text:string,size:number,font:CourseFont,letterSpacing=0,bold?:boolean) {
   canvas ??= document.createElement('canvas').getContext('2d');
   const chars=Array.from(text).length;
   if (!canvas) return chars*(size+letterSpacing);
   const segments=compactCourseDigit(font,'0')&&/\d/.test(text)?text.match(/\d+|\D+/g)!:[text];
   return segments.reduce((width,segment)=>{
     const face=compactCourseDigit(font,segment[0])??font;
-    canvas!.font=`${weight(face)} ${size}px ${courseFontFamily(face)}`;
+    canvas!.font=`${(bold??courseFonts[face].bold)?700:400} ${size}px ${courseFontFamily(face)}`;
     return width+canvas!.measureText(segment).width;
   },chars*letterSpacing);
 }
@@ -135,19 +139,41 @@ export function canCurveText(text:string) {
   return !/[\r\n]/.test(text)&&Array.from(text.trim()).length>1;
 }
 
-export function courseLineWidth(layer:CourseTextStyle,line:string,size:number,font:CourseFont) {
+export function courseLineWidth(layer:CourseTextStyle,line:string,size:number,font:CourseFont,offset=0) {
   const date=courseDateStyle(layer);
-  if (!date) return courseTextWidth(line,size,font,layer.letterSpacing);
-  return courseTextWidth(line.slice(0,-1),size,'fredoka',layer.letterSpacing)+
-    courseTextWidth(line.slice(-1),size*date.unitScale,font,layer.letterSpacing);
+  if (layer.boldChars?.length) {
+    const chars=Array.from(line);
+    return chars.reduce((width,char,i)=>{
+      const unit=!!date&&i===chars.length-1;
+      const face=date&&!unit?'fredoka':compactCourseDigit(font,char)??font;
+      return width+courseTextWidth(char,unit?size*date.unitScale:size,face,layer.letterSpacing,courseTextBold(layer,face,offset+i));
+    },0);
+  }
+  if (!date) return courseTextWidth(line,size,font,layer.letterSpacing,layer.bold);
+  return courseTextWidth(line.slice(0,-1),size,'fredoka',layer.letterSpacing,layer.bold)+
+    courseTextWidth(line.slice(-1),size*date.unitScale,font,layer.letterSpacing,layer.bold);
+}
+
+function lineWidths(layer:CourseTextStyle,size:number,font:CourseFont) {
+  let offset=0;
+  return layer.text.split('\n').map(line=>{
+    const count=Array.from(line).length;
+    const width=courseLineWidth(layer,line,size,font,offset);
+    offset+=count+1;
+    return {width,count};
+  });
+}
+
+export function courseTextMaxWidth(layer:CourseTextStyle,size:number,font:CourseFont) {
+  return Math.max(...lineWidths(layer,size,font).map(line=>line.width));
 }
 
 export function fittedCourseFontSize(layer:CourseTextStyle&{w:number;h:number},font:CourseFont) {
   const size=layer.size*(courseDateStyle(layer)?.sizeScale??1);
-  const lines=layer.text.split('\n');
-  const widthFit=Math.min(...lines.map(line=>{
-    const tracking=(layer.letterSpacing??0)*Array.from(line).length;
-    return (layer.w*960-tracking)/Math.max(1,courseLineWidth({...layer,letterSpacing:0},line,size,font));
+  const lines=lineWidths({...layer,letterSpacing:0},size,font);
+  const widthFit=Math.min(...lines.map(({width,count})=>{
+    const tracking=(layer.letterSpacing??0)*count;
+    return (layer.w*960-tracking)/Math.max(1,width);
   }));
   const fit=Math.min(1,widthFit,layer.h*540/(size*lines.length*defaultCourseLineHeight));
   return Math.max(1, Math.floor(size*fit*10)/10);

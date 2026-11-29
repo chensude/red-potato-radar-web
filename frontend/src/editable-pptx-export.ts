@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, fittedCourseFontSize, loadCourseFont, localCourseFontSource, resolveCourseFont } from './courseFonts';
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBold, courseTextBox, fittedCourseFontSize, loadCourseFont, localCourseFontSource, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -15,6 +15,7 @@ export type EraserPath = [number,number][];
 export type EraserSize = 'fine'|'normal'|'wide';
 export type EraserStroke = EraserPath|{points:EraserPath;size:EraserSize};
 export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;
+  bold?:boolean;boldChars?:Array<boolean|null>;
   rotation?:number;curve?:number;letterSpacing?:number;lineHeight?:number};
 export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
@@ -114,11 +115,12 @@ export async function exportEditablePptx(
       const size=fittedCourseFontSize(textBox,fontKey);
       const date=courseDateStyle(layer);
       const chars=Array.from(layer.text);
-      const runs=date||layer.colors?.length||chars.some(char=>compactCourseDigit(fontKey,char))?chars.map((char,index)=>{
+      const runs=date||layer.colors?.length||layer.boldChars?.length||chars.some(char=>compactCourseDigit(fontKey,char))?chars.map((char,index)=>{
         const digit=!!date&&index<chars.length-1;
+        const face=digit?'fredoka':compactCourseDigit(fontKey,char)??fontKey;
         return {text:char,options:{color:layer.colors?.[index]||layer.color,
-          fontFace:digit?courseFonts.fredoka.family:courseFonts[compactCourseDigit(fontKey,char)??fontKey].family,
-          bold:digit||font.bold,
+          fontFace:courseFonts[face].family,
+          bold:courseTextBold(layer,face,index),
           fontSize:date&&!digit?size*date.unitScale:size,
         }};
       }):layer.text;
@@ -126,7 +128,7 @@ export async function exportEditablePptx(
       const curve=canCurveText(layer.text)?layer.curve??0:0;
       if (curve) curves.set(`text-${i}`,curve);
       slide.addText(runs, {
-        ...place(curve?wordArtBox(textBox,fontKey,size,curve,rotation):textBox),margin:0,fontFace:font.family,fontSize:size,bold:font.bold,
+        ...place(curve?wordArtBox(textBox,fontKey,size,curve,rotation):textBox),margin:0,fontFace:font.family,fontSize:size,bold:courseTextBold(layer,fontKey),
         align:curve?'center':textBox.align,valign:'middle',rotate:(rotation+360)%360,
         charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')&&layer.lineHeight?size*layer.lineHeight:undefined,
         color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,

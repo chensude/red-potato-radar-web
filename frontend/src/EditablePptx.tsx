@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
-import { AlignLeft, ArrowDown, ArrowUp, Eraser, Minus, Play, Plus, Save, ScanLine, Undo2 } from 'lucide-react';
+import { AlignLeft, ArrowDown, ArrowUp, Bold, Eraser, Minus, Play, Plus, Save, ScanLine, Undo2 } from 'lucide-react';
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserPath, EraserSize, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
-import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseTextBold, courseTextBox, courseTextMaxWidth, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { alignParagraph, courseParagraphs, normalizeBodySizes } from './courseParagraphs';
@@ -58,16 +58,18 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
   const curve=canCurveText(item.text)?item.curve??0:0;
   const chars=Array.from(item.text);
   const date=courseDateStyle(item);
-  if (!curve&&!date) return item.colors?.length||chars.some(char=>compactCourseDigit(font,char))?chars.map((char,i)=>{
+  if (!curve&&!date) return item.colors?.length||item.boldChars?.length||chars.some(char=>compactCourseDigit(font,char))?chars.map((char,i)=>{
     const digitFont=compactCourseDigit(font,char);
     return <span key={i} style={{fontFamily:digitFont?courseFontFamily(digitFont):undefined,
+      fontWeight:courseTextBold(item,digitFont??font,i)?700:400,
       color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>;
   }):item.text;
   const glyphs=chars.map((char,i)=>({
     char,font:date&&i<chars.length-1?'fredoka' as const:compactCourseDigit(font,char)??font,
     scale:date&&i===chars.length-1?date.unitScale:1,
   }));
-  const widths=glyphs.map(glyph=>Math.max(1,courseTextWidth(glyph.char,size*glyph.scale,glyph.font,item.letterSpacing)));
+  const widths=glyphs.map((glyph,i)=>Math.max(1,courseTextWidth(glyph.char,size*glyph.scale,glyph.font,item.letterSpacing,
+    courseTextBold(item,glyph.font,i))));
   const total=widths.reduce((sum,width)=>sum+width,0);
   let before=0;
   return glyphs.map((glyph,i)=>{
@@ -76,23 +78,23 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
     const offset=curve*total/960*(.5-4*position*(1-position));
     const angle=Math.atan(4*curve/100*(2*position-1))*180/Math.PI;
     return <span key={i} style={{display:curve?'inline-block':undefined,color:'#'+(item.colors?.[i]||item.color),
-      fontFamily:glyph.font!==font?courseFontFamily(glyph.font):undefined,fontWeight:courseFonts[glyph.font].bold?700:undefined,
+      fontFamily:glyph.font!==font?courseFontFamily(glyph.font):undefined,fontWeight:courseTextBold(item,glyph.font,i)?700:400,
       fontSize:date?`${glyph.scale}em`:undefined,
       transform:curve?`translateY(${offset}cqw) rotate(${angle}deg)`:undefined}}>{glyph.char}</span>;
   });
 }
 
-function retainTextColors(layer:TextLayer,text:string) {
-  if (!layer.colors?.length||text===layer.text) return layer.colors;
-  const previous=Array.from(layer.text),next=Array.from(text);
+function retainTextStyle<T>(previousText:string,text:string,style:T[]|undefined,defaultValue:T) {
+  if (!style?.length||text===previousText) return style;
+  const previous=Array.from(previousText),next=Array.from(text);
   const limit=Math.min(previous.length,next.length);
   let prefix=0,suffix=0;
   while (prefix<limit&&previous[prefix]===next[prefix]) prefix++;
   while (suffix<limit-prefix&&previous[previous.length-1-suffix]===next[next.length-1-suffix]) suffix++;
   return next.map((_,i)=>{
-    if (i<prefix) return layer.colors?.[i]||layer.color;
-    if (i>=next.length-suffix) return layer.colors?.[previous.length-next.length+i]||layer.color;
-    return layer.color;
+    if (i<prefix) return style[i]??defaultValue;
+    if (i>=next.length-suffix) return style[previous.length-next.length+i]??defaultValue;
+    return defaultValue;
   });
 }
 
@@ -132,11 +134,22 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
   const selectedTextIndex=selected?.startsWith('text-')?layerIndex(selected):-1;
   const currentText=texts[selectedTextIndex];
-  const colorRange=!multiText&&selectedCharacters?.text===currentText?.text?selectedCharacters:undefined;
+  const characterRange=!multiText&&selectedCharacters?.text===currentText?.text?selectedCharacters:undefined;
   const steps=draft?.animations??[];
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
   const fontFor=(layer:TextLayer)=>resolveCourseFont(layer,page?.title??'',project.style);
+  const boldValues=selectedTexts.flatMap(text=>{
+    const font=fontFor(text),chars=Array.from(text.text),date=courseDateStyle(text);
+    if (!chars.length) return [courseTextBold(text,font)];
+    return chars.flatMap((char,i)=>{
+      if (characterRange&&(i<characterRange.from||i>=characterRange.to)) return [];
+      const face=date&&i<chars.length-1?'fredoka':compactCourseDigit(font,char)??font;
+      return [courseTextBold(text,face,i)];
+    });
+  });
+  const allBold=boldValues.length>0&&boldValues.every(Boolean);
+  const mixedBold=!allBold&&boldValues.some(Boolean);
   const previewTypeface=texts.map((item,i)=>{
     const key=`${draft?.imageId}:${i}`;
     const requested=fontFor(item);
@@ -458,7 +471,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         const textBox=courseTextBox(text,page.title);
         const font=fontFor(text);
         const size=fittedCourseFontSize(textBox,font);
-        const width=Math.max(...text.text.split('\n').map(line=>courseLineWidth(text,line,size,font)))/960;
+        const width=courseTextMaxWidth(text,size,font)/960;
         const offset=textBox.align==='left'?(width-textBox.w)/2:0;
         const angle=(text.rotation??0)*Math.PI/180;
         const center={x:textBox.w/2+offset*Math.cos(angle),y:textBox.h/2+offset*960/540*Math.sin(angle)};
@@ -543,18 +556,29 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       texts:current.texts.map((item,i)=>selectedTextIndices.includes(i)?{
         ...item,...change,
         colors:change.color!==undefined?undefined:change.colors??
-          (change.text!==undefined?retainTextColors(item,change.text):item.colors),
+          (change.text!==undefined?retainTextStyle(item.text,change.text,item.colors,item.color):item.colors),
+        boldChars:change.bold!==undefined?undefined:change.boldChars??
+          (change.text!==undefined?retainTextStyle(item.text,change.text,item.boldChars,null):item.boldChars),
       }:item),
     }),record);
   }
   function changeTextColor(color:string) {
-    if (!colorRange||!currentText) {
+    if (!characterRange||!currentText) {
       editText({color},'color');
       return;
     }
-    const colors=Array.from(currentText.text,(_,i)=>i>=colorRange.from&&i<colorRange.to?
+    const colors=Array.from(currentText.text,(_,i)=>i>=characterRange.from&&i<characterRange.to?
       color:currentText.colors?.[i]||currentText.color);
-    editText({colors},`color:${colorRange.from}-${colorRange.to}`);
+    editText({colors},`color:${characterRange.from}-${characterRange.to}`);
+  }
+  function toggleBold() {
+    if (!characterRange||!currentText) {
+      editText({bold:!allBold});
+      return;
+    }
+    const boldChars=Array.from(currentText.text,(_,i)=>i>=characterRange.from&&i<characterRange.to?
+      !allBold:currentText.boldChars?.[i]??null);
+    editText({boldChars});
   }
   function tidyText(groups:number[][],unifyStyle:boolean) {
     setMode(undefined);
@@ -563,7 +587,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     function measure(text:TextLayer) {
       const box=courseTextBox(text,page.title),font=fontFor(text);
       const fontSize=fittedCourseFontSize(box,font);
-      const width=Math.max(...text.text.split('\n').map(line=>courseLineWidth(text,line,fontSize,font)))/960;
+      const width=courseTextMaxWidth(text,fontSize,font)/960;
       return {fontSize,width,leftInset:box.align==='center'?(box.w-width)/2:0};
     }
     update(current=>{
@@ -664,12 +688,11 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           {texts.map((item,i)=>{
             const id=`text-${i}` as const;
             const {item:renderedItem,font:fontKey}=previewTypeface[i];
-            const font=courseFonts[fontKey];
             const textBox=courseTextBox(renderedItem,page.title);
             const size=fittedCourseFontSize(textBox,fontKey);
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selectedLayers.includes(id)} className="cp-editable-layer cp-editable-text"
               data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${size/9.6}cqw`,color:'#'+item.color,
-                fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400,textAlign:textBox.align,
+                fontFamily:courseFontFamily(fontKey),fontWeight:courseTextBold(renderedItem,fontKey)?700:400,textAlign:textBox.align,
                 letterSpacing:item.letterSpacing?`${item.letterSpacing/9.6}cqw`:undefined,
                 lineHeight:item.lineHeight??defaultCourseLineHeight,
                 rotate:`${item.rotation??0}deg`}}>
@@ -763,10 +786,13 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <div className="cp-editable-tools" key={selectedLayers.join(',')}>
               <TextNumberInput label="字号" min={1} max={120} step={1} value={sharedTextValue(text=>text.size)??''}
                 onChange={size=>editText({size},'size')} onDone={()=>{editGroup.current=undefined;}}/>
-              <label>{colorRange?'选中文字颜色':'颜色'} <input type="color"
+              <label>{characterRange?'选中文字颜色':'颜色'} <input type="color"
                 title={multiText?undefined:'在文字框中选字，可单独调整颜色'}
-                value={'#'+((colorRange&&currentText.colors?.[colorRange.from])||currentText.color)}
-                onBlur={()=>{editGroup.current=undefined;}} onChange={event=>changeTextColor(event.target.value.slice(1))}/></label></div>
+                value={'#'+((characterRange&&currentText.colors?.[characterRange.from])||currentText.color)}
+                onBlur={()=>{editGroup.current=undefined;}} onChange={event=>changeTextColor(event.target.value.slice(1))}/></label>
+              <button type="button" aria-pressed={mixedBold?'mixed':allBold}
+                title={characterRange?'加粗选中的文字':'加粗文字图层'} onClick={toggleBold}><Bold size={15}/>加粗</button>
+            </div>
             {(layoutParagraph||canUnifySize)&&<div className="cp-editable-tools">
               {layoutParagraph&&<button type="button" disabled={processing} onClick={()=>tidyText([layoutParagraph],false)}>对齐并均分</button>}
               {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
