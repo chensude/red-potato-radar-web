@@ -719,7 +719,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           {currentText?<>{!multiText&&<label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2}
             onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({text:event.target.value},'text')}/></label>}
             <div className="cp-editable-tools" key={selectedLayers.join(',')}>
-              <TextNumberInput label="字号" min={6} max={120} step={1} value={sharedTextValue(text=>text.size)??''}
+              <TextNumberInput label="字号" min={1} max={120} step={1} value={sharedTextValue(text=>text.size)??''}
                 onChange={size=>editText({size},'size')} onDone={()=>{editGroup.current=undefined;}}/>
               <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
             {(layoutParagraph||canUnifySize)&&<div className="cp-editable-tools">
