@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
-import { ArrowDown, ArrowUp, Play, ScanLine, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eraser, Play, ScanLine, Undo2 } from 'lucide-react';
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import type { AnimationStep, EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
+import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import { courseFontFamily, courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
@@ -14,7 +14,7 @@ import CourseThumbnail from './CourseThumbnail';
 import './editable-pptx.css';
 
 type Point = {x:number;y:number};
-type Gesture = {start:Point;layer?:LayerId;original?:Rect;changed?:boolean};
+type Gesture = {start:Point;layer?:LayerId;original?:Rect;changed?:boolean;stroke?:EraserStroke};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
 export type EditableDrafts = Record<number,PageDraft>;
 type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void};
@@ -29,9 +29,24 @@ function withUndo(current:PageDraft,next:EditablePage,record:boolean) {
   return {...next,undo:record?[...undo.slice(-19),previous]:undo};
 }
 
+function RotationInput({rotation,onChange}:{rotation:number;onChange:(angle:number)=>void}) {
+  const [editing,setEditing]=useState<string>();
+  return <label>旋转 <input type="number" min={-180} max={180} step="any"
+    value={editing??rotation} onChange={event=>setEditing(event.target.value)}
+    onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur();}}}
+    onBlur={event=>{
+      const angle=event.currentTarget.valueAsNumber;
+      setEditing(undefined);
+      if (!Number.isFinite(angle)) return;
+      const next=Math.max(-180,Math.min(180,angle));
+      if (next!==rotation) onChange(next);
+    }}/>°</label>;
+}
+
 export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy}:Props) {
-  const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']>();
+  const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
+  const [brush,setBrush]=useState<EraserStroke>();
   const [batching,setBatching]=useState(false),[splitting,setSplitting]=useState<number[]>([]);
   const [suggestions,setSuggestions]=useState<Selection[]>([]);
   const [showOriginal,setShowOriginal]=useState(false);
@@ -125,8 +140,23 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       return api<T>('/production/editable-page',body,options);
     }
   }
-  function splitPage(index:number,imageId:string,boxes:Selection[]) {
-    return requestLayers<PreparedPage>({id:project.id,index,image_id:imageId,boxes});
+  function splitPage(index:number,imageId:string,boxes:Selection[],strokes?:EraserStroke[]) {
+    return requestLayers<PreparedPage>({id:project.id,index,image_id:imageId,boxes,strokes});
+  }
+  async function erase(stroke:EraserStroke) {
+    if (!draft) return;
+    const strokes=[...(draft.strokes??[]),stroke];
+    setBusy('正在擦除…');
+    setError('');
+    try {
+      const {background}=await splitPage(index,draft.imageId,draft.boxes,strokes);
+      update(current=>({...current,background,strokes}));
+    } catch (err) {
+      setError(err instanceof Error?err.message:'擦除失败，请重试。');
+    } finally {
+      setBrush(undefined);
+      setBusy('');
+    }
   }
   async function prepare(boxes:Selection[],remove?:number,remainingSuggestions:Selection[]=[]) {
     const imageId=page?.image_id;
@@ -134,7 +164,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     setBusy(boxes.length||draft?'正在更新图层…':'正在识别页面文字…');
     setError('');
     try {
-      const result=await splitPage(index,imageId,boxes);
+      const result=await splitPage(index,imageId,boxes,draft?.strokes);
       let animations=steps.map(step=>({...step,layers:step.layers.flatMap(id=>{
         if (remove===undefined||!id.startsWith('subject-')) return [id];
         const i=layerIndex(id);
@@ -144,7 +174,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       const newSubject=result.subjects.length>previousSubjects.length?result.subjects.at(-1):undefined;
       if (index>0&&newSubject) animations=addSubjectAnimation(animations,draft?.texts??result.texts,newSubject,result.subjects.length-1);
       update(current=>({
-        ...result,imageId,boxes,animations,texts:draft?.texts??result.texts,
+        ...result,imageId,boxes,animations,texts:draft?.texts??result.texts,strokes:current.strokes,
         subjects:result.subjects.map((layer,i)=>previousSubjects[i]?{...layer,x:previousSubjects[i].x,y:previousSubjects[i].y}:layer),
       }));
       setSelected(remove!==undefined?undefined:boxes.length>(draft?.boxes.length??0)?`subject-${boxes.length-1}`:undefined);
@@ -220,7 +250,13 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   function start(event:PointerEvent<HTMLDivElement>) {
     if (disabled||busy||showOriginal||play!==undefined||event.button!==0||!draft) return;
     const layer=(event.target as HTMLElement).closest<HTMLElement>('[data-layer]')?.dataset.layer as LayerId|undefined;
-    if (mode) {
+    if (mode==='erase') {
+      const start=point(event);
+      const stroke:EraserStroke=[[start.x,start.y]];
+      gesture.current={start,stroke};
+      setBrush(stroke.slice());
+      event.currentTarget.focus({preventScroll:true});
+    } else if (mode) {
       const start=point(event);
       gesture.current={start};
       setBox({...start,w:0,h:0});
@@ -236,6 +272,15 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     const drag=gesture.current;
     if (!drag) return;
     const at=point(event);
+    if (drag.stroke) {
+      const [x,y]=drag.stroke.at(-1)!;
+      if (Math.hypot(at.x-x,at.y-y)<0.002) return;
+      const next:[number,number]=[at.x,at.y];
+      if (drag.stroke.length===255) drag.stroke=drag.stroke.filter((_,i)=>i%2===0);
+      drag.stroke.push(next);
+      setBrush(drag.stroke.slice());
+      return;
+    }
     if (!drag.layer||!drag.original) {
       setBox(selection(drag.start,at));
       return;
@@ -253,6 +298,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     gesture.current=undefined;
     setBox(undefined);
     if (!drag||drag.layer||!mode||!draft) return;
+    if (mode==='erase'&&drag.stroke) {
+      const at=point(event);
+      void erase([...drag.stroke,[at.x,at.y]]);
+      return;
+    }
+    if (mode==='erase') return;
     const r=selection(drag.start,point(event));
     if (r.w<0.02||r.h<0.02) {
       setError('按住并拖动鼠标，把主体完整框起来');
@@ -329,6 +380,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             {!showOriginal&&<>
               <button type="button" aria-pressed={!!suggestions.length} disabled={processing||subjects.length>=12} onClick={()=>void findSubjects()}>{suggestions.length?'取消识别标记':'识别主体'}</button>
               <button type="button" aria-pressed={mode==='subject'} disabled={processing||subjects.length>=12} onClick={()=>{setSuggestions([]);setMode(mode==='subject'?undefined:'subject');setError('');}}>手动框选</button>
+              <button type="button" aria-pressed={mode==='erase'} disabled={processing||(draft.strokes?.length??0)>=64}
+                onClick={()=>{setSuggestions([]);setMode(mode==='erase'?undefined:'erase');setError('');}}><Eraser size={15}/>擦除细节</button>
               <button type="button" disabled={!!busy} onClick={()=>{setSuggestions([]);setMode(undefined);setPlay(0);}}><Play size={15}/>播放本页</button>
               <button type="button" disabled={!canUndo} title="撤销本页修改（Ctrl+Z）" onClick={undo}><Undo2 size={15}/>撤销</button>
             </>}
@@ -339,7 +392,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         </div>}
         <div className="cp-editable-slide" tabIndex={-1} data-mode={mode} data-playing={play!==undefined} ref={canvas}
           onClick={play!==undefined&&play<steps.length?()=>setPlay(play+1):undefined} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
-          onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);}}>
+          onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);setBrush(undefined);}}>
           {page?.image_id&&<img className="cp-editable-background" alt={page.title} draggable={false} src={!showOriginal&&draft?draft.background:imageUrl(page.image_id,960)}/>}
           {subjects.map((item,i)=>{
             const id=`subject-${i}` as const;
@@ -353,7 +406,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             const textBox=courseTextBox(item,page.title);
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selected===id} className="cp-editable-layer cp-editable-text"
               data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${fittedCourseFontSize(textBox,fontKey)/9.6}cqw`,color:'#'+item.color,
-                fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400,textAlign:textBox.align}}>
+                fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400,textAlign:textBox.align,
+                rotate:`${item.rotation??0}deg`}}>
               <span>{item.colors?.length?Array.from(item.text,(char,key)=><span key={key} style={{color:'#'+(item.colors?.[key]||item.color)}}>{char}</span>):item.text}</span>
             </span>;
           })}
@@ -362,6 +416,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             return <span key={id} className="cp-editable-animation-marker" style={{left:`${item.x*100}%`,top:`${item.y*100}%`}}>{i+1}</span>;
           }))}
           {box&&<span className="cp-editable-selection" style={geometry(box)}/>}
+          {brush&&<svg aria-hidden="true" className="cp-editable-brush" viewBox="0 0 1600 900" preserveAspectRatio="none">
+            <circle cx={brush[0][0]*1600} cy={brush[0][1]*900} r={12.8}/>
+            <polyline points={brush.map(([x,y])=>`${x*1600},${y*900}`).join(' ')} fill="none" strokeWidth={25.6} strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>}
           {!showOriginal&&suggestions.map((candidate,i)=><button key={i} type="button" className="cp-subject-suggestion" style={geometry(candidate)}
             disabled={processing} onPointerDown={event=>event.stopPropagation()}
             onClick={()=>draft&&void prepare([...draft.boxes,candidate],undefined,suggestions.filter((_,j)=>i!==j))}>
@@ -394,6 +452,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
+            <div className="cp-editable-tools"><RotationInput key={`${index}-${selected}`}
+              rotation={currentText.rotation??0} onChange={rotation=>editText({rotation})}/></div>
             <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>应用到本页文字</button></>:
             <button type="button" disabled={batching} onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>移除主体</button>}
         </fieldset>}

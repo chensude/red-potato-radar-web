@@ -107,6 +107,9 @@
 .cp-editable-text { display: flex; align-items: center; font-family: "Microsoft YaHei", sans-serif; font-weight: bold; white-space: pre; line-height: 1.05; }
 .cp-editable-text > span { width: 100%; }
 .cp-editable-slide[data-mode] { cursor: crosshair; }
+.cp-editable-brush { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; opacity: .45; }
+.cp-editable-brush circle { fill: #ff2854; }
+.cp-editable-brush polyline { stroke: #ff2854; }
 .cp-editable-slide[data-playing="true"], .cp-editable-slide[data-playing="true"] .cp-editable-layer { cursor: pointer; }
 .cp-editable-slide[data-mode] .cp-editable-layer { pointer-events: none; }
 .cp-editable-selection { pointer-events: none; position: absolute; border: 2px dashed #f62456; background: #f6245620; }

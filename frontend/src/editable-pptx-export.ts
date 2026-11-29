@@ -11,12 +11,13 @@ import type { EntranceEffect } from './course-effects';
 
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
-export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont};
+export type EraserStroke = [number,number][];
+export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;rotation?:number};
 export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
 export type PreparedPage = {background:string;texts:TextLayer[];subjects:SubjectLayer[]};
 export type AnimationStep = {effect:EntranceEffect;layers:LayerId[]};
-export type EditablePage = PreparedPage & {boxes:Selection[];animations:AnimationStep[];imageId:string};
+export type EditablePage = PreparedPage & {boxes:Selection[];animations:AnimationStep[];imageId:string;strokes?:EraserStroke[]};
 
 export function countEditablePages(project:CourseProject,drafts:Record<number,EditablePage>) {
   return project.pages.filter((page,i)=>!!page.image_id&&drafts[i]?.imageId===page.image_id).length;
@@ -95,7 +96,8 @@ export async function exportEditablePptx(
       const textBox=courseTextBox(layer,page.title);
       slide.addText(runs, {
         ...place(textBox),margin:0,fontFace:font.family,fontSize:fittedCourseFontSize(textBox,fontKey),bold:font.bold,
-        align:textBox.align,valign:'middle',color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
+        align:textBox.align,valign:'middle',rotate:((layer.rotation??0)+360)%360,
+        color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
       });
     });
   }

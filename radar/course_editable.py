@@ -3,6 +3,7 @@
 import base64
 from contextlib import contextmanager
 from functools import lru_cache
+from math import atan2, degrees
 from queue import Empty, LifoQueue
 from threading import BoundedSemaphore, Lock
 from unicodedata import east_asian_width
@@ -60,10 +61,19 @@ def _validate_boxes(boxes):
         raise ValueError(f'每页最多提取 {MAX_SUBJECTS} 个主体')
 
 
-def prepare(image, boxes, models_dir):
+def prepare(image, boxes, models_dir, strokes=None):
     _validate_boxes(boxes)
+    strokes = [] if strokes is None else strokes
+    if not isinstance(strokes, list) or len(strokes) > 64 or any(
+        not isinstance(stroke, list) or not 1 <= len(stroke) <= 256 or any(
+            not isinstance(point, list) or len(point) != 2 or any(
+                type(value) not in (int, float) or not 0 <= value <= 1 for value in point
+            ) for point in stroke
+        ) for stroke in strokes
+    ):
+        raise ValueError('擦除笔迹无效或超出本页上限')
     with _processing_slot(bool(boxes)):
-        return _prepare(image, boxes, models_dir)
+        return _prepare(image, boxes, models_dir, strokes)
 
 
 def suggest_subjects(image, boxes, models_dir):
@@ -76,18 +86,26 @@ def suggest_subjects(image, boxes, models_dir):
         return course_editable_models.find_subject_boxes(models_dir, source, texts, existing)
 
 
-def _prepare(image, boxes, models_dir):
+@lru_cache(maxsize=2)
+def _clean_text(image):
     import cv2
-    import numpy as np
 
     source = _decoded_image(image)
-    height, width = source.shape[:2]
     texts, text_mask, repairs = _text_layers(source)
     clean = cv2.inpaint(source, text_mask, 4, cv2.INPAINT_TELEA) if texts else source.copy()
     for x, y, ink, color in repairs:
         region = clean[y:y+ink.shape[0], x:x+ink.shape[1]]
         region[ink] = color
+    return clean, texts
 
+
+def _prepare(image, boxes, models_dir, strokes):
+    import cv2
+    import numpy as np
+
+    base, texts = _clean_text(image)
+    clean = base.copy()
+    height, width = clean.shape[:2]
     covered = np.zeros((height, width), np.uint8)
     subjects = []
     for box in boxes:
@@ -98,6 +116,15 @@ def _prepare(image, boxes, models_dir):
         covered |= mask
     if subjects:
         course_editable_models.fill_subject_holes(models_dir,clean,covered)
+    if strokes:
+        mask = np.zeros((height, width), np.uint8)
+        radius = max(3, round(width * 0.008))
+        for stroke in strokes:
+            points = [(round(x * (width - 1)), round(y * (height - 1))) for x, y in stroke]
+            cv2.circle(mask, points[0], radius, 255, -1)
+            for previous, point in zip(points, points[1:]):
+                cv2.line(mask, previous, point, 255, radius * 2)
+        clean = cv2.inpaint(clean, mask, 4, cv2.INPAINT_TELEA)
     return {'background': _image_url(clean), 'texts': texts, 'subjects': subjects}
 
 
@@ -129,6 +156,16 @@ def _coordinates(box, width, height):
     if w * h > 0.7:
         raise ValueError('一次框一个主体，选区请缩小一些')
     return left, top, right, bottom
+
+
+def _text_rotation(polygon):
+    if len(polygon) != 4:
+        return 0
+    top_left, top_right, bottom_right, bottom_left = polygon
+    dx = top_right[0] - top_left[0] + bottom_right[0] - bottom_left[0]
+    dy = top_right[1] - top_left[1] + bottom_right[1] - bottom_left[1]
+    angle = (degrees(atan2(dy, dx)) + 90) % 180 - 90
+    return round(angle, 1) if 0.8 <= abs(angle) <= 30 else 0
 
 
 def _text_layers(source):
@@ -208,6 +245,7 @@ def _text_layers(source):
             'w': box_width / width,
             'h': min(height - top, h * 1.28) / height,
             'size': max(6, min(120, int(font_size))),
+            'rotation': _text_rotation(polygon),
             'colors': colors if len(colors)==len(text) and ''.join(characters)==text and all(colors) else [],
         })
     return sorted(layers, key=lambda item: (item['y'], item['x'])), mask, repairs

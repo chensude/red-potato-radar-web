@@ -1069,7 +1069,7 @@ def route(store,user,method,path,q,b,env=None):
             if b.get('suggest_subjects') is True:
                 result={'suggestions':course_editable.suggest_subjects(image,boxes,store.editable_models_dir)}
             else:
-                result=course_editable.prepare(image,boxes,store.editable_models_dir)
+                result=course_editable.prepare(image,boxes,store.editable_models_dir,b.get('strokes'))
             return 200,result,[('Cache-Control','no-store')]
         if path=='/api/production/download':
             result=store.export(b,binary=True)
