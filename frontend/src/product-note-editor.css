@@ -15,10 +15,13 @@
 .pn-studio dialog[open]:has(.pn-page-picker){display:flex;flex-direction:column;height:min(820px,calc(100dvh - 40px));max-height:calc(100dvh - 40px);overflow:hidden}
 .pn-studio dialog:has(.pn-page-picker)>.modal-head{flex-shrink:0}
 .pn-studio dialog:has(.pn-page-picker)>.modal-body{display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden}
-.pn-studio .pn-page-picker{display:grid;grid-template-rows:auto minmax(0,1fr) auto;flex:1;min-height:0}
+.pn-studio .pn-page-picker{display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;flex:1;min-height:0}
 .pn-studio .pn-page-picker-grid{min-height:0;overflow-y:auto;overscroll-behavior:contain;align-content:start;grid-auto-rows:max-content;padding:3px 7px 3px 3px;scrollbar-width:thin}
-.pn-studio .pn-page-picker>.pn-picker-empty{grid-row:2;grid-column:1;align-self:center}
-.pn-studio .pn-page-picker>.pn-modal-footer{grid-row:3;background:#fff}
+.pn-studio .pn-page-picker>.pn-picker-toolbar{grid-row:1}
+.pn-studio .pn-page-picker>.pn-page-replacement{grid-row:2}
+.pn-studio .pn-page-picker>.pn-page-picker-grid,.pn-studio .pn-page-picker>.pn-picker-empty{grid-row:3;grid-column:1}
+.pn-studio .pn-page-picker>.pn-picker-empty{align-self:center}
+.pn-studio .pn-page-picker>.pn-modal-footer{grid-row:4;background:#fff}
 @media(min-width:1600px){.pn-editor-grid{grid-template-columns:350px minmax(0,1fr)}.pn-studio .pn-preview-image>img,.pn-studio .pn-preview-image>.cp-image-fallback{height:245px}}
 @media(max-width:1050px){.pn-editor-grid{grid-template-columns:295px minmax(0,1fr);gap:15px}.pn-studio .cp-panel{padding:18px}.pn-studio .pn-preview-image>img,.pn-studio .pn-preview-image>.cp-image-fallback{height:200px}.pn-studio .pn-mode-switch>button{font-size:11px}.pn-mode-switch svg{display:none}}
 @media(max-width:800px){.pn-editor-grid{grid-template-columns:1fr}.pn-studio .pn-image-panel{position:static}.pn-studio .pn-heading{flex-direction:row;align-items:center}.pn-studio .pn-heading .cp-actions{justify-content:flex-end}.pn-scene-preview{max-width:400px;aspect-ratio:16/9}.pn-selected-pages{grid-template-columns:repeat(6,minmax(0,1fr))}.pn-order-actions{opacity:1}.pn-studio .pn-note-tabs>button{flex-basis:160px}.pn-mode-switch svg{display:block}.pn-studio .pn-mode-switch>button{font-size:12px}.pn-studio .pn-previews{gap:10px}.pn-scene-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
