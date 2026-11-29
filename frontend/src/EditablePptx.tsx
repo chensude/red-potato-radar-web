@@ -5,7 +5,8 @@ import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
-import { courseFontFamily, courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
+import { courseFontFamily, courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts,
+  otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
@@ -383,7 +384,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           {currentText&&<label>字体<select aria-label="字体" value={currentText.font??''}
             onChange={event=>editText({font:(event.target.value||undefined) as CourseFont|undefined})}>
               <option value="">自动 · {courseFonts[resolveCourseFont({...currentText,font:undefined},page.title,project.style)].label}</option>
-              {Object.entries(courseFonts).map(([key,font])=><option key={key} value={key}>{font.label}</option>)}
+              <optgroup label="课件推荐">{recommendedCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
+              <optgroup label="其他字体">{otherCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
           </select></label>}
           {currentText&&fontFor(currentText)!=='default'&&
             (loadedFonts?.key!==pageFonts?<small aria-live="polite">字体加载中…</small>:

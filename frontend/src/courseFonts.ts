@@ -4,11 +4,14 @@ export const courseFonts = {
   song:{label:'戏墨宋',family:'Xi Mo Song SC',preview:'课件戏墨宋',bold:false,file:'xi-mo-song.otf',license:'xi-mo-song-OFL.txt'},
   kai:{label:'霞鹜文楷',family:'LXGW WenKai Lite',preview:'课件霞鹜文楷',bold:false,file:'lxgw-wenkai-lite.ttf',license:'lxgw-wenkai-lite-OFL.txt'},
   hei:{label:'戏墨黑特粗',family:'Xi Mo Hei SC Heavy',preview:'课件戏墨黑特粗',bold:false,file:'xi-mo-hei-heavy.otf',license:'xi-mo-hei-OFL.txt'},
+  hunter:{label:'创意猎人峻黑体',family:'Hunter Narrow CN Heavy',preview:'课件猎人峻黑体',bold:false,file:'hunter-narrow-cn-heavy.ttf',license:'hunter-narrow-cn-OFL.txt'},
   ukai:{label:'文鼎 PL U楷',family:'AR PL UKai CN',preview:'课件文鼎楷体',bold:false,file:'ar-pl-ukai-cn.ttf',license:'ARPHICPL.TXT'},
   round:{label:'站酷庆科黄油体',family:'ZCOOL QingKe HuangYou',preview:'课件庆科黄油体',bold:false,file:'qingke-huangyou.ttf',license:'qingke-huangyou-OFL.txt'},
 } as const;
 
 export type CourseFont = keyof typeof courseFonts;
+export const recommendedCourseFonts = ['hei','hunter','song','ukai','sans'] as const;
+export const otherCourseFonts = ['default','kai','round'] as const;
 
 function isHeading(layer:{text:string;size:number;y:number},title:string) {
   return layer.size >= 42 && layer.y < .42 ||
@@ -17,8 +20,10 @@ function isHeading(layer:{text:string;size:number;y:number},title:string) {
 
 export function resolveCourseFont(layer:{font?:CourseFont;text:string;size:number;y:number},title:string,style:string):CourseFont {
   if (layer.font) return layer.font;
-  if (!isHeading(layer,title)) return 'default';
-  return /黏土|粘土|毛毡|立体书|微缩|卡通|软萌|玩偶|童话|绘本/.test(style) ? 'round' : 'hei';
+  if (!isHeading(layer,title)) return 'sans';
+  if (/毛笔|楷书|书法|碑帖/.test(style)) return 'ukai';
+  if (/古风|国风|水墨|古典|复古报刊|宋体/.test(style)) return 'song';
+  return Array.from(layer.text.trim()).length>=11 ? 'hunter' : 'hei';
 }
 
 export function courseTextBox(layer:{text:string;size:number;x:number;y:number;w:number;h:number},title:string) {

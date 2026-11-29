@@ -19,6 +19,11 @@
   font-display: swap;
 }
 @font-face {
+  font-family: "课件猎人峻黑体";
+  src: url("/course-fonts/hunter-narrow-cn-heavy.ttf") format("truetype");
+  font-display: swap;
+}
+@font-face {
   font-family: "课件文鼎楷体";
   src: url("/course-fonts/ar-pl-ukai-cn.woff2") format("woff2"), url("/course-fonts/ar-pl-ukai-cn.ttf") format("truetype");
   font-display: swap;
