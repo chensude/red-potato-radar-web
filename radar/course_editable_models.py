@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=3)
 def _session(path):
     import onnxruntime as ort
 
@@ -15,6 +15,56 @@ def _session(path):
     options.inter_op_num_threads = 1
     options.enable_cpu_mem_arena = False
     return ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider'])
+
+
+def _overlap(a, b):
+    w = min(a[0]+a[2], b[0]+b[2])-max(a[0], b[0])
+    h = min(a[1]+a[3], b[1]+b[3])-max(a[1], b[1])
+    return max(0,w)*max(0,h)/min(a[2]*a[3],b[2]*b[3])
+
+
+def find_subject_boxes(directory, source, text_lines, existing):
+    import cv2
+    import numpy as np
+
+    model = _session(Path(directory) / 'u2netp.onnx')
+    input_name, output_name = model.get_inputs()[0].name, model.get_outputs()[0].name
+    height, width = source.shape[:2]
+    occupied = [(x0/width,y0/height,(x1-x0)/width,(y1-y0)/height) for x0,y0,x1,y1 in existing]
+    letters = [(line['x'],line['y'],line['w'],line['h']) for line in text_lines]
+    candidates = []
+    # Recheck overlapping regions so a large title card has less influence on
+    # the foreground estimate. The masks only suggest boxes for confirmation.
+    regions = ((0,0,1,1),(0,.24,.57,1),(.43,.24,1,1),(.22,.25,.78,1),(.45,.28,.93,.90))
+    for left,top,right,bottom in regions:
+        crop = source[round(height*top):round(height*bottom),round(width*left):round(width*right)]
+        rgb = cv2.resize(crop,(320,320),interpolation=cv2.INTER_AREA)[:,:,::-1].astype(np.float32)/255
+        rgb = (rgb - np.float32([.485,.456,.406])) / np.float32([.229,.224,.225])
+        prediction, = model.run([output_name],{input_name:rgb.transpose(2,0,1)[None]})
+        contours, _ = cv2.findContours(np.uint8(prediction[0,0]>.65),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+        for contour in contours:
+            area = cv2.contourArea(contour)*(right-left)*(bottom-top)/(320*320)
+            if not .01 <= area <= .24:
+                continue
+            x,y,w,h = cv2.boundingRect(contour)
+            if (left and x<3) or (right<1 and x+w>317) or (top and y<3):
+                continue
+            bounds=(left+x/320*(right-left),top+y/320*(bottom-top),w/320*(right-left),h/320*(bottom-top))
+            if bounds[2]<.075 or bounds[3]<.12 or any(_overlap(bounds,rect)>.35 for rect in letters+occupied):
+                continue
+            candidates.append((area,bounds))
+    suggestions = []
+    for _, (x,y,w,h) in sorted(candidates,reverse=True):
+        pad = .012
+        left,top = max(0,x-pad),max(0,y-pad)
+        bounds=(left,top,min(1,x+w+pad)-left,min(1,y+h+pad)-top)
+        if any(_overlap(bounds,rect)>.35 for rect in occupied):
+            continue
+        suggestions.append(dict(zip(('x','y','w','h'),bounds),mode='subject'))
+        occupied.append(bounds)
+        if len(suggestions)==3:
+            break
+    return suggestions
 
 
 def subject_mask(directory, source, rect):

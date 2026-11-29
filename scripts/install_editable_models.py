@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import urlopen
 
 
-# EfficientSAM (yformer/EfficientSAM) and LaMa (advimman/lama).
+# EfficientSAM (yformer/EfficientSAM), LaMa (advimman/lama) and U2-Net (xuebinqin/U-2-Net).
 MODELS = {
     'efficientsam_ti.onnx': (
         'https://huggingface.co/spaces/yunyangx/EfficientSAM/resolve/d8dbb1e/efficientsam_ti.onnx',
@@ -17,6 +17,10 @@ MODELS = {
     'lama512.onnx': (
         'https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e46893/lama_fp32.onnx',
         '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6',
+    ),
+    'u2netp.onnx': (
+        'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx',
+        '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8',
     ),
 }
 

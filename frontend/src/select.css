@@ -1,0 +1,49 @@
+label:has(select:focus):focus-within,
+.course-studio label:has(select:focus):focus-within {
+  outline: none;
+}
+
+#root select:focus-visible {
+  outline: 2px solid #f1849b;
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  #root select:not([multiple], [size]),
+  #root select:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+
+  #root select:not([multiple], [size])::picker(select) {
+    width: max-content;
+    min-width: anchor-size(width);
+    max-width: min(360px, calc(100vw - 24px));
+    max-height: min(320px, 46vh);
+    margin: 4px 0;
+    padding: 4px;
+    overflow: auto;
+    border: 1px solid #dce3ed;
+    border-radius: 9px;
+    background: #fff;
+    color: #18243a;
+    box-shadow: 0 8px 22px #18243a26;
+    font: 13px/1.45 system-ui, sans-serif;
+  }
+
+  #root select:not([multiple], [size]) option {
+    gap: 8px;
+    padding: 7px 9px;
+    border-radius: 5px;
+    white-space: normal;
+  }
+
+  #root select:not([multiple], [size]) option:checked {
+    color: #a8143b;
+    background: #fff0f3;
+  }
+
+  #root select:not([multiple], [size]) option:is(:hover, :focus-visible) {
+    background: #f1f4f8;
+  }
+}

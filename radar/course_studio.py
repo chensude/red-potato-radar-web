@@ -1064,7 +1064,12 @@ def route(store,user,method,path,q,b,env=None):
             image_id=project['pages'][index].get('image_id')
             if not image_id or image_id!=b.get('image_id'):
                 raise PublishError(409,'页面图片已有变更，请刷新后重试')
-            result=course_editable.prepare(store.asset(image_id,project['id'])['data'],b.get('boxes',[]),store.editable_models_dir)
+            image=store.asset(image_id,project['id'])['data']
+            boxes=b.get('boxes',[])
+            if b.get('suggest_subjects') is True:
+                result={'suggestions':course_editable.suggest_subjects(image,boxes,store.editable_models_dir)}
+            else:
+                result=course_editable.prepare(image,boxes,store.editable_models_dir)
             return 200,result,[('Cache-Control','no-store')]
         if path=='/api/production/download':
             result=store.export(b,binary=True)

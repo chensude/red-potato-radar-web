@@ -85,10 +85,23 @@
 .cp-editable-layer[data-selected="true"] { outline: 2px solid #f62456; outline-offset: -1px; }
 .cp-editable-text { display: flex; align-items: center; font-family: "Microsoft YaHei", sans-serif; font-weight: bold; white-space: pre; line-height: 1.05; }
 .cp-editable-slide[data-mode] { cursor: crosshair; }
+.cp-editable-slide[data-playing="true"], .cp-editable-slide[data-playing="true"] .cp-editable-layer { cursor: pointer; }
 .cp-editable-slide[data-mode] .cp-editable-layer { pointer-events: none; }
 .cp-editable-selection { pointer-events: none; position: absolute; border: 2px dashed #f62456; background: #f6245620; }
+.course-studio button.cp-subject-suggestion {
+  position: absolute;
+  z-index: 2;
+  justify-content: flex-start;
+  align-items: flex-start;
+  padding: 0;
+  border: 2px dashed #f62456;
+  border-radius: 4px;
+  background: #f6245610;
+}
+.course-studio button.cp-subject-suggestion:hover { background: #f6245630; }
+.cp-subject-suggestion span { padding: 2px 6px; border-radius: 0 0 4px 0; color: white; background: #b80e38; white-space: nowrap; }
 .cp-editable-layers { min-width: 0; border: 1px solid #dce3ed; border-radius: 10px; padding: 12px; }
-.cp-editable-layer-list { display: grid; gap: 5px; max-height: min(31vh, 290px); overflow: auto; margin: 10px 0; }
+.cp-editable-layer-list { display: grid; gap: 5px; max-height: min(21vh, 180px); overflow: auto; margin: 10px 0; }
 .cp-editable-layer-list button { justify-content: space-between; text-align: left; min-width: 0; }
 .cp-editable-layer-list button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cp-editable-layer-list small { white-space: nowrap; }

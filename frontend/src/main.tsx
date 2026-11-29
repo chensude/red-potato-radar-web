@@ -15,5 +15,6 @@ import './workflow.css';
 import './opportunities.css';
 import './workbench-v2.css';
 import './confirm-dialog.css';
+import './select.css';
 const RootView=window.location.pathname.replace(/\/$/,'')==='/publish'?MobilePublish:App;
 createRoot(document.getElementById('root')!).render(<><RootView/><ConfirmDialogHost/></>);

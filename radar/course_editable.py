@@ -1,6 +1,7 @@
 """Prepare layers from existing course artwork without sending it to a provider."""
 
 import base64
+from contextlib import contextmanager
 from functools import lru_cache
 from queue import Empty, LifoQueue
 from threading import BoundedSemaphore, Lock
@@ -36,10 +37,9 @@ def _recognize(source):
         _ocr_engines.put_nowait(engine)
 
 
-def prepare(image, boxes, models_dir):
-    if not isinstance(boxes, list) or len(boxes) > MAX_SUBJECTS:
-        raise ValueError(f'每页最多提取 {MAX_SUBJECTS} 个主体')
-    if boxes and not _subject_processing.acquire(blocking=False):
+@contextmanager
+def _processing_slot(needs_subject_model):
+    if needs_subject_model and not _subject_processing.acquire(blocking=False):
         raise ValueError('正在提取其他页面的主体，请稍后重试')
     try:
         if not _processing.acquire(timeout=5):
@@ -47,12 +47,33 @@ def prepare(image, boxes, models_dir):
         try:
             with _opencv_lock:
                 _configure_opencv()
-            return _prepare(image, boxes, models_dir)
+            yield
         finally:
             _processing.release()
     finally:
-        if boxes:
+        if needs_subject_model:
             _subject_processing.release()
+
+
+def _validate_boxes(boxes):
+    if not isinstance(boxes, list) or len(boxes) > MAX_SUBJECTS:
+        raise ValueError(f'每页最多提取 {MAX_SUBJECTS} 个主体')
+
+
+def prepare(image, boxes, models_dir):
+    _validate_boxes(boxes)
+    with _processing_slot(bool(boxes)):
+        return _prepare(image, boxes, models_dir)
+
+
+def suggest_subjects(image, boxes, models_dir):
+    _validate_boxes(boxes)
+    with _processing_slot(True):
+        source = _decoded_image(image)
+        height, width = source.shape[:2]
+        existing = [_coordinates(box, width, height) for box in boxes]
+        texts, _, _ = _text_layers(source)
+        return course_editable_models.find_subject_boxes(models_dir, source, texts, existing)
 
 
 def _prepare(image, boxes, models_dir):
