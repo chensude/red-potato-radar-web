@@ -20,6 +20,7 @@ export function noteMediaNeedsRefresh(project:CourseProject,note:CourseNote){
     const page=project.pages.find(page=>page.number===number);
     return page&&notePageImage(project,page);
   });
+  if(project.note_cover?.asset_id)expected[0]=project.note_cover.asset_id;
   return expected.join(',')!==note.image_sources?.join(',');
 }
 export function selectedNotePages(pages:number[],required:number[],available:number[],first?:number){

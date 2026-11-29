@@ -3,10 +3,14 @@ import base64
 import io
 import math
 import re
+import shutil
+import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from xml.etree import ElementTree
+from PIL import Image, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 24_000_000
 MAX_FILE = 8 * 1024 * 1024
@@ -41,42 +45,44 @@ def thumbnail(raw, width):
         out=io.BytesIO();preview.save(out,'WEBP',quality=86,method=3);return out.getvalue()
 
 
-def note_cover(raw, title, grade, details):
-    """Build a portrait cover from the finished first slide without redrawing it."""
-    slide=Image.open(io.BytesIO(raw)).convert('RGB')
-    canvas=ImageOps.fit(slide,(1200,1600)).filter(ImageFilter.GaussianBlur(42))
-    cream=Image.new('RGB',canvas.size,'#fff4de')
-    canvas=Image.blend(canvas,cream,.92)
-    draw=ImageDraw.Draw(canvas)
-    fonts=Path(__file__).resolve().parents[1]/'frontend'/'dist'/'course-fonts'
-    def font(size):
-        try: return ImageFont.truetype(str(fonts/'xi-mo-hei-heavy.otf'),size)
-        except OSError: return ImageFont.load_default(size=size)
-    if grade: draw.text((600,160),grade[:25],font=font(46),fill='#264537',anchor='mm')
-    title=title[:44]
-    split=len(title)>13
-    rows=[title[:math.ceil(len(title)/2)],title[math.ceil(len(title)/2):]] if split else [title]
-    title_font=font(104)
-    for size in range(104,42,-2):
-        title_font=font(size)
-        if max(draw.textlength(row,font=title_font) for row in rows)<=1030: break
-    for i,row in enumerate(rows):
-        highlight=row[:min(4,max(2,len(row)//2))] if i==0 else ''
-        left=600-draw.textlength(row,font=title_font)/2
-        if highlight:
-            draw.text((left,300+i*130),highlight,font=title_font,fill='#a02d25',anchor='lm')
-        draw.text((left+draw.textlength(highlight,font=title_font),300+i*130),row[len(highlight):],
-                  font=title_font,fill='#203b30',anchor='lm')
-    info_y=490 if split else 455
-    if details:
-        detail_font=font(40);width=draw.textlength(details,font=detail_font)+100
-        draw.rounded_rectangle((600-width/2,info_y-40,600+width/2,info_y+40),radius=36,fill='#f1dfb8')
-        draw.text((600,info_y),details,font=detail_font,fill='#82392e',anchor='mm')
-    hero=ImageOps.contain(slide,(1096,785),Image.Resampling.LANCZOS)
-    x=(1200-hero.width)//2;y=660+(785-hero.height)//2
-    draw.rounded_rectangle((x-10,y-10,x+hero.width+10,y+hero.height+10),radius=28,fill='#fff9ee')
-    canvas.paste(hero,(x,y))
-    out=io.BytesIO();canvas.save(out,'PNG');return out.getvalue()
+def render_note_slide(value):
+    binary=shutil.which('soffice')
+    if not binary: raise ValueError('课件页面渲染服务暂不可用')
+    if not isinstance(value,str) or len(value)>2_700_000: raise ValueError('课件页面文件过大')
+    try:
+        raw=base64.b64decode(value,validate=True)
+        with zipfile.ZipFile(io.BytesIO(raw)) as deck:
+            parts=deck.infolist()
+            if len(parts)>100 or sum(part.file_size for part in parts)>16_000_000:
+                raise ValueError()
+            if [part.filename for part in parts if re.fullmatch(r'ppt/slides/slide\d+\.xml',part.filename)]!=['ppt/slides/slide1.xml']:
+                raise ValueError()
+            for part in parts:
+                if part.is_dir(): continue
+                if part.filename.startswith(('ppt/embeddings/','ppt/activeX/')) or part.filename.lower().endswith('.bin'):
+                    raise ValueError()
+                if part.filename.endswith(('.rels','.xml')):
+                    xml=deck.read(part)
+                    if any(marker in xml for marker in (b'<!DOCTYPE',b'<!ENTITY')): raise ValueError()
+                    if part.filename.endswith('.rels') and any(
+                        node.get('TargetMode','').lower()=='external' for node in ElementTree.fromstring(xml)
+                    ): raise ValueError()
+    except (ValueError,zipfile.BadZipFile,TypeError,ElementTree.ParseError) as error:
+        raise ValueError('请选择一页有效的课件文件') from error
+    with tempfile.TemporaryDirectory(prefix='radar-note-slide-') as directory:
+        root=Path(directory)
+        deck=root/'slide.pptx';deck.write_bytes(raw)
+        settings='png:impress_png_Export:{"PixelWidth":{"type":"long","value":"1600"},"PixelHeight":{"type":"long","value":"900"}}'
+        try:
+            subprocess.run([binary,f'-env:UserInstallation={(root/"profile").as_uri()}','--headless','--norestore',
+                            '--convert-to',settings,'--outdir',str(root),str(deck)],
+                           timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+            with Image.open(root/'slide.png') as frame:
+                out=io.BytesIO()
+                frame.convert('RGB').save(out,'JPEG',quality=92,subsampling=0)
+                return out.getvalue()
+        except (OSError,subprocess.SubprocessError) as error:
+            raise ValueError('课件页面渲染失败，请重试') from error
 
 
 def pdf(images):

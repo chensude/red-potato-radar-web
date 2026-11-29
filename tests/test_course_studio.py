@@ -384,8 +384,8 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(len(notes),5)
         self.assertEqual(notes[1]['image_sources'],[first,second])
         cover=Image.open(io.BytesIO(self.s.asset(notes[1]['images'][0])['data']))
-        self.assertEqual(cover.size,(1200,1600))
-        self.assertGreater(cover.getpixel((600,1000))[0],230)
+        self.assertEqual(cover.size,(320,180))
+        self.assertGreater(cover.getpixel((160,90))[0],230)
         replaced=upload(1,'yellow','c','新的封面定稿')
         self.p=self.s.refresh_note_media({'id':self.p['id'],'version':self.p['version'],'indexes':[1]})
         updated=self.p['notes'][1]
@@ -394,6 +394,26 @@ class CourseTests(unittest.TestCase):
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[1]},binary=True)
         with zipfile.ZipFile(io.BytesIO(result['data'])) as z:
             self.assertEqual(z.read('02/01.png'),self.s.asset(updated['images'][0])['data'])
+        with patch.object(self.s,'launch'):
+            with self.assertRaisesRegex(ValueError,'确认生成'):
+                self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'note_cover'})
+            started=self.s.start({'id':self.p['id'],'version':self.p['version'],'kind':'note_cover','confirm_cost':True})
+        request=Client.request
+        def verify_provider(client,path,body=None):
+            if body:
+                self.assertEqual(path,'/images/generations')
+                self.assertEqual((body['model'],body['size'],body['resolution'],body['n']),('gpt-image-2','3:4','2k',1))
+                self.assertIn('新的封面定稿',body['prompt'])
+                self.assertEqual(body['image_urls'],['data:image/jpeg;base64,'+base64.b64encode(self.s.asset(replaced)['data']).decode()])
+                return {'data':[{'task_id':'new-cover-task'}]}
+            return request(client,path)
+        with patch.object(Client,'request',verify_provider): self.s.run(started['job']['id'])
+        self.p=self.s.get(self.p['id'])
+        self.assertEqual(self.p['job']['status'],'done')
+        cover=self.p['note_cover']['asset_id']
+        self.assertTrue(all(note['images'][0]==cover for note in self.p['notes']))
+        self.assertEqual(self.p['notes'][1]['images'][1:],updated['images'][1:])
+        self.assertEqual(self.p['notes'][1]['body'],updated['body'])
     def test_generic_notes_start_without_grade_subject_or_master_confirmation(self):
         self.finished()
         self.p['brief'].update(title='期中复盘',audience='家长',grade='',subject='')

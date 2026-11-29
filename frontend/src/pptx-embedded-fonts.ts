@@ -76,7 +76,7 @@ export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [Cours
       const url = '/course-fonts/' + font.file;
       const response = await fetch(url).catch(() => fetch(url));
       if (!response.ok) throw new Error();
-      return {family: font.family, bytes: embeddedOpenType(await response.arrayBuffer())};
+      return {family: font.family, bold:font.bold, bytes: embeddedOpenType(await response.arrayBuffer())};
     } catch {
       throw new Error(`无法嵌入${font.label}，请重试。`);
     }
@@ -95,7 +95,7 @@ export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [Cours
   content.setAttribute('Extension', 'fntdata');
   content.setAttribute('ContentType', 'application/x-fontdata');
   types.documentElement.prepend(content);
-  fonts.forEach(({family, bytes}, index) => {
+  fonts.forEach(({family,bold,bytes}, index) => {
     const filename = `fonts/font${index + 1}.fntdata`;
     const id = `rIdEmbeddedFont${index + 1}`;
     zip.file('ppt/' + filename, bytes);
@@ -110,6 +110,11 @@ export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [Cours
     const regular = deck.createElementNS(presentation, 'p:regular');
     regular.setAttributeNS(officeRel, 'r:id', id);
     embedded.append(font, regular);
+    if(bold){
+      const face=deck.createElementNS(presentation,'p:bold');
+      face.setAttributeNS(officeRel,'r:id',id);
+      embedded.append(face);
+    }
     list.append(embedded);
   });
   const serializer = new XMLSerializer();

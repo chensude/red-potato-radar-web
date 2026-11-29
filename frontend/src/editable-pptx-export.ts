@@ -107,6 +107,7 @@ function clickTiming(steps:{effect:AnimationStep['effect'];ids:string[]}[]) {
 
 export async function exportEditablePptx(
   project:CourseProject, drafts:Record<number,EditablePage>, includeAll:boolean,
+  renderOnly=false,
 ) {
   const ppt = new PptxGenJS();
   ppt.defineLayout({name:'COURSE',width:slideWidth,height:slideHeight});
@@ -115,6 +116,11 @@ export async function exportEditablePptx(
   const usedFonts = courseFontSamples(project.pages.flatMap((page,i)=>
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts
       .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style))):[]));
+  const bundled=usedFonts.find(([font])=>font==='sans')??usedFonts.find(([font])=>'file' in courseFonts[font]);
+  if(bundled) {
+    const fallback=courseFonts[bundled[0]].family;
+    ppt.theme={headFontFace:fallback,bodyFontFace:fallback};
+  }
   await Promise.allSettled(usedFonts.map(([font,sample])=>loadCourseFont(font,sample)));
   const slideEdits:{order:AnimationStep[];curves:{name:string;title:string;glyphs:string[]}[]}[] = [];
   for (const [index,page] of project.pages.entries()) {
@@ -219,7 +225,19 @@ export async function exportEditablePptx(
     const slideXml=curves.length?new XMLSerializer().serializeToString(document):xml;
     zip.file(path,targets.length?slideXml.replace('</p:sld>',clickTiming(targets)+'</p:sld>'):slideXml);
   }
-  await embedPptxFonts(zip, usedFonts);
+  if(!renderOnly){
+    if(bundled){
+      const face=courseFonts[bundled[0]].family;
+      for(const path of Object.keys(zip.files).filter(name=>/^ppt\/(theme\/theme\d+|slideMasters\/slideMaster\d+)\.xml$/.test(name))){
+        const xml=await zip.file(path)!.async('string');
+        // Remove Office theme boilerplate for scripts the deck does not use.
+        // Some viewers report these inherited faces as missing fonts.
+        zip.file(path,xml.replace(/<a:font script="[^"]*" typeface="[^"]*"\s*\/>/g,'')
+          .replace(/typeface="(?:Arial|Calibri|Calibri Light|)"/g,`typeface="${face}"`));
+      }
+    }
+    await embedPptxFonts(zip, usedFonts);
+  }
   return zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
 }
 
