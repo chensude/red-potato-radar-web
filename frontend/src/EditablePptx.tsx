@@ -17,15 +17,19 @@ const geometry = (r:Rect)=>({left:`${100*r.x}%`,top:`${100*r.y}%`,width:`${100*r
 const clamp = (n:number,max=1)=>Math.min(max,Math.max(0,n));
 const layerIndex = (id:LayerId)=>Number(id.split('-')[1]);
 const selection = (a:Point,b:Point)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)});
+const parallelPages = 2;
 
 export default function EditablePptx({project,initial,drafts,setDrafts,onDownloaded,onBusy}:Props) {
   const [index,setIndex]=useState(initial);
-  const [selected,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']>();
+  const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
+  const [batching,setBatching]=useState(false),[splitting,setSplitting]=useState<number[]>([]);
   const [play,setPlay]=useState<number>(),[all,setAll]=useState(true);
   const canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
+  const selected=chosenLayer??(texts.length?'text-0':subjects.length?'subject-0':undefined);
+  const processing=!!busy||batching;
   const available=project.pages.filter(p=>p.image_id).length;
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
   const currentText=selected?.startsWith('text-')?texts[layerIndex(selected)]:undefined;
@@ -40,7 +44,7 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
   }
 
   function selectPage(next:number) {
-    setIndex(next);setSelected(undefined);setMode(undefined);setPlay(undefined);setError('');
+    setIndex(next);setSelected(undefined);setMode(undefined);setPlay(undefined);
   }
   function update(change:(current:EditablePage)=>EditablePage) {
     setDrafts(items=>{
@@ -77,21 +81,37 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
     }
   }
   async function splitRemaining() {
-    setError('');
     const remaining=project.pages.flatMap((page,index)=>
       page.image_id&&drafts[index]?.imageId!==page.image_id?[{index,imageId:page.image_id}]:[]);
-    let failedPage=0;
-    try {
-      for (const [i,{index,imageId}] of remaining.entries()) {
-        failedPage=index+1;
-        setBusy(`正在拆分文字 ${i+1} / ${remaining.length} 页…`);
-        const layers=await splitPage(index,imageId,[]);
-        setDrafts(items=>({...items,[index]:{...layers,imageId,boxes:[],animations:[]}}));
+    if (!remaining.length) return;
+    setError('');
+    setMode(undefined);
+    setBatching(true);
+    onBusy(true);
+    let next=0;
+    const failed:number[]=[];
+    async function splitPages() {
+      while (next<remaining.length) {
+        const {index,imageId}=remaining[next++];
+        setSplitting(pages=>[...pages,index]);
+        try {
+          const layers=await splitPage(index,imageId,[]);
+          setDrafts(items=>({...items,[index]:{...layers,imageId,boxes:[],animations:[]}}));
+        } catch {
+          failed.push(index+1);
+        } finally {
+          setSplitting(pages=>pages.filter(pageIndex=>pageIndex!==index));
+        }
       }
-    } catch (err) {
-      setError(`第 ${failedPage} 页拆分失败。 ${err instanceof Error?err.message:'请重试'}`);
+    }
+    try {
+      await Promise.all(Array.from({length:Math.min(parallelPages,remaining.length)},()=>splitPages()));
+      if (failed.length) {
+        setError(`第 ${failed.sort((a,b)=>a-b).join('、')} 页拆分失败，可重试剩余页。`);
+      }
     } finally {
-      setBusy('');
+      setBatching(false);
+      onBusy(false);
     }
   }
   function point(event:PointerEvent):Point {
@@ -187,6 +207,15 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
   }
   const label=(id:LayerId)=>id.startsWith('text-')?texts[layerIndex(id)]?.text||'空文字':`主体 ${layerIndex(id)+1}`;
   return <section className="cp-editable-workspace" aria-label="PPTX 编辑器">
+    <header className="cp-editable-actions">
+      <div className="cp-editable-tools">
+        {edited<available&&available>1&&<button type="button" disabled={processing||play!==undefined} onClick={()=>void splitRemaining()}>批量拆分文字</button>}
+        <span className="cp-editable-progress" role="status">{busy||(batching?'正在拆分 · ':'')+`已拆分 ${edited} / ${available} 页`}</span>
+        {edited>0&&edited<available&&!batching&&<label className="cp-editable-check"><input type="checkbox" disabled={!!busy} checked={all} onChange={event=>setAll(event.target.checked)}/>带上未拆分的整图页</label>}
+      </div>
+      <button type="button" className="cp-primary" disabled={processing||!edited} onClick={()=>void download()}><Download size={16}/>下载 PPTX</button>
+      {error&&<p role="alert">{error}</p>}
+    </header>
     <div className="cp-editable-main">
       <nav className="cp-editable-pages" aria-label="课件页面">
         <h3>全部页面 <small>{project.pages.length} 页</small></h3>
@@ -195,22 +224,21 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
           return <button key={i} type="button" disabled={!!busy||!item.image_id} aria-current={i===index?'page':undefined}
             onClick={()=>selectPage(i)}>
             {item.image_id?<img src={imageUrl(item.image_id,320)} alt="" width={320} height={180} loading="lazy" decoding="async"/>:<span className="cp-editable-page-placeholder"/>}
-            <span><strong>{i+1}. {item.title||'未命名页面'}</strong><small>{split?'已拆分':item.image_id?'待拆分':'未出图'}</small></span>
+            <span><strong>{i+1}. {item.title||'未命名页面'}</strong><small>{split?'已拆分':splitting.includes(i)?'拆分中':item.image_id?'待拆分':'未出图'}</small></span>
           </button>;
         })}</div>
       </nav>
       <section className="cp-editable-preview">
         <div className="cp-editable-tools">
           <strong>第 {index+1} 页</strong>
-          {!draft?<button type="button" disabled={!!busy} onClick={()=>void prepare([])}><ScanLine size={16}/>拆分文字</button>:play===undefined?<div className="cp-editable-tools">
-            <button type="button" aria-pressed={mode==='subject'} disabled={!!busy||subjects.length>=12} onClick={()=>{setMode(mode==='subject'?undefined:'subject');setError('');}}>框选主体</button>
-            <button type="button" aria-pressed={mode==='rectangle'} disabled={!!busy||subjects.length>=12} onClick={()=>{setMode(mode==='rectangle'?undefined:'rectangle');setError('');}}>矩形提取</button>
+          {!draft?<button type="button" disabled={processing} onClick={()=>void prepare([])}><ScanLine size={16}/>拆分本页文字</button>:play===undefined?<div className="cp-editable-tools">
+            <button type="button" aria-pressed={mode==='subject'} disabled={processing||subjects.length>=12} onClick={()=>{setMode(mode==='subject'?undefined:'subject');setError('');}}>框选主体</button>
+            <button type="button" aria-pressed={mode==='rectangle'} disabled={processing||subjects.length>=12} onClick={()=>{setMode(mode==='rectangle'?undefined:'rectangle');setError('');}}>矩形提取</button>
             <button type="button" disabled={!!busy||!draft.animations.length} onClick={()=>{setMode(undefined);setPlay(0);}}><Play size={15}/>预览动画</button>
           </div>:<div className="cp-editable-tools">
             <button type="button" disabled={play>=steps.length} onClick={()=>setPlay(play+1)}>下一次点击 · {play}/{steps.length}</button>
             <button type="button" onClick={()=>setPlay(undefined)}>退出预览</button>
           </div>}
-          {play===undefined&&edited<available&&available>1&&<button type="button" disabled={!!busy} onClick={()=>void splitRemaining()}>批量拆分文字</button>}
         </div>
         <div className="cp-editable-slide" data-mode={mode} ref={canvas} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
           onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);}}>
@@ -256,7 +284,7 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
             </select></label>
             <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>应用到本页文字</button>
             {'file' in currentFont&&<a href={'/course-fonts/'+currentFont.file} download>下载字体</a>}</>:
-            <button type="button" onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>撤销提取这个主体</button>}
+            <button type="button" disabled={batching} onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>撤销提取这个主体</button>}
           <label>出现时机<select aria-label="出现时机" value={animationIndex<0?'opening':String(animationIndex)} disabled={!!currentText&&!currentText.text.trim()}
             onChange={event=>animate(selected,event.target.value)}>
             <option value="opening">开场显示</option>
@@ -282,10 +310,5 @@ export default function EditablePptx({project,initial,drafts,setDrafts,onDownloa
         </section>}
       </aside>
     </div>
-    <footer><div><p>已拆分 {edited} / {available} 页 · 离开项目或刷新前请下载</p>
-      {edited<available&&<label className="cp-editable-check"><input type="checkbox" disabled={!!busy} checked={all} onChange={event=>setAll(event.target.checked)}/>同时带上其余已出图页面（整图）</label>}
-      {busy&&<p role="status">{busy}</p>}{error&&<p role="alert">{error}</p>}</div>
-      <button type="button" className="cp-primary" disabled={!!busy||!edited} onClick={()=>void download()}><Download size={16}/>下载 PPTX</button>
-    </footer>
   </section>;
 }

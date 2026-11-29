@@ -2,33 +2,57 @@
 
 import base64
 from functools import lru_cache
-from threading import BoundedSemaphore
+from queue import Empty, LifoQueue
+from threading import BoundedSemaphore, Lock
 from unicodedata import east_asian_width
 from . import course_editable_models
 
 
-_processing = BoundedSemaphore(1)
+_parallel_pages = 2
+_processing = BoundedSemaphore(_parallel_pages)
+_subject_processing = BoundedSemaphore(1)
+_ocr_engines = LifoQueue(maxsize=_parallel_pages)
+_opencv_lock = Lock()
 MAX_SUBJECTS = 12
 
 
 @lru_cache(maxsize=1)
-def _ocr():
+def _configure_opencv():
     import cv2
-    from rapidocr_onnxruntime import RapidOCR
 
     cv2.setNumThreads(1)
-    return RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+
+
+def _recognize(source):
+    try:
+        engine = _ocr_engines.get_nowait()
+    except Empty:
+        from rapidocr_onnxruntime import RapidOCR
+
+        engine = RapidOCR(intra_op_num_threads=1, inter_op_num_threads=1)
+    try:
+        return engine(source, use_cls=False, text_score=0.60, return_word_box=True)
+    finally:
+        _ocr_engines.put_nowait(engine)
 
 
 def prepare(image, boxes, models_dir):
     if not isinstance(boxes, list) or len(boxes) > MAX_SUBJECTS:
         raise ValueError(f'每页最多提取 {MAX_SUBJECTS} 个主体')
-    if not _processing.acquire(blocking=False):
-        raise ValueError('有一页正在拆分，等几秒再试')
+    if boxes and not _subject_processing.acquire(blocking=False):
+        raise ValueError('正在提取其他页面的主体，请稍后重试')
     try:
-        return _prepare(image, boxes, models_dir)
+        if not _processing.acquire(timeout=5):
+            raise ValueError('拆分任务较多，请稍后重试')
+        try:
+            with _opencv_lock:
+                _configure_opencv()
+            return _prepare(image, boxes, models_dir)
+        finally:
+            _processing.release()
     finally:
-        _processing.release()
+        if boxes:
+            _subject_processing.release()
 
 
 def _prepare(image, boxes, models_dir):
@@ -93,7 +117,7 @@ def _text_layers(source):
     height, width = source.shape[:2]
     mask = np.zeros((height, width), np.uint8)
     lab = cv2.cvtColor(source, cv2.COLOR_BGR2LAB)
-    rows, _ = _ocr()(source, use_cls=False, text_score=0.60, return_word_box=True)
+    rows, _ = _recognize(source)
     layers = []
     repairs = []
     for polygon, text, confidence, glyphs, characters, _ in (rows or [])[:80]:
