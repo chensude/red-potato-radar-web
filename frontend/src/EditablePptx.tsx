@@ -19,6 +19,7 @@ type Point = {x:number;y:number};
 type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserPath;members?:Map<number,Rect>};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
 type AppliedTypeface = {font:CourseFont;override:TextLayer['font']};
+type CharacterSelection = {text:string;from:number;to:number};
 export type EditableDrafts = Record<number,PageDraft>;
 type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void;draftSave:DraftSave};
 const geometry = (r:Rect)=>({left:`${100*r.x}%`,top:`${100*r.y}%`,width:`${100*r.w}%`,height:`${100*r.h}%`});
@@ -81,8 +82,23 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
   });
 }
 
+function retainTextColors(layer:TextLayer,text:string) {
+  if (!layer.colors?.length||text===layer.text) return layer.colors;
+  const previous=Array.from(layer.text),next=Array.from(text);
+  const limit=Math.min(previous.length,next.length);
+  let prefix=0,suffix=0;
+  while (prefix<limit&&previous[prefix]===next[prefix]) prefix++;
+  while (suffix<limit-prefix&&previous[previous.length-1-suffix]===next[next.length-1-suffix]) suffix++;
+  return next.map((_,i)=>{
+    if (i<prefix) return layer.colors?.[i]||layer.color;
+    if (i>=next.length-suffix) return layer.colors?.[previous.length-next.length+i]||layer.color;
+    return layer.color;
+  });
+}
+
 export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy,draftSave}:Props) {
   const [selectedLayers,setSelectedLayers]=useState<LayerId[]>([]),[mode,setMode]=useState<Selection['mode']|'erase'>();
+  const [selectedCharacters,setSelectedCharacters]=useState<CharacterSelection>();
   const [multiMode,setMultiMode]=useState(false);
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [brush,setBrush]=useState<EraserPath>();
@@ -106,13 +122,17 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const selectedTextIndices=selectedLayers.filter(id=>id.startsWith('text-')).map(layerIndex);
   const selectedTexts=selectedTextIndices.map(i=>texts[i]).filter(Boolean);
   const multiText=selectedTexts.length>1;
-  const setSelected=useCallback((id?:LayerId)=>setSelectedLayers(id?[id]:[]),[]);
+  const setSelected=useCallback((id?:LayerId)=>{
+    setSelectedLayers(id?[id]:[]);
+    setSelectedCharacters(undefined);
+  },[]);
   const processing=disabled||!!busy||batching||draftSave.loading;
   const canUndo=!!draft?.undo?.length&&!disabled&&!busy&&play===undefined&&!showOriginal;
   const available=project.pages.filter(p=>p.image_id).length;
   const edited=Object.entries(drafts).filter(([key,item])=>project.pages[Number(key)]?.image_id===item.imageId).length;
   const selectedTextIndex=selected?.startsWith('text-')?layerIndex(selected):-1;
   const currentText=texts[selectedTextIndex];
+  const colorRange=!multiText&&selectedCharacters?.text===currentText?.text?selectedCharacters:undefined;
   const steps=draft?.animations??[];
   const stepFor=(id:LayerId)=>steps.findIndex(step=>step.layers.includes(id));
   const animationIndex=selected?stepFor(selected):-1;
@@ -388,6 +408,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   }
   function toggleTextSelection(id:LayerId) {
     editGroup.current=undefined;
+    setSelectedCharacters(undefined);
     setSelectedLayers(current=>{
       const textOnly=current.filter(layer=>layer.startsWith('text-'));
       return textOnly.includes(id)?textOnly.filter(layer=>layer!==id):[...textOnly,id];
@@ -413,6 +434,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       setBox({...start,w:0,h:0});
     } else {
       event.currentTarget.focus({preventScroll:true});
+      setSelectedCharacters(undefined);
       if (!layer) {
         setSelected(undefined);
         return;
@@ -519,9 +541,20 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         layers:step.layers.filter(id=>id!==selected),
       })).filter(step=>step.layers.length):current.animations,
       texts:current.texts.map((item,i)=>selectedTextIndices.includes(i)?{
-        ...item,...change,colors:change.color!==undefined||change.text!==undefined?undefined:item.colors,
+        ...item,...change,
+        colors:change.color!==undefined?undefined:change.colors??
+          (change.text!==undefined?retainTextColors(item,change.text):item.colors),
       }:item),
     }),record);
+  }
+  function changeTextColor(color:string) {
+    if (!colorRange||!currentText) {
+      editText({color},'color');
+      return;
+    }
+    const colors=Array.from(currentText.text,(_,i)=>i>=colorRange.from&&i<colorRange.to?
+      color:currentText.colors?.[i]||currentText.color);
+    editText({colors},`color:${colorRange.from}-${colorRange.to}`);
   }
   function tidyText(groups:number[][],unifyStyle:boolean) {
     setMode(undefined);
@@ -716,12 +749,24 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               setFontRetry(value=>value+1);
             }}>重试字体</button>
           </div>}
-          {currentText?<>{!multiText&&<label>文字<textarea aria-label="文字" value={currentText.text} maxLength={300} rows={2}
-            onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({text:event.target.value},'text')}/></label>}
+          {currentText?<>{!multiText&&<label>文字<textarea key={`${index}-${selected}`} aria-label="文字" value={currentText.text} maxLength={300} rows={2}
+            onSelect={event=>{
+              const {value,selectionStart,selectionEnd}=event.currentTarget;
+              setSelectedCharacters(selectionStart===selectionEnd?undefined:{
+                text:value,from:Array.from(value.slice(0,selectionStart)).length,to:Array.from(value.slice(0,selectionEnd)).length,
+              });
+            }}
+            onBlur={()=>{editGroup.current=undefined;}} onChange={event=>{
+              setSelectedCharacters(undefined);
+              editText({text:event.target.value},'text');
+            }}/></label>}
             <div className="cp-editable-tools" key={selectedLayers.join(',')}>
               <TextNumberInput label="字号" min={1} max={120} step={1} value={sharedTextValue(text=>text.size)??''}
                 onChange={size=>editText({size},'size')} onDone={()=>{editGroup.current=undefined;}}/>
-              <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
+              <label>{colorRange?'选中文字颜色':'颜色'} <input type="color"
+                title={multiText?undefined:'在文字框中选字，可单独调整颜色'}
+                value={'#'+((colorRange&&currentText.colors?.[colorRange.from])||currentText.color)}
+                onBlur={()=>{editGroup.current=undefined;}} onChange={event=>changeTextColor(event.target.value.slice(1))}/></label></div>
             {(layoutParagraph||canUnifySize)&&<div className="cp-editable-tools">
               {layoutParagraph&&<button type="button" disabled={processing} onClick={()=>tidyText([layoutParagraph],false)}>对齐并均分</button>}
               {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
