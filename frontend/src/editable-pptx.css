@@ -31,7 +31,6 @@
   border-bottom: 1px solid #e4e8ef;
   flex-wrap: wrap;
 }
-.cp-editable-actions > button { margin-left: auto; }
 .cp-editable-actions p[role="alert"] { flex-basis: 100%; }
 .cp-editable-progress { color: #52677f; font-size: 13px; }
 .cp-editable-workspace h3, .cp-editable-workspace p { margin: 0; }
@@ -40,6 +39,8 @@
 .cp-editable-workspace p[role="alert"] { color: #ab1438; }
 .cp-editable-main { display: grid; grid-template-columns: minmax(132px, 15%) minmax(0, 1fr) minmax(200px, 19%); gap: 16px; align-items: start; padding: 16px; }
 .cp-editable-preview { min-width: 0; }
+.cp-editable-preview:last-child { grid-column: 2 / -1; }
+.cp-editable-preview:last-child .cp-editable-slide { margin-top: 0; }
 .cp-editable-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cp-editable-workspace .cp-editable-tools label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
 .cp-editable-workspace button {
@@ -110,8 +111,6 @@
 .cp-editable-layers select { max-width: 100%; }
 .cp-editable-layers textarea { display: block; resize: vertical; width: 100%; margin-top: 4px; }
 .cp-editable-workspace label { font-size: 13px; }
-.cp-editable-workspace .cp-editable-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 4px 0 0; }
-.cp-editable-workspace .cp-editable-check input { width: auto; accent-color: #e61946; }
 .cp-editable-animation-marker {
   position: absolute;
   pointer-events: none;
@@ -145,6 +144,7 @@
 .cp-editable-page-list strong { display: block; font-size: 12px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 @container (max-width: 850px) {
   .cp-editable-main { grid-template-columns: minmax(0, 1fr) 200px; }
+  .cp-editable-preview:last-child { grid-column: 1 / -1; }
   .cp-editable-pages { grid-column: 1 / -1; }
   .cp-editable-page-list { display: flex; max-height: none; padding-bottom: 6px; }
   .cp-editable-workspace .cp-editable-page-list button { flex: 0 0 135px; }

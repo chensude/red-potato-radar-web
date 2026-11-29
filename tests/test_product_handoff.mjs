@@ -5,9 +5,9 @@ import vm from 'node:vm';
 import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.mjs';
 
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
-const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
+const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):typeof node==='boolean'?'':String(node??'');
 function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:'温暖',reference_id:'reference',master_id:'master',outline_confirmed:true,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'第'+(i+1)+'页',image_id:'page'+(i+1)})),companions:{lesson_plan:'教案\n'.repeat(5000),script:'讲稿\n'.repeat(6000)},packaging:{title:'一年级家长会PPT',description:'商品详情\n'.repeat(2000)}};}
-function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,drafts={}}={}){
+function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,drafts={},phase='prepare'}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
   const states=[],refs=[],calls=[];let cursor=0,refIndex=0,reportProgress;
@@ -18,9 +18,11 @@ function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,dr
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
     companionTitle:(kind,template)=>template==='class_meeting'?(kind==='lesson_plan'?'教案设计':'逐字稿'):(kind==='lesson_plan'?'教学设计':'逐页讲稿')});
   vm.runInContext(compiled,context);
-  const render=()=>{cursor=0;refIndex=0;return context[name]({project,disabled,drafts,
+  const render=()=>{cursor=0;refIndex=0;return context[name]({project,phase,disabled,drafts,
     onStyle:(value,guide)=>{calls.push(['style',value]);project.style=value;if(guide)project.visual_guide=guide;},onVisualGuide:value=>{project.visual_guide=value;calls.push(['guide',value]);},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
-    onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),onReview:()=>calls.push(['review'])});};
+    onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),
+    onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),
+    onPrepare:()=>calls.push(['prepare']),onExport:()=>calls.push(['export'])});};
   return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
 
@@ -80,64 +82,62 @@ test('style cards display bundled thumbnails and zoom without triggering image g
 
 const editAll=project=>Object.fromEntries(project.pages.map((page,i)=>[i,{imageId:page.image_id}]));
 
-test('delivery previews the cover and opens the editor for the same product',()=>{
-  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project)}),images=ui.nodes().filter(node=>node.type==='img');
+test('editing is the default in preparation and export owns the package download',()=>{
+  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project),phase:'export'}),images=ui.nodes().filter(node=>node.type==='img');
   assert.equal(images.length,1);assert.equal(images[0].props.src,'/asset/page1?w=480');
   assert.equal(images[0].props.width,480);assert.equal(images[0].props.height,270);assert.equal(images[0].props.decoding,'async');
-  ui.button('放大商品首图').props.onClick();ui.button('查看原始页面').props.onClick();ui.button('下载完整商品交付包').props.onClick();
-  assert.deepEqual(ui.calls,[['preview','/asset/page1'],['review'],['download']]);
+  ui.button('下载商品交付包').props.onClick();
+  assert.deepEqual(ui.calls,[['download']]);
   const pending=mount('ProductDelivery',{project});
-  assert.equal(pending.button('下载完整商品交付包').props.disabled,true);
-  pending.button('准备 PPTX').props.onClick();
+  assert.equal(pending.button('下载商品交付包'),undefined);
+  assert.equal(pending.button('前往导出').props.disabled,true);
   assert.equal(pending.nodes().find(node=>node.type==='EditablePptx').props.project,project);
   const css=readFileSync(new URL('../frontend/src/product-handoff.css',import.meta.url),'utf8');
   assert.match(css,/\.cp-document-preview\{height:320px;overflow:auto/);
   assert.match(css,/\.cp-listing-body\{[^}]*overflow:auto/);
 });
 test('delivery manifest lists PDF, editable PPTX and Word, with listing copy separately',()=>{
-  const ui=mount('ProductDelivery'),copy=text(ui.nodes());
-  assert.match(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/配套 Word/);
+  const ui=mount('ProductDelivery',{phase:'export'}),copy=text(ui.nodes());
+  assert.match(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/教学设计 Word/);assert.match(copy,/逐页讲稿 Word/);
   assert.doesNotMatch(copy,/逐页 PNG|展示拼图|商品说明\.txt/);
-  ui.button('上架文案').props.onClick();assert.ok(ui.button('复制商品标题'));
+  assert.ok(ui.button('复制标题'));
 });
 
-test('long documents are complete in bounded previews; download and copy match the current tab',async()=>{
-  const ui=mount('ProductDelivery'),region=ui.nodes().find(node=>node.props['aria-label']==='教学设计内容');
+test('product documents can be reviewed without duplicate copy or download controls',()=>{
+  const ui=mount('ProductDelivery');
+  ui.button('教学设计').props.onClick();
+  const region=ui.nodes().find(node=>node.props['aria-label']==='教学设计内容');
   assert.equal(text(region),ui.project.companions.lesson_plan.replaceAll('\n',''));
   assert.equal(ui.nodes().filter(node=>node.props['aria-label']==='逐页讲稿内容').length,0);
-  ui.button('复制全文').props.onClick();ui.button('下载 Word').props.onClick();
-  await new Promise(setImmediate);
-  assert.deepEqual(ui.calls,[['copy',ui.project.companions.lesson_plan,'教学设计'],['word','lesson_plan']]);
-  ui.button('逐页讲稿').props.onClick();ui.button('复制全文').props.onClick();ui.button('下载 Word').props.onClick();
-  await new Promise(setImmediate);
-  assert.deepEqual(ui.calls.slice(-2),[['copy',ui.project.companions.script,'逐页讲稿'],['word','script']]);
-  ui.button('重新生成配套').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','companions','general']);
+  assert.equal(ui.button('复制全文'),undefined);
+  assert.equal(ui.button('下载 Word'),undefined);
+  ui.button('逐页讲稿').props.onClick();
+  assert.equal(text(ui.nodes().find(node=>node.props['aria-label']==='逐页讲稿内容')),ui.project.companions.script.replaceAll('\n',''));
+  ui.button('重新生成两份文档').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','companions','general']);
 });
 
 test('listing has exact, separate title and description copy actions with no document wall below',()=>{
-  const ui=mount('ProductDelivery');ui.button('上架文案').props.onClick();
+  const ui=mount('ProductDelivery',{phase:'export'});
   assert.equal(ui.nodes().filter(node=>node.props.className==='cp-document-preview').length,0);
   assert.equal(text(ui.nodes().find(node=>node.props['aria-label']==='商品详情内容')),ui.project.packaging.description);
-  ui.button('复制商品标题').props.onClick();ui.button('复制商品详情').props.onClick();
+  ui.button('复制标题').props.onClick();ui.button('复制详情').props.onClick();
   assert.deepEqual(ui.calls,[['copy',ui.project.packaging.title,'商品标题'],['copy',ui.project.packaging.description,'商品详情']]);
-  ui.button('重新生成文案').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','packaging']);
+  ui.button('重新生成').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','packaging']);
 });
 
 test('optional content is never auto-generated and unfinished or locked deliveries cannot download',()=>{
   const ui=mount('ProductDelivery',{project:{...fixture(),companions:undefined,packaging:undefined}});
   assert.deepEqual(ui.calls,[]);
-  ui.button('生成配套 Word').props.onClick();assert.deepEqual(ui.calls,[['generate','companions','general']]);
-  ui.button('上架文案').props.onClick();ui.button('生成上架文案').props.onClick();assert.deepEqual(ui.calls.at(-1),['generate','packaging']);
-  const incomplete=mount('ProductDelivery',{project:{...fixture(),outline_confirmed:false}});
-  assert.equal(incomplete.button('下载完整商品交付包').props.disabled,true);
-  const empty=mount('ProductDelivery',{project:{...fixture(0),companions:undefined,packaging:undefined}});
-  assert.equal(empty.button('下载完整商品交付包').props.disabled,true);
-  empty.button('上架文案').props.onClick();assert.equal(empty.button('生成上架文案').props.disabled,true);
-  const locked=mount('ProductDelivery',{disabled:true});
-  assert.equal(locked.button('下载完整商品交付包').props.disabled,true);
-  assert.equal(locked.button('下载 Word').props.disabled,true);
-  assert.equal(locked.button('重新生成配套').props.disabled,true);
-  assert.equal(locked.button('复制全文').props.disabled,undefined);
+  ui.button('教学设计').props.onClick();
+  ui.button('生成教案和逐字稿').props.onClick();assert.deepEqual(ui.calls,[['generate','companions','general']]);
+  const incomplete=mount('ProductDelivery',{phase:'export',project:{...fixture(),outline_confirmed:false}});
+  assert.equal(incomplete.button('下载商品交付包'),undefined);
+  incomplete.button('返回准备交付').props.onClick();assert.deepEqual(incomplete.calls,[['prepare']]);
+  const empty=mount('ProductDelivery',{phase:'export',project:{...fixture(0),companions:undefined,packaging:undefined}});
+  assert.equal(empty.button('生成上架文案').props.disabled,true);
+  const ready=fixture(),locked=mount('ProductDelivery',{phase:'export',disabled:true,project:ready,drafts:editAll(ready)});
+  assert.equal(locked.button('下载商品交付包').props.disabled,true);
+  assert.equal(locked.button('重新生成').props.disabled,true);
 });
 
 test('uploaded courseware defaults to class meeting and generates Word without an outline',()=>{
@@ -146,10 +146,10 @@ test('uploaded courseware defaults to class meeting and generates Word without a
   const ui=mount('ProductDelivery',{project});
   assert.equal(ui.nodes().find(node=>node.type==='select'),undefined);
   assert.ok(ui.button('教案设计'));
-  assert.equal(ui.button('下载完整商品交付包'),undefined);
+  assert.equal(ui.button('下载商品交付包'),undefined);
   assert.equal(ui.button('上架文案'),undefined);
   assert.match(text(ui.nodes()),/第 2 页没有可读文字/);
-  ui.button('生成配套 Word').props.onClick();
+  ui.button('生成教案和逐字稿').props.onClick();
   assert.deepEqual(ui.calls,[['generate','companions','class_meeting']]);
 });
 
@@ -158,25 +158,25 @@ test('class meeting products generate lesson plan and script directly without a 
   assert.ok(ui.button('教案设计'));
   assert.ok(ui.button('逐字稿'));
   assert.equal(ui.nodes().some(node=>node.type==='select'),false);
-  ui.button('生成配套 Word').props.onClick();
+  ui.button('教案设计').props.onClick();
+  ui.button('生成教案和逐字稿').props.onClick();
   assert.deepEqual(ui.calls,[['generate','companions','class_meeting']]);
 });
 
 test('pending downloads show progress and prevent duplicate exports or simultaneous regeneration',async()=>{
   let finish;const downloadPromise=new Promise(resolve=>finish=resolve);
-  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project),downloadPromise});
-  ui.button('下载完整商品交付包').props.onClick();
+  const project=fixture(),ui=mount('ProductDelivery',{project,drafts:editAll(project),downloadPromise,phase:'export'});
+  ui.button('下载商品交付包').props.onClick();
   assert.equal(ui.button('正在准备交付包…').props.disabled,true);
   ui.progress({phase:'packing',loaded:0});
   assert.equal(ui.button('正在准备交付包…').props.disabled,true);
-  assert.equal(ui.button('下载 Word').props.disabled,true);
-  assert.equal(ui.button('重新生成配套').props.disabled,true);
+  assert.equal(ui.button('重新生成').props.disabled,true);
   assert.equal(ui.button('正在准备交付包…').props['aria-busy'],true);
   ui.progress({phase:'receiving',loaded:10,total:50});
   assert.equal(ui.button('正在准备交付包…').props.disabled,true);
   assert.equal(ui.nodes().find(node=>node.type==='DownloadStatus').props.progress.loaded,10);
   ui.progress({phase:'complete',loaded:50,total:50});
   finish();await new Promise(setImmediate);
-  assert.equal(ui.button('下载完整商品交付包').props.disabled,false);
+  assert.equal(ui.button('下载商品交付包').props.disabled,false);
   assert.equal(ui.nodes().find(node=>node.type==='DownloadStatus').props.progress.phase,'complete');
 });

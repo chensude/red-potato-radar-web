@@ -39,7 +39,7 @@ export default function PageProduction({project:p,disabled,onPrerequisite,onGene
           <div className="cp-page-adjust-actions"><button disabled={disabled||!designed||!requests[index]?.trim()} onClick={async()=>{if(await onAdjust(index,requests[index].trim()))setRequests(values=>({...values,[index]:''}));}}><Sparkles size={14}/>调整设计</button>{page.image_id&&<small>调整后需重新生成本页图片。</small>}</div>
         </section><section><label>画面内容<textarea rows={3} maxLength={3000} disabled={disabled} value={page.scene} onChange={event=>onEdit(index,'scene',event.target.value)}/></label><label>排版与文字位置<textarea rows={3} maxLength={2000} disabled={disabled} value={page.composition} onChange={event=>onEdit(index,'composition',event.target.value)}/></label><button disabled={disabled} onClick={onGenerate}>重新设计整套</button></section></div>
       </details>
-      <footer className="cp-production-footer"><small>{finished} / {p.pages.length} 页完成</small>{complete?<button className="cp-primary" disabled={disabled} onClick={onContinue}>检查并导出<ArrowRight size={15}/></button>:<button className="cp-primary" disabled={disabled||!finished||!allDesigned} onClick={onBatch}><Layers size={15}/>样张满意，制作剩余 {p.pages.length-finished} 页</button>}</footer>
+      <footer className="cp-production-footer"><small>{finished} / {p.pages.length} 页完成</small>{complete?<button className="cp-primary" disabled={disabled} onClick={onContinue}>准备交付<ArrowRight size={15}/></button>:<button className="cp-primary" disabled={disabled||!finished||!allDesigned} onClick={onBatch}><Layers size={15}/>样张满意，制作剩余 {p.pages.length-finished} 页</button>}</footer>
     </section>
   </div>;
 }

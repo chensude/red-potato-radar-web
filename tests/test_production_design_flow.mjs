@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.mjs';
 const source=readFileSync(new URL('../frontend/src/ProductProduction.tsx',import.meta.url),'utf8');
-const compiled=transformSync('ProductProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
+const compiled=transformSync('ProductProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ','')
+  .replace("await import('./editable-pptx-export')",'({downloadCompletePack:mockDownloadCompletePack})'),{jsx:{runtime:'classic'}}).code;
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
 const text=node=>Array.isArray(node)?node.map(text).join(''):node&&typeof node==='object'?text(node.props.children):String(node??'');
 function mount(p,{failedSave=false,dirty=false,confirmResult=true,copyResult=true,projects=[],admin=true}={}){
@@ -14,7 +15,7 @@ function mount(p,{failedSave=false,dirty=false,confirmResult=true,copyResult=tru
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}})},
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},useEffect:()=>{},useRef:()=>({current:null}),
     useCourse:()=>s,working:()=>false,stage:item=>item.pages.length&&item.master_confirmed&&item.pages.every(page=>page.image_id)?3:0,imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),dateTime:()=> '11/18 20:08',
-    downloadPack:async(project,kind)=>calls.push({download:{project,kind}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
+    usePublishingGuard:()=>{},mockDownloadCompletePack:async(project,drafts)=>calls.push({download:{project,drafts}}),downloadCompanion:async(project,kind)=>calls.push({word:{project,kind}}),parseOutlineMarkdown:()=>[],outlineTemplate:'# template',
     api:async(path,data)=>{calls.push({apiPath:path,data});return{};},
     copyText:async value=>{calls.push({copied:value});return copyResult;},
     CourseJobBar:'CourseJobBar',PageProduction:'PageProduction',OutlineWorkspace:'OutlineWorkspace',ProductStyle:'ProductStyle',ProductDelivery:'ProductDelivery',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',FileText:'FileText',ImagePlus:'ImagePlus',Layers:'Layers',LoaderCircle:'LoaderCircle',Plus:'Plus',Search:'Search',Sparkles:'Sparkles',Trash2:'Trash2',NotebookPen:'NotebookPen',Upload:'Upload',confirmAction,navigator:{clipboard:{writeText:async()=>{}}},window:{setTimeout(){}},URL:{createObjectURL:()=>'',revokeObjectURL(){}},Blob:class{},document:{createElement:()=>({click(){}})}});
@@ -130,21 +131,22 @@ test('saved projects stay quiet while dirty projects show one concise save actio
   assert.equal(dirty.nodes().some(n=>n.props?.className==='cp-save-state'&&text(n)==='已保存'),false);
   assert.equal(dirty.nodes().some(n=>n.type==='button'&&text(n)==='保存修改'),false);
 });
-test('delivery opens originals and confirms full pack downloads',async()=>{
-  const ready={...p,master_confirmed:true,pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
+test('preparation unlocks export and keeps the same draft when going back',async()=>{
+  const ready={...p,master_confirmed:true,companions:{lesson_plan:'教案',script:'讲稿'},
+    pages:[{...p.pages[0],scene:'课堂',composition:'左文右图',image_id:'page1'}]};
   const app=mount(ready);
-  app.button('导出商品').props.onClick();app.render();
-  app.component('ProductDelivery').props.onPreview('/api/production/assets/page1');app.render();
-  assert.equal(app.nodes().find(n=>n.type==='img'&&n.props.alt==='页面完整预览').props.src,'/api/production/assets/page1');
-  app.component('ProductDelivery').props.onDownload();await new Promise(setImmediate);
-  assert.deepEqual(app.confirmations,['请先确认已检查所有页面文字、事实与画面。']);
-  assert.equal(app.calls.at(-1).download.kind,'product');
-
-  const cancelled=mount(ready,{confirmResult:false});
-  cancelled.button('导出商品').props.onClick();cancelled.render();
-  cancelled.component('ProductDelivery').props.onDownload();await new Promise(setImmediate);
-  assert.equal(cancelled.confirmations.length,1);
-  assert.equal(cancelled.calls.some(call=>call.download),false);
+  assert.equal(app.button('导出商品').props.disabled,true);
+  app.button('准备交付').props.onClick();app.render();
+  const draft={0:{imageId:'page1',animations:[{effect:'fade',layers:['text-1']}]}};
+  app.component('ProductDelivery').props.setDrafts(draft);app.render();
+  assert.equal(app.button('导出商品').props.disabled,false);
+  app.component('ProductDelivery').props.onExport();app.render();
+  assert.equal(app.component('ProductDelivery').props.phase,'export');
+  await app.component('ProductDelivery').props.onDownload();
+  assert.equal(app.calls.at(-1).download.drafts,draft);
+  app.button('准备交付').props.onClick();app.render();
+  assert.equal(app.component('ProductDelivery').props.phase,'prepare');
+  assert.equal(app.component('ProductDelivery').props.drafts,draft);
 });
 
 test('dirty export saves first and downloads the saved project version',async()=>{

@@ -15,17 +15,17 @@ import { usePublishingGuard } from './usePublishingGuard';
 import { downloadCompanion, fileData, imageUrl, stage, useCourse, working } from './courseStudio';
 import type { CompanionKind, CompanionTemplate, CourseProject, CourseProps, ProductionTemplate } from './courseStudio';
 import './course-studio.css';
-const steps=['逐页页纲','主画面风格','制作页面','导出商品'];
+const steps=['逐页页纲','主画面风格','制作页面','准备交付','导出商品'];
 const PAGE_SIZE=9;
 export default function ProductProduction(props:CourseProps&{initialEditable?:boolean}){
   const s=useCourse(props.initialProductId,props.report),p=s.project;
   const [tab,setTab]=useState(0),[preview,setPreview]=useState(''),[deleting,setDeleting]=useState('');
-  const [deliveryPage,setDeliveryPage]=useState<number>();
   const [pptxDrafts,setPptxDrafts]=useState<EditableDrafts>({});
   const [exportedDrafts,setExportedDrafts]=useState<EditableDrafts>();
   const [pptxBusy,setPptxBusy]=useState(false);
   usePublishingGuard(Object.keys(pptxDrafts).length>0&&pptxDrafts!==exportedDrafts,pptxBusy,'还有未下载的 PPTX 修改，确定离开？');
   const uploadCoursewareInput=useRef<HTMLInputElement>(null);
+  const stepNavigation=useRef<HTMLElement>(null);
   const styleAction=useRef(false);
   const [importing,setImporting]=useState(false);
   const [choosingTemplate,setChoosingTemplate]=useState(false);
@@ -33,8 +33,12 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   const [query,setQuery]=useState(''),[listPage,setListPage]=useState(1),[outlineText,setOutlineText]=useState('');
   const locked=s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   const preserveStyle=!!p&&(p.master_confirmed||p.pages.some(page=>!!page.image_id));
-  useEffect(()=>{if(p){setTab(props.initialEditable?3:stage(p));setDeliveryPage(props.initialEditable?0:undefined);setStyleDraft(undefined);}},[p?.id,props.initialEditable]);
+  useEffect(()=>{if(p){setTab(props.initialEditable?3:stage(p));setStyleDraft(undefined);}},[p?.id,props.initialEditable]);
   useEffect(()=>setListPage(1),[query,s.projects.length]);
+  function goToStep(next:number){
+    setTab(next);
+    stepNavigation.current?.scrollIntoView({block:'start'});
+  }
   async function create(template:ProductionTemplate){const next=await s.action('save',{production_template:template});if(!next)return;setChoosingTemplate(false);if(props.initialOpportunityId){try{const r=await api<{opportunity:{title:string;analysis?:{summary?:string}}}>('/opportunities/detail?id='+props.initialOpportunityId);const title=r.opportunity.title;const saved=await s.action('save',{id:next.id,version:next.version,brief:{...next.brief,title,reference_text:r.opportunity.analysis?.summary||''}});if(saved){s.guard.release();props.onSelect(saved.id);return;}}catch(e){props.report((e as Error).message);}}s.guard.release();props.onSelect(next.id);}
   async function importCourseware(file:File){
     if(importing)return;
@@ -190,18 +194,24 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
       </article>;
     })}</div>{!filteredProjects.length&&<div className="cp-panel cp-empty"><Search size={34}/><h3>没有找到相关商品</h3><p>换一个标题、年级或品类关键词试试。</p></div>}{pageCount>1&&<nav className="cp-pagination" aria-label="商品列表分页"><button disabled={safePage===1} onClick={()=>setListPage(page=>Math.max(1,page-1))}>上一页</button><span>第 {safePage} / {pageCount} 页</span><button disabled={safePage===pageCount} onClick={()=>setListPage(page=>Math.min(pageCount,page+1))}>下一页</button></nav>}</>}
   </section>;
-  const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} disabled={locked||pptxBusy} error={s.error} onDownload={downloadProduct}
+  const artStage=stage(p);
+  const prepared=artStage===3&&p.pages.every((page,i)=>pptxDrafts[i]?.imageId===page.image_id)&&
+    !!p.companions?.lesson_plan?.trim()&&!!p.companions?.script?.trim();
+  const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} phase={tab===4?'export':'prepare'} disabled={locked} editorBusy={pptxBusy}
+    error={p.courseware_source||tab===4?s.error:undefined} onDownload={downloadProduct}
     onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)}
-    onPreview={setPreview} onReview={()=>setTab(2)} initialPage={deliveryPage} drafts={pptxDrafts} setDrafts={setPptxDrafts}
-    onPptxDownloaded={()=>setExportedDrafts(pptxDrafts)} onPptxBusy={setPptxBusy}/>;
+    onPrepare={()=>goToStep(3)} onExport={()=>goToStep(4)} drafts={pptxDrafts} setDrafts={setPptxDrafts} onPptxBusy={setPptxBusy}/>;
   return <section className="course-studio"><div className="cp-page-title"><div><button className="cp-back" onClick={()=>void backToProjects()}><ArrowLeft size={14}/>全部制作项目</button><h1>{p.brief.title||'新建商品'}{p.style_parent_id&&<small>换画风版</small>}</h1></div>{s.dirty&&<div className="cp-actions"><span className="cp-save-state">有未保存修改</span><button disabled={locked} onClick={()=>void save()}>保存</button></div>}</div>
-    {!p.courseware_source&&<nav className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label} disabled={pptxBusy} className={tab===i?'current':''} onClick={()=>{setDeliveryPage(undefined);setTab(i);}}><i>{i<stage(p)?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>}
-    <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p className="cp-error" role="alert">{s.error}</p>}
+    {!p.courseware_source&&<nav ref={stepNavigation} className="cp-steps" aria-label="商品制作步骤">{steps.map((label,i)=><button key={label}
+      disabled={pptxBusy||(i===3&&artStage<3&&tab!==3)||(i===4&&!prepared&&tab!==4)}
+      aria-current={tab===i?'step':undefined} className={tab===i?'current':''} onClick={()=>setTab(i)}>
+      <i>{i<artStage||i===3&&prepared?<Check size={14}/>:i+1}</i>{label}</button>)}</nav>}
+    <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&!p.courseware_source&&tab!==4&&<p className="cp-error" role="alert">{s.error}</p>}
     {p.courseware_source?delivery:<>
     {tab===0&&<OutlineWorkspace key={p.id} project={p} disabled={locked} importText={outlineText} onImportText={setOutlineText} onBrief={brief=>s.edit({...p,brief})} onEdit={editPage} onReference={file=>void reference(file)} onImportFile={file=>void importOutlineFile(file)} onImport={()=>void applyOutline(outlineText)} onTemplate={downloadOutlineTemplate} onGenerate={()=>void regenerateOutline()} onConfirm={async()=>{if(await save({outline_confirmed:true}))setTab(1);}}/>}
     {tab===1&&<ProductStyle key={p.id} project={styleDraft?{...p,...styleDraft}:p} disabled={locked} draft={!!styleDraft} preserveStyle={preserveStyle} onRevert={()=>setStyleDraft(undefined)} onStyle={editStyle} onVisualGuide={value=>editStyle(styleDraft?.style??p.style,value)} onUpload={(file,kind)=>void upload(file,kind)} onGenerate={()=>void generateMaster()} onSuggest={()=>void start('style_options')} onConfirm={()=>void confirmStyle()} onPreview={setPreview}/>}
-    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())setTab(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview}/>}
-    {tab===3&&delivery}
+    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())goToStep(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview}/>}
+    {tab>=3&&delivery}
     {preview&&<div className="cp-lightbox" role="dialog" aria-label="页面大图" aria-modal="true" onClick={()=>setPreview('')}><button autoFocus onClick={()=>setPreview('')} onKeyDown={e=>{if(e.key==='Escape')setPreview('');}}>关闭</button><img src={preview} alt="页面完整预览"/></div>}
     </>}
   </section>;

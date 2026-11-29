@@ -1,8 +1,16 @@
 .cp-style-workspace,.cp-delivery-workspace{display:grid;grid-template-columns:minmax(290px,.85fr) minmax(0,1.35fr);gap:22px;align-items:start}
 .cp-delivery-workspace{align-items:stretch}.cp-delivery-overview{display:flex;flex-direction:column}.course-studio .cp-delivery-overview .cp-delivery-download{margin-top:auto}
-.cp-delivery-editor { padding: 16px; }
-.cp-delivery-editor > .cp-handoff-panel-heading { margin-bottom: 14px; }
-.cp-delivery-manifest li > button { margin-left: auto; white-space: nowrap; }
+.course-studio .cp-steps { grid-template-columns: repeat(5, minmax(0, 1fr)); scroll-margin-top: 76px; }
+.cp-delivery-prep { padding: 0; overflow: hidden; }
+.cp-prep-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 0 16px 0 2px; border-bottom: 1px solid var(--cp-border); }
+.cp-prep-bar .cp-delivery-tabs { border: 0; }
+.cp-prep-bar > button { margin: 7px 0 7px auto; }
+.cp-delivery-prep .cp-editable-workspace { border: 0; border-radius: 0; }
+.cp-delivery-prep > .cp-error { margin: 10px 20px 0; }
+.cp-prep-doc .cp-word-controls { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 16px; flex-wrap: wrap; }
+.cp-delivery-manifest li > strong { flex: 1; }
+.cp-delivery-overview .cp-delivery-manifest { margin-top: 15px; }
+.cp-delivery-content > .cp-listing-preview { height: 440px; }
 .cp-document-preview h3 { font-size: 15px; line-height: 1.65; margin-top: 14px; color: #1f3046; }
 .cp-document-preview h3:first-child { margin-top: 0; }
 .cp-document-preview p { margin: 5px 0; }
