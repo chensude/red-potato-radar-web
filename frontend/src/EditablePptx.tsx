@@ -6,7 +6,7 @@ import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserPath, EraserSize, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
-import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseTextBold, courseTextBox, courseTextMaxWidth, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseTextBold, courseTextBox, courseTextGlyphs, courseTextMaxWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
   localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { alignParagraph, courseParagraphs, normalizeBodySizes } from './courseParagraphs';
@@ -64,24 +64,11 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
       fontWeight:courseTextBold(item,digitFont??font,i)?700:400,
       color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>;
   }):item.text;
-  const glyphs=chars.map((char,i)=>({
-    char,font:date&&i<chars.length-1?'fredoka' as const:compactCourseDigit(font,char)??font,
-    scale:date&&i===chars.length-1?date.unitScale:1,
-  }));
-  const widths=glyphs.map((glyph,i)=>Math.max(1,courseTextWidth(glyph.char,size*glyph.scale,glyph.font,item.letterSpacing,
-    courseTextBold(item,glyph.font,i))));
-  const total=widths.reduce((sum,width)=>sum+width,0);
-  let before=0;
-  return glyphs.map((glyph,i)=>{
-    const position=(before+widths[i]/2)/total;
-    before+=widths[i];
-    const offset=curve*total/960*(.5-4*position*(1-position));
-    const angle=Math.atan(4*curve/100*(2*position-1))*180/Math.PI;
-    return <span key={i} style={{display:curve?'inline-block':undefined,color:'#'+(item.colors?.[i]||item.color),
-      fontFamily:glyph.font!==font?courseFontFamily(glyph.font):undefined,fontWeight:courseTextBold(item,glyph.font,i)?700:400,
+  return courseTextGlyphs(item,size,font,curve).map((glyph,i)=>
+    <span key={i} style={{display:curve?'inline-block':undefined,color:'#'+(item.colors?.[i]||item.color),
+      fontFamily:glyph.font!==font?courseFontFamily(glyph.font):undefined,fontWeight:glyph.bold?700:400,
       fontSize:date?`${glyph.scale}em`:undefined,
-      transform:curve?`translateY(${offset}cqw) rotate(${angle}deg)`:undefined}}>{glyph.char}</span>;
-  });
+      transform:curve?`translateY(${glyph.offset/9.6}cqw) rotate(${glyph.angle}deg)`:undefined}}>{glyph.char}</span>);
 }
 
 function retainTextStyle<T>(previousText:string,text:string,style:T[]|undefined,defaultValue:T) {

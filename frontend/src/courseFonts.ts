@@ -139,6 +139,28 @@ export function canCurveText(text:string) {
   return !/[\r\n]/.test(text)&&Array.from(text.trim()).length>1;
 }
 
+export function courseTextGlyphs(layer:CourseTextStyle,size:number,font:CourseFont,curve:number) {
+  const date=courseDateStyle(layer);
+  const chars=Array.from(layer.text);
+  const glyphs=chars.map((char,index)=>{
+    const unit=!!date&&index===chars.length-1;
+    const face=date&&!unit?'fredoka':compactCourseDigit(font,char)??font;
+    const scale=unit?date.unitScale:1;
+    const bold=courseTextBold(layer,face,index);
+    const advance=courseTextWidth(char,size*scale,face,layer.letterSpacing,bold);
+    return {char,font:face,scale,bold,advance};
+  });
+  const arcWidth=glyphs.reduce((sum,glyph)=>sum+Math.max(1,glyph.advance),0);
+  let arcX=0;
+  return glyphs.map(glyph=>{
+    const width=Math.max(1,glyph.advance);
+    const fraction=(arcX+width/2)/arcWidth;
+    arcX+=width;
+    return {...glyph,offset:curve*arcWidth/100*(.5-4*fraction*(1-fraction)),
+      angle:Math.atan(4*curve/100*(2*fraction-1))*180/Math.PI};
+  });
+}
+
 export function courseLineWidth(layer:CourseTextStyle,line:string,size:number,font:CourseFont,offset=0) {
   const date=courseDateStyle(layer);
   if (layer.boldChars?.length) {

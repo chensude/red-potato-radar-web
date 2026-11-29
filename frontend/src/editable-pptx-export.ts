@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBold, courseTextBox, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseTextBold, courseTextBox, courseTextGlyphs, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -37,20 +37,40 @@ function place({x,y,w,h}:Rect) {
   return {x:x*slideWidth,y:y*slideHeight,w:w*slideWidth,h:h*slideHeight};
 }
 
-function wordArtBox(box:ReturnType<typeof courseTextBox<TextLayer>>,font:CourseFont,size:number,curve:number,rotation:number):Rect {
-  const inkWidth=Math.max(1/960,Math.min(box.w,courseLineWidth(box,box.text,size,font)/960));
-  // Office lays out glyphs along the arch path rather than the straight
-  // span measured in the browser. Fit that path inside the original ink span.
-  const w=inkWidth*.965;
-  const rise=Math.abs(curve)*inkWidth*960/100;
-  const h=rise*2.7/540;
-  const x=box.x+(box.align==='center'?(box.w-w)/2:(inkWidth-w)/2);
-  const y=box.y+box.h/2+(size*.26-Math.sign(curve)*rise*1.15)/540-(curve<0?h:0);
-  const dx=(x+w/2-box.x-box.w/2)*960;
-  const dy=(y+h/2-box.y-box.h/2)*540;
-  const angle=rotation*Math.PI/180;
-  return {w,h,x:x+(dx*(Math.cos(angle)-1)-dy*Math.sin(angle))/960,
-    y:y+(dx*Math.sin(angle)+dy*(Math.cos(angle)-1))/540};
+function groupCurvedTitle(document:Document,name:string,glyphs:Element[],id:string,title:string) {
+  const bounds=glyphs.map(shape=>{
+    const transform=shape.getElementsByTagNameNS(drawingNS,'xfrm')[0];
+    const offset=transform.getElementsByTagNameNS(drawingNS,'off')[0];
+    const extent=transform.getElementsByTagNameNS(drawingNS,'ext')[0];
+    const x=Number(offset.getAttribute('x')),y=Number(offset.getAttribute('y'));
+    const w=Number(extent.getAttribute('cx')),h=Number(extent.getAttribute('cy'));
+    const angle=Number(transform.getAttribute('rot'))*Math.PI/10800000;
+    const rotatedWidth=Math.abs(w*Math.cos(angle))+Math.abs(h*Math.sin(angle));
+    const rotatedHeight=Math.abs(w*Math.sin(angle))+Math.abs(h*Math.cos(angle));
+    return {x:x+(w-rotatedWidth)/2,y:y+(h-rotatedHeight)/2,w:rotatedWidth,h:rotatedHeight};
+  });
+  const x=Math.floor(Math.min(...bounds.map(box=>box.x)));
+  const y=Math.floor(Math.min(...bounds.map(box=>box.y)));
+  const w=Math.ceil(Math.max(...bounds.map(box=>box.x+box.w)))-x;
+  const h=Math.ceil(Math.max(...bounds.map(box=>box.y+box.h)))-y;
+  const group=document.createElementNS(pptNS,'p:grpSp');
+  const properties=document.createElementNS(pptNS,'p:nvGrpSpPr');
+  const identity=document.createElementNS(pptNS,'p:cNvPr');
+  identity.setAttribute('id',id);
+  identity.setAttribute('name',name);
+  identity.setAttribute('descr',title);
+  properties.append(identity,document.createElementNS(pptNS,'p:cNvGrpSpPr'),document.createElementNS(pptNS,'p:nvPr'));
+  const style=document.createElementNS(pptNS,'p:grpSpPr');
+  const transform=document.createElementNS(drawingNS,'a:xfrm');
+  for (const [tag,attrs] of Object.entries({off:{x,y},ext:{cx:w,cy:h},chOff:{x,y},chExt:{cx:w,cy:h}})) {
+    const element=document.createElementNS(drawingNS,'a:'+tag);
+    for (const [attribute,value] of Object.entries(attrs)) element.setAttribute(attribute,String(value));
+    transform.append(element);
+  }
+  style.append(transform);
+  group.append(properties,style);
+  glyphs[0].before(group);
+  group.append(...glyphs);
 }
 
 function clickTiming(steps:{effect:AnimationStep['effect'];ids:string[]}[]) {
@@ -96,12 +116,12 @@ export async function exportEditablePptx(
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts
       .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style))):[]));
   await Promise.allSettled(usedFonts.map(([font,sample])=>loadCourseFont(font,sample)));
-  const slideEdits:{order:AnimationStep[];curves:Map<string,number>}[] = [];
+  const slideEdits:{order:AnimationStep[];curves:{name:string;title:string;glyphs:string[]}[]}[] = [];
   for (const [index,page] of project.pages.entries()) {
     const draft = drafts[index]?.imageId === page.image_id ? drafts[index] : undefined;
     if (!page.image_id || (!draft && !includeAll)) continue;
     const slide = ppt.addSlide();
-    const curves=new Map<string,number>();
+    const curves:typeof slideEdits[number]['curves']=[];
     slideEdits.push({order:draft?.animations??[],curves});
     if (!draft) {
       slide.addImage({path:imageUrl(page.image_id),x:0,y:0,w:slideWidth,h:slideHeight,objectName:'原始页面'});
@@ -115,6 +135,47 @@ export async function exportEditablePptx(
       const font=courseFonts[fontKey];
       const textBox=courseTextBox(layer,page.title);
       const size=fittedCourseFontSize(textBox,fontKey);
+      const name=`text-${i}`;
+      const rotation=layer.rotation??0;
+      const curve=canCurveText(layer.text)?layer.curve??0:0;
+      if (curve) {
+        // The browser and the exported title use the same arc. Native
+        // WordArt recalculates it differently in WPS and PowerPoint.
+        const glyphs=courseTextGlyphs(layer,size,fontKey,curve);
+        const width=glyphs.reduce((sum,glyph)=>sum+glyph.advance,0);
+        const pivotX=(textBox.x+textBox.w/2)*960;
+        const pivotY=(textBox.y+textBox.h/2)*540;
+        const angle=rotation*Math.PI/180;
+        const track=layer.letterSpacing??0;
+        let cursor=textBox.x*960+(textBox.align==='center'?(textBox.w*960-width)/2:0);
+        const memberNames:string[]=[];
+        glyphs.forEach((glyph,glyphIndex)=>{
+          const tilt=glyph.angle*Math.PI/180;
+          const glyphX=cursor+glyph.advance/2-track*Math.cos(tilt)/2-pivotX;
+          const glyphY=glyph.offset-track*Math.sin(tilt)/2;
+          cursor+=glyph.advance;
+          if (!glyph.char.trim()) return;
+          const glyphSize=size*glyph.scale;
+          // A centered Office text box places the CJK baseline higher than
+          // the browser's inline box. Apply the inset along the glyph's axis.
+          const baselineInset=glyphSize*.11;
+          const centerX=pivotX+glyphX*Math.cos(angle)-glyphY*Math.sin(angle)-baselineInset*Math.sin(angle+tilt);
+          const centerY=pivotY+glyphX*Math.sin(angle)+glyphY*Math.cos(angle)+baselineInset*Math.cos(angle+tilt);
+          // Padding keeps individual native text boxes from clipping accents
+          // and punctuation without changing their center or the spacing.
+          const w=Math.max(glyph.advance-track,glyphSize)+4,h=glyphSize*1.4;
+          const objectName=`${name}-glyph-${glyphIndex}`;
+          memberNames.push(objectName);
+          slide.addText(glyph.char,{
+            ...place({x:(centerX-w/2)/960,y:(centerY-h/2)/540,w:w/960,h:h/540}),
+            margin:0,align:'center',valign:'middle',wrap:false,lang:'zh-CN',objectName,
+            fontFace:courseFonts[glyph.font].family,fontSize:glyphSize,bold:glyph.bold,
+            rotate:(rotation+glyph.angle+360)%360,color:layer.colors?.[glyphIndex]||layer.color,
+          });
+        });
+        curves.push({name,title:layer.text,glyphs:memberNames});
+        return;
+      }
       const date=courseDateStyle(layer);
       const chars=Array.from(layer.text);
       const runs=date||layer.colors?.length||layer.boldChars?.length||chars.some(char=>compactCourseDigit(fontKey,char))?chars.map((char,index)=>{
@@ -126,14 +187,11 @@ export async function exportEditablePptx(
           fontSize:date&&!digit?size*date.unitScale:size,
         }};
       }):layer.text;
-      const rotation=layer.rotation??0;
-      const curve=canCurveText(layer.text)?layer.curve??0:0;
-      if (curve) curves.set(`text-${i}`,curve);
       slide.addText(runs, {
-        ...place(curve?wordArtBox(textBox,fontKey,size,curve,rotation):textBox),margin:0,fontFace:font.family,fontSize:size,bold:courseTextBold(layer,fontKey),
-        align:curve?'center':textBox.align,valign:'middle',rotate:(rotation+360)%360,
+        ...place(textBox),margin:0,fontFace:font.family,fontSize:size,bold:courseTextBold(layer,fontKey),
+        align:textBox.align,valign:'middle',rotate:(rotation+360)%360,
         charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')?size*(layer.lineHeight??defaultCourseLineHeight):undefined,
-        color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
+        color:layer.color,lang:'zh-CN',objectName:name,wrap:false,
       });
     });
   }
@@ -141,26 +199,24 @@ export async function exportEditablePptx(
   const bytes = await ppt.write({outputType:'arraybuffer'});
   const zip = await JSZip.loadAsync(bytes as ArrayBuffer);
   for (const [index,{order,curves}] of slideEdits.entries()) {
-    if (!order.length&&!curves.size) continue;
+    if (!order.length&&!curves.length) continue;
     const path = `ppt/slides/slide${index+1}.xml`;
     const xml = await zip.file(path)!.async('string');
     const document = new DOMParser().parseFromString(xml,'application/xml');
     const shapeNames=Array.from(document.getElementsByTagNameNS(pptNS,'cNvPr'));
     const ids = new Map(shapeNames.map(node=>[node.getAttribute('name'),node.getAttribute('id')??'']));
-    for (const node of shapeNames) {
-      const curve=curves.get(node.getAttribute('name')??'');
-      if (!curve) continue;
-      const body=node.parentElement?.parentElement?.getElementsByTagNameNS(drawingNS,'bodyPr')[0];
-      if (!body) continue;
-      body.setAttribute('fromWordArt','1');
-      const warp=document.createElementNS(drawingNS,'a:prstTxWarp');
-      warp.setAttribute('prst',curve>0?'textArchUp':'textArchDown');
-      warp.append(document.createElementNS(drawingNS,'a:avLst'));
-      body.prepend(warp);
+    const shapes = new Map(shapeNames.map(node=>[node.getAttribute('name'),node.parentElement?.parentElement]));
+    let lastId=Math.max(1,...[...ids.values()].map(Number));
+    for (const {name,title,glyphs} of curves) {
+      const members=glyphs.map(glyph=>shapes.get(glyph)).filter(shape=>shape!=null);
+      if(members.length!==glyphs.length) throw new Error('弧形标题导出失败，请重试。');
+      const id=String(++lastId);
+      groupCurvedTitle(document,name,members,id,title);
+      ids.set(name,id);
     }
     const targets = order.map(step=>({effect:step.effect,ids:step.layers.map(name=>ids.get(name))
       .filter((id):id is string=>!!id && /^\d+$/.test(id))})).filter(step=>step.ids.length);
-    const slideXml=curves.size?new XMLSerializer().serializeToString(document):xml;
+    const slideXml=curves.length?new XMLSerializer().serializeToString(document):xml;
     zip.file(path,targets.length?slideXml.replace('</p:sld>',clickTiming(targets)+'</p:sld>'):slideXml);
   }
   await embedPptxFonts(zip, usedFonts);
