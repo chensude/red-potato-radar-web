@@ -15,6 +15,13 @@ label:has(select:focus):focus-within,
     appearance: base-select;
   }
 
+  #root select:not([multiple], [size]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
   #root select:not([multiple], [size])::picker(select) {
     width: max-content;
     min-width: anchor-size(width);
