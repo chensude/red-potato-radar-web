@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Download, FileText, Layers, ScanLine, Sparkles } from 'lucide-react';
+import { ArrowRight, Download, FileText, ScanLine, Sparkles } from 'lucide-react';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CompanionKind, CompanionTemplate, CourseProject } from './courseStudio';
 import type { DownloadProgress } from './api';
@@ -72,7 +72,6 @@ export default function ProductDelivery({project:p, phase, disabled, editorBusy,
 
   if (!imported && phase === 'export') {
     const files = [
-      {icon:Layers, title:'课件 PDF', ready:artReady},
       {icon:ScanLine, title:'可编辑 PPTX', ready:splitReady},
       ...documentPanes.map(kind => ({icon:FileText, title:titleFor(kind)+' Word', ready:!!p.companions?.[kind]?.trim()})),
     ];

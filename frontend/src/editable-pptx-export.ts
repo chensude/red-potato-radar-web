@@ -2,12 +2,13 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBold, courseTextBox, fittedCourseFontSize, loadCourseFont, localCourseFontSource, resolveCourseFont } from './courseFonts';
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBold, courseTextBox, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
 import { entranceEffects } from './course-effects';
 import type { EntranceEffect } from './course-effects';
+import { embedPptxFonts } from './pptx-embedded-fonts';
 
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
@@ -38,12 +39,13 @@ function place({x,y,w,h}:Rect) {
 
 function wordArtBox(box:ReturnType<typeof courseTextBox<TextLayer>>,font:CourseFont,size:number,curve:number,rotation:number):Rect {
   const inkWidth=Math.max(1/960,Math.min(box.w,courseLineWidth(box,box.text,size,font)/960));
-  const w=inkWidth*1.06;
+  // Office lays out glyphs along the arch path rather than the straight
+  // span measured in the browser. Fit that path inside the original ink span.
+  const w=inkWidth*.965;
   const rise=Math.abs(curve)*inkWidth*960/100;
-  const h=rise*3/540;
+  const h=rise*2.7/540;
   const x=box.x+(box.align==='center'?(box.w-w)/2:(inkWidth-w)/2);
-  // The center of the text sits on the top of the upward path or the bottom of the downward path.
-  const y=box.y+box.h/2+(size*.26-Math.sign(curve)*rise/2)/540-(curve<0?h:0);
+  const y=box.y+box.h/2+(size*.26-Math.sign(curve)*rise*1.15)/540-(curve<0?h:0);
   const dx=(x+w/2-box.x-box.w/2)*960;
   const dy=(y+h/2-box.y-box.h/2)*540;
   const angle=rotation*Math.PI/180;
@@ -130,7 +132,7 @@ export async function exportEditablePptx(
       slide.addText(runs, {
         ...place(curve?wordArtBox(textBox,fontKey,size,curve,rotation):textBox),margin:0,fontFace:font.family,fontSize:size,bold:courseTextBold(layer,fontKey),
         align:curve?'center':textBox.align,valign:'middle',rotate:(rotation+360)%360,
-        charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')&&layer.lineHeight?size*layer.lineHeight:undefined,
+        charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')?size*(layer.lineHeight??defaultCourseLineHeight):undefined,
         color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
       });
     });
@@ -161,7 +163,8 @@ export async function exportEditablePptx(
     const slideXml=curves.size?new XMLSerializer().serializeToString(document):xml;
     zip.file(path,targets.length?slideXml.replace('</p:sld>',clickTiming(targets)+'</p:sld>'):slideXml);
   }
-  return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+  await embedPptxFonts(zip, usedFonts);
+  return zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
 }
 
 export async function downloadCompletePack(project:CourseProject,drafts:Record<number,EditablePage>,onProgress?:(progress:DownloadProgress)=>void) {
@@ -170,40 +173,16 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
     throw new Error('请先拆分全部页面，并准备好教案和逐字稿。');
   }
   onProgress?.({phase:'packing',loaded:0});
-  const pptx=await exportEditablePptx(project,drafts,false);
-  const base=await fetchDownload('/production/download',{id:project.id,version:project.version,kind:'product',reviewed:true},{onProgress});
-  onProgress?.({phase:'packing',loaded:0});
-  const zip=await JSZip.loadAsync(base);
-  const expected=['商品课件.pdf',...(['lesson_plan','script'] as const).map(kind=>companionTitle(kind,project.companions?.template)+'.docx')];
-  if(expected.some(file=>!zip.file(file))) throw new Error('交付包缺少课件 PDF 或配套 Word，请刷新项目后重试。');
+  const zip=new JSZip();
+  const [pptx,...documents]=await Promise.all([
+    exportEditablePptx(project,drafts,false),
+    ...(['lesson_plan','script'] as const).map(async kind => {
+      const document=await fetchDownload('/production/download',{id:project.id,version:project.version,kind:'companion',companion:kind});
+      return {file:companionTitle(kind,project.companions?.template)+'.docx',document};
+    }),
+  ]);
   zip.file('可编辑课件.pptx',pptx);
-  const used=new Set(project.pages.flatMap((page,i)=>drafts[i].texts.filter(text=>text.text.trim())
-    .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style)).map(([font])=>font))));
-  const fonts=[...used].map(key=>courseFonts[key]).filter(font=>'file' in font);
-  if(fonts.length){
-    await Promise.all(fonts.flatMap(font=>[font.file,font.license].map(async file=>{
-      const getFile=async()=>{
-        const response=await fetch('/course-fonts/'+file);
-        if(!response.ok)throw new Error();
-        return response.arrayBuffer();
-      };
-      try {
-        const bytes=await getFile().catch(error=>{
-          if(!(error instanceof TypeError))throw error;
-          return getFile();
-        });
-        zip.file('字体/'+file,bytes);
-      } catch {
-        throw new Error(`无法打包${font.label}，请重试。`);
-      }
-    })));
-  }
-  const local=[...used].map(key=>courseFonts[key]).filter(font=>'local' in font);
-  if(fonts.length||local.length){
-    const bundled=fonts.length?'请安装本文件夹中的字体，再打开可编辑课件。文件夹内附有字体授权。\n':'';
-    const installed=local.length?`本课件还使用 ${local.map(font=>font.label).join('、')}，请通过乐米官方字库下载安装。\n${localCourseFontSource}\n`:'';
-    zip.file('字体/使用说明.txt',bundled+installed);
-  }
+  for (const {file,document} of documents) zip.file(file,document);
   const pack=await zip.generateAsync({type:'blob',mimeType:'application/zip'});
   saveDownload(pack,`${project.brief.title||'课件'}-商品交付包.zip`);
   onProgress?.({phase:'complete',loaded:pack.size,total:pack.size});

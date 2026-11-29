@@ -96,9 +96,9 @@ test('editing is the default in preparation and export owns the package download
   assert.match(css,/\.cp-document-preview\{height:320px;overflow:auto/);
   assert.match(css,/\.cp-listing-body\{[^}]*overflow:auto/);
 });
-test('delivery manifest lists PDF, editable PPTX and Word, with listing copy separately',()=>{
+test('delivery manifest lists editable PPTX and Word, with listing copy separately',()=>{
   const ui=mount('ProductDelivery',{phase:'export'}),copy=text(ui.nodes());
-  assert.match(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/教学设计 Word/);assert.match(copy,/逐页讲稿 Word/);
+  assert.doesNotMatch(copy,/课件 PDF/);assert.match(copy,/可编辑 PPTX/);assert.match(copy,/教学设计 Word/);assert.match(copy,/逐页讲稿 Word/);
   assert.doesNotMatch(copy,/逐页 PNG|展示拼图|商品说明\.txt/);
   assert.ok(ui.button('复制标题'));
 });
