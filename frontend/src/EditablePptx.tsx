@@ -559,7 +559,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         <div className="cp-editable-slide" style={{width:`${zoom*100}%`}} tabIndex={-1} data-mode={mode} data-playing={play!==undefined} ref={canvas}
           onClick={play!==undefined&&play<steps.length?()=>setPlay(play+1):undefined} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
           onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);setBrush(undefined);setGuides(undefined);}}>
-          {page?.image_id&&<img className="cp-editable-background" alt={page.title} draggable={false} src={!showOriginal&&draft?draft.background:imageUrl(page.image_id,960)}/>}
+          {page?.image_id&&<img className="cp-editable-background" alt={page.title} draggable={false}
+            src={!showOriginal&&draft?draft.background:imageUrl(page.image_id,showOriginal||zoom>1?undefined:960)}/>}
           {subjects.map((item,i)=>{
             const id=`subject-${i}` as const;
             return visible(id)&&<img draggable={false} key={id} data-layer={id} data-selected={play===undefined&&selected===id}

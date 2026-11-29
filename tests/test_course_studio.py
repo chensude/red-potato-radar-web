@@ -123,6 +123,7 @@ class CourseTests(unittest.TestCase):
         def request(client,path,body=None):
             nonlocal sent
             if body is not None:
+                self.assertEqual((body['resolution'],body['size'],body['quality']),('2k','16:9','medium'))
                 sent+=1;events.append(('submit',sent))
                 return {'data':[{'task_id':f'known-task-{sent}'}]}
             number=int(path.rsplit('-',1)[1]);events.append(('poll',number))
@@ -199,8 +200,9 @@ class CourseTests(unittest.TestCase):
         save(style=option['description'],visual_guide=option['visual_guide'])
         with patch.object(Client,'request',autospec=True,side_effect=Client.request) as provider:
             self.assertEqual(self.job('master')['status'],'done')
-        master=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
-        self.assertIn(option['visual_guide'],master)
+        master=next(call.args[2] for call in provider.call_args_list if call.args[1]=='/images/generations')
+        self.assertIn(option['visual_guide'],master['prompt'])
+        self.assertEqual((master['resolution'],master['size']),('2k','16:9'))
         save(master_confirmed=True)
         with patch.object(self.s,'ai',wraps=self.s.ai) as ai:
             self.assertEqual(self.job('storyboard')['status'],'done')
@@ -213,7 +215,9 @@ class CourseTests(unittest.TestCase):
         self.assertIn('P02 结束',slides)
         with patch.object(Client,'request',autospec=True,side_effect=Client.request) as provider:
             self.assertEqual(self.job('sample')['status'],'done')
-        sent=next(call.args[2]['prompt'] for call in provider.call_args_list if call.args[1]=='/images/generations')
+        sample=next(call.args[2] for call in provider.call_args_list if call.args[1]=='/images/generations')
+        self.assertEqual((sample['resolution'],sample['size']),('2k','16:9'))
+        sent=sample['prompt']
         self.assertEqual(sent,page_image_prompt(self.p,self.p['pages'][0]))
         self.assertIn(option['visual_guide'],sent)
         self.assertIn(sent.replace('\n','\r\n'),slides)

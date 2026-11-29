@@ -128,8 +128,8 @@ def page_image_prompt(project, page):
     return prompt
 
 
-def image_body(prompt, size, refs):
-    body = {'model':MODEL,'prompt':prompt,'size':size,'resolution':'1k','quality':'medium','n':1,'output_format':'png'}
+def image_body(prompt, size, refs, *, resolution='2k'):
+    body = {'model':MODEL,'prompt':prompt,'size':size,'resolution':resolution,'quality':'medium','n':1,'output_format':'png'}
     if refs: body['image_urls']=refs
     return body
 
@@ -750,7 +750,10 @@ class CourseStudio:
                         prompt+='\n主画面要体现以下设定中的场景、固定角色外形和配色，只用画面表现，不要出现文字：'+p['visual_guide']
                 else:
                     prompt = page_image_prompt(p,p['pages'][index])
-                body=image_body(prompt,'3:4' if kind=='note_background' else '16:9',refs)
+                if kind=='note_background':
+                    body=image_body(prompt,'3:4',refs,resolution='1k')
+                else:
+                    body=image_body(prompt,'16:9',refs)
                 task=self.submit_image(client,j,index,body)
                 if not task: return
             else:
