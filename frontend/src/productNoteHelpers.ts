@@ -1,11 +1,12 @@
 import type { CourseNote, CourseProject } from './courseStudio';
 export const noteModes=[['classroom','教室'],['laptop','电脑'],['collage','拼图'],['custom','上传']] as const;
+export const MAX_NOTE_PAGES=6;
 export function noteMedia(p:CourseProject,n:CourseNote){
   return {images:n.images??p.note_images??[],pages:n.image_pages??p.note_image_pages??[],mode:n.image_mode??p.note_mode??'direct',sceneId:n.image_scene_id||'',backgroundId:n.image_background_id||'',corners:n.image_corners||[]};
 }
 export function canExportNote(p:CourseProject,n:CourseNote){
   const media=noteMedia(p,n);
-  return media.images.length>0&&n.page_refs.every(page=>media.pages.includes(page));
+  return media.images.length>0&&(!!n.image_sources?.length||n.page_refs.every(page=>media.pages.includes(page)));
 }
 export function notePageImage(project:CourseProject,page:CourseProject['pages'][number]){
   const snapshot=project.note_pages?.[page.number];
@@ -23,17 +24,15 @@ export function noteMediaNeedsRefresh(project:CourseProject,note:CourseNote){
   if(project.note_cover?.asset_id)expected[0]=project.note_cover.asset_id;
   return expected.join(',')!==note.image_sources?.join(',');
 }
-export function selectedNotePages(pages:number[],required:number[],available:number[],first?:number){
-  const valid=new Set(available),must=[...new Set(required)].filter(page=>valid.has(page));
-  if(first!==undefined&&valid.has(first)&&must.length<6&&!must.includes(first))must.unshift(first);
-  const ordered=[...new Set([...(first===undefined?[]:[first]),...pages,...must])].filter(page=>valid.has(page));
-  // Reserve room for every referenced page while retaining the user's image order.
-  const optional=ordered.filter(page=>!must.includes(page)).slice(0,Math.max(0,6-must.length));
-  return ordered.filter(page=>must.includes(page)||optional.includes(page)).slice(0,6);
+export function selectedNotePages(pages:number[],suggested:number[],available:number[],first?:number){
+  const valid=new Set(available);
+  const saved=pages.filter(page=>valid.has(page));
+  return [...new Set([...(first===undefined?[]:[first]),...(saved.length?saved:suggested)])]
+    .filter(page=>valid.has(page)).slice(0,MAX_NOTE_PAGES);
 }
-export function toggleNotePage(pages:number[],number:number,required:number[]){
-  if(required.includes(number))return pages;
-  return pages.includes(number)?pages.filter(page=>page!==number):pages.length<6?[...pages,number]:pages;
+export function toggleNotePage(pages:number[],number:number,first?:number){
+  if(number===first)return pages;
+  return pages.includes(number)?pages.filter(page=>page!==number):pages.length<MAX_NOTE_PAGES?[...pages,number]:pages;
 }
 export function notePageMatches(page:{number:number;title:string},query:string){
   const normalized=query.trim().toLowerCase();

@@ -479,6 +479,16 @@ class CourseTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':value,'pages':[1,2],'mode':'direct'})
         with self.assertRaisesRegex(ValueError,'文案引用'):
             self.s.compose({'id':self.p['id'],'version':self.p['version'],'note_index':1,'pages':[1],'mode':'direct'})
+        self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'format':2,'note_index':1,'pages':[1],'mode':'direct'})
+        self.assertEqual(self.p['notes'][1]['image_pages'],[1])
+        self.assertEqual(self.p['notes'][1]['page_refs'],before[1]['page_refs'])
+        selected=self.p['notes'][1]['images']
+        notes=deepcopy(self.p['notes']);notes[1]['body']+='再核对一次。'
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'notes':notes})
+        self.assertEqual(self.p['notes'][1]['images'],selected)
+        pack=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[1]},binary=True)
+        with zipfile.ZipFile(io.BytesIO(pack['data'])) as z:
+            self.assertEqual(z.read('02/01.png'),self.s.asset(selected[0])['data'])
     def test_edit_cannot_inject_images_and_keeps_owned_note_media(self):
         self.create_notes();before=deepcopy(self.p['notes']);edited=deepcopy(before)
         edited[0].update(images=['foreign-asset'],image_pages=[999],image_mode='unsafe',body=edited[0]['body']+'检查')

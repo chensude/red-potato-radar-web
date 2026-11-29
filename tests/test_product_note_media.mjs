@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from '../frontend/node_modules/rolldown/dist/utils-index.mjs';
-import {canExportNote,noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,notePageMatches,selectedNotePages,toggleNotePage} from '../frontend/src/productNoteHelpers.ts';
+import {canExportNote,MAX_NOTE_PAGES,noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,notePageMatches,selectedNotePages,toggleNotePage} from '../frontend/src/productNoteHelpers.ts';
 const source=readFileSync(new URL('../frontend/src/ProductNotes.tsx',import.meta.url),'utf8');
 const compiled=transformSync('ProductNotes.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=node=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'?[node,...walk(node.props?.children)]:[];
@@ -19,7 +19,7 @@ function mount(project=p,extra={}){
     useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old[j]))){slots[i]=deps;effects.push(run);}},
     useCourse:()=>s,usePublishingGuard:()=>({}),api:async()=>({scenes}),isAbortError:()=>false,
-    working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,canExportNote,notePageMatches,selectedNotePages,toggleNotePage,
+    working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),MAX_NOTE_PAGES,noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,canExportNote,notePageMatches,selectedNotePages,toggleNotePage,
     CourseJobBar:'CourseJobBar',Modal:'Modal',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',ImageOff:'ImageOff',Search:'Search',Settings2:'Settings2',Sparkles:'Sparkles',Trash2:'Trash2',Layers3:'Layers3',LockKeyhole:'LockKeyhole',Monitor:'Monitor',Upload:'Upload',
     confirmAction:async message=>{confirmations.push(message);return confirmResult;},downloadPack:async(project,kind,indexes)=>calls.push({export:indexes}),fileData:async()=> 'image-data',});
   vm.runInContext(compiled,context);
@@ -86,12 +86,17 @@ test('30-page picker uses nine cards per page and exact page/title search, not a
   app.button('应用配图').props.onClick();await app.settle();assert.deepEqual(Array.from(app.calls[0].data.pages),[1,30]);
 });
 
-test('picker keeps required pages and max six; cancel leaves applied selection unchanged',async()=>{
+test('picker replaces any selected interior page when full; cancel keeps the applied images',async()=>{
   const project={...p,pages:Array.from({length:9},(_,i)=>({number:i+1,title:'商品页'+(i+1),image_id:'page'+(i+1)}))};
   const app=mount(project);await app.settle();app.button('选择页面').props.onClick();app.render();
   const required=app.ariaButton('第1页，商品页1，必选');assert.equal(required.props.disabled,true);assert.equal(required.props['aria-pressed'],true);assert.match(text(required),/必选/);
   for(let number=2;number<=6;number++){app.ariaButton('第'+number+'页，商品页'+number).props.onClick();app.render();}
-  assert.equal(app.ariaButton('第7页，商品页7').props.disabled,true);
+  assert.equal(app.ariaButton('第7页，商品页7').props.disabled,false);
+  app.ariaButton('第7页，商品页7').props.onClick();app.render();
+  assert.equal(app.button('使用所选页面').props.disabled,true);
+  app.exactButton('第 2 页').props.onClick();app.render();
+  assert.equal(app.ariaButton('第7页，商品页7').props['aria-pressed'],true);
+  assert.equal(app.ariaButton('第2页，商品页2').props['aria-pressed'],false);
   app.button('取消').props.onClick();app.render();app.button('应用配图').props.onClick();await app.settle();assert.deepEqual(Array.from(app.calls[0].data.pages),[1]);
   app.button('选择页面').props.onClick();app.render();
   for(let number=2;number<=6;number++){app.ariaButton('第'+number+'页，商品页'+number).props.onClick();app.render();}
@@ -101,9 +106,10 @@ test('picker keeps required pages and max six; cancel leaves applied selection u
   assert.deepEqual(Array.from(app.calls[1].data.pages),[1,2,3,4,5,6]);assert.equal(app.button('导出本篇').props.disabled,false);
 });
 
-test('selection helpers preserve order and reserve all required references under six-page limit',()=>{
-  assert.deepEqual(selectedNotePages([1,2,3,4,5,6],[7,8],[1,2,3,4,5,6,7,8]),[1,2,3,4,7,8]);
-  assert.deepEqual(toggleNotePage([2,1],1,[1]),[2,1]);assert.deepEqual(toggleNotePage([1,2,3,4,5,6],7,[1]),[1,2,3,4,5,6]);
+test('selection helpers preserve saved replacements and use suggestions for new notes',()=>{
+  assert.deepEqual(selectedNotePages([1,2,3,4,5,6],[7,8],[1,2,3,4,5,6,7,8],1),[1,2,3,4,5,6]);
+  assert.deepEqual(selectedNotePages([],[7,8],[1,2,3,4,5,6,7,8],1),[1,7,8]);
+  assert.deepEqual(toggleNotePage([2,1],1,1),[2,1]);assert.deepEqual(toggleNotePage([1,2,3,4,5,6],7,1),[1,2,3,4,5,6]);
   assert.equal(notePageMatches({number:20,title:'家长会'},'第20页'),true);assert.equal(notePageMatches({number:20,title:'家长会'},'2'),false);assert.equal(notePageMatches({number:20,title:'家长会'},'家长'),true);
 });
 

@@ -8,7 +8,7 @@ import { downloadPack, fileData, imageUrl, useCourse, working } from './courseSt
 import type { CourseProps, CourseScene } from './courseStudio';
 import { confirmAction } from './ConfirmDialog';
 import { usePublishingGuard } from './usePublishingGuard';
-import { canExportNote, noteMedia, noteMediaNeedsRefresh, noteModes, notePageImage, notePageMatches, selectedNotePages, toggleNotePage } from './productNoteHelpers';
+import { canExportNote, MAX_NOTE_PAGES, noteMedia, noteMediaNeedsRefresh, noteModes, notePageImage, notePageMatches, selectedNotePages, toggleNotePage } from './productNoteHelpers';
 import './course-studio.css';
 import './product-note-editor.css';
 
@@ -35,6 +35,7 @@ export default function ProductNotes(props:CourseProps){
   const [syncing,setSyncing]=useState(false);
   const syncingRef=useRef(false);
   const [pickerOpen,setPickerOpen]=useState(false),[pickerPages,setPickerPages]=useState<number[]>([]),[pickerQuery,setPickerQuery]=useState(''),[pickerPage,setPickerPage]=useState(1);
+  const [replacementPage,setReplacementPage]=useState<number>();
   const [generationOpen,setGenerationOpen]=useState(false),[generationKeywords,setGenerationKeywords]=useState('');
   const [coverDraft,setCoverDraft]=useState<{reference_id:string;prompt:string}>();
   const [aiOpen,setAiOpen]=useState(false),[aiMode,setAiMode]=useState<'classroom'|'laptop'>('classroom'),[aiPrompt,setAiPrompt]=useState(''),[aiAccepted,setAiAccepted]=useState(false);
@@ -43,8 +44,6 @@ export default function ProductNotes(props:CourseProps){
   const locked=syncing||s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   const note=p?.notes[noteIndex],currentMedia=p&&note?noteMedia(p,note):null;
   const firstPage=p?.pages[0]?.number;
-  const requiredPages=firstPage!==undefined&&note&&!note.page_refs.includes(firstPage)&&note.page_refs.length<6?
-    [firstPage,...note.page_refs]:note?.page_refs||[];
   usePublishingGuard(imageDirty,s.busy||syncing,'配图调整还未应用，确定离开？');
 
   useEffect(()=>{setNoteIndex(0);setGenerationOpen(false);setAiOpen(false);setPickerOpen(false);setScenePicker(false);setCalibrationOpen(false);},[p?.id]);
@@ -164,7 +163,24 @@ export default function ProductNotes(props:CourseProps){
       setCorners(savedCustom?currentMedia?.corners||[]:[]);
     }
   }
-  function openPages(){setPickerPages([...selected]);setPickerQuery('');setPickerPage(1);setPickerOpen(true);}
+  function openPages(){setPickerPages([...selected]);setReplacementPage(undefined);setPickerQuery('');setPickerPage(1);setPickerOpen(true);}
+  function pickPage(number:number){
+    if(number===firstPage)return;
+    if(replacementPage!==undefined&&pickerPages.includes(number)){
+      replacePage(number);
+      return;
+    }
+    if(pickerPages.length>=MAX_NOTE_PAGES&&!pickerPages.includes(number)){
+      setReplacementPage(replacementPage===number?undefined:number);
+      return;
+    }
+    setPickerPages(old=>toggleNotePage(old,number,firstPage));
+  }
+  function replacePage(number:number){
+    if(replacementPage===undefined||number===firstPage)return;
+    setPickerPages(old=>old.map(page=>page===number?replacementPage:page));
+    setReplacementPage(undefined);
+  }
   function applyPages(){setSelected([...pickerPages]);setImageDirty(true);setPickerOpen(false);}
   function movePage(index:number,offset:number){setSelected(pages=>{const next=[...pages];[next[index],next[index+offset]]=[next[index+offset],next[index]];return next;});setImageDirty(true);}
   function chooseScene(scene:CourseScene){setMode(scene.mode);setSceneId(scene.id);setImageDirty(true);setScenePicker(false);}
@@ -180,7 +196,7 @@ export default function ProductNotes(props:CourseProps){
   const pickerPageCount=Math.max(1,Math.ceil(filteredPages.length/PAGE_PICKER_SIZE)),safePickerPage=Math.min(pickerPage,pickerPageCount),visiblePages=filteredPages.slice((safePickerPage-1)*PAGE_PICKER_SIZE,safePickerPage*PAGE_PICKER_SIZE);
   const selectedScene=scenes.find(scene=>scene.id===sceneId),isBackgroundMode=mode==='ai'||mode==='custom';
   const activeBackgroundId=backgroundId||(mode==='custom'?p?.background_id:'')||'';
-  const canCompose=selected.length>0&&selected.length<=6&&(!isBackgroundMode||!!activeBackgroundId&&corners.length===4)&&(!['classroom','laptop'].includes(mode)||selectedScene?.mode===mode);
+  const canCompose=selected.length>0&&selected.length<=MAX_NOTE_PAGES&&(!isBackgroundMode||!!activeBackgroundId&&corners.length===4)&&(!['classroom','laptop'].includes(mode)||selectedScene?.mode===mode);
   const generationIssues=p?[
     ...(!p.brief.title.trim()?['商品名称']:[]),
     ...(!p.brief.audience?.trim()?['使用人群']:[]),
@@ -250,10 +266,15 @@ export default function ProductNotes(props:CourseProps){
       </div>}
     </>}
     {pickerOpen&&note&&<Modal title="选择商品页面" close={()=>setPickerOpen(false)}><div className="pn-page-picker">
-      <div className="pn-picker-toolbar"><label className="cp-library-search"><Search size={16}/><input data-autofocus aria-label="搜索页码或标题" value={pickerQuery} onChange={e=>setPickerQuery(e.target.value)} placeholder="搜索页码或标题"/></label><span>已选 {pickerPages.length}/6</span></div>
-      <div className="pn-page-picker-grid">{visiblePages.map(page=>{const order=pickerPages.indexOf(page.number)+1,required=requiredPages.includes(page.number);return <button key={page.number} disabled={locked||required||!order&&pickerPages.length>=6} aria-pressed={order>0} aria-label={'第'+page.number+'页，'+page.title+(required?'，必选':'')} className={order?'chosen':''} onClick={()=>setPickerPages(old=>toggleNotePage(old,page.number,requiredPages))}><AssetImage id={notePageImage(p,page)!} thumbnailWidth={320} alt={page.title} width={320} height={180}/><span><b>第{page.number}页</b>{required&&<small><LockKeyhole size={10}/>必选</small>}</span><em>{page.title}</em>{order>0&&<i>{page.number===firstPage?'首':order}</i>}</button>;})}</div>
+      <div className="pn-picker-toolbar"><label className="cp-library-search"><Search size={16}/><input data-autofocus aria-label="搜索页码或标题" value={pickerQuery} onChange={e=>setPickerQuery(e.target.value)} placeholder="搜索页码或标题"/></label><span>已选 {pickerPages.length}/{MAX_NOTE_PAGES}</span></div>
+      {replacementPage!==undefined&&<div className="pn-page-replacement">
+        <span>用第 {replacementPage} 页换掉</span>
+        {pickerPages.filter(page=>page!==firstPage).map(page=><button type="button" key={page} disabled={locked} onClick={()=>replacePage(page)}>第 {page} 页</button>)}
+        <button type="button" onClick={()=>setReplacementPage(undefined)}>取消替换</button>
+      </div>}
+      <div className="pn-page-picker-grid">{visiblePages.map(page=>{const order=pickerPages.indexOf(page.number)+1,required=page.number===firstPage;return <button key={page.number} disabled={locked||required} aria-pressed={order>0} aria-label={'第'+page.number+'页，'+page.title+(required?'，必选':'')} data-replacement={page.number===replacementPage?true:undefined} className={order?'chosen':''} onClick={()=>pickPage(page.number)}><AssetImage id={notePageImage(p,page)!} thumbnailWidth={320} alt={page.title} width={320} height={180}/><span><b>第{page.number}页</b>{required&&<small><LockKeyhole size={10}/>必选</small>}</span><em>{page.title}</em>{order>0&&<i>{page.number===firstPage?'首':order}</i>}</button>;})}</div>
       {!visiblePages.length&&<p className="pn-picker-empty">没有匹配的页面</p>}
-      <div className="pn-modal-footer"><nav className="pn-picker-pagination" aria-label="商品页面分页"><button disabled={safePickerPage===1} aria-label="上一页商品页面" onClick={()=>setPickerPage(page=>page-1)}><ArrowLeft size={15}/></button><span>{safePickerPage}/{pickerPageCount}</span><button disabled={safePickerPage===pickerPageCount} aria-label="下一页商品页面" onClick={()=>setPickerPage(page=>page+1)}><ArrowRight size={15}/></button></nav><div className="cp-actions"><button onClick={()=>setPickerOpen(false)}>取消</button><button className="cp-primary" disabled={locked||!pickerPages.length} onClick={applyPages}>使用所选页面</button></div></div>
+      <div className="pn-modal-footer"><nav className="pn-picker-pagination" aria-label="商品页面分页"><button disabled={safePickerPage===1} aria-label="上一页商品页面" onClick={()=>setPickerPage(page=>page-1)}><ArrowLeft size={15}/></button><span>{safePickerPage}/{pickerPageCount}</span><button disabled={safePickerPage===pickerPageCount} aria-label="下一页商品页面" onClick={()=>setPickerPage(page=>page+1)}><ArrowRight size={15}/></button></nav><div className="cp-actions"><button onClick={()=>setPickerOpen(false)}>取消</button><button className="cp-primary" disabled={locked||!pickerPages.length||replacementPage!==undefined} onClick={applyPages}>使用所选页面</button></div></div>
     </div></Modal>}
     {scenePicker&&<Modal title="内置背景" close={()=>setScenePicker(false)}><div className="pn-scene-picker"><div className="pn-modal-tabs">{[['classroom','教室'],['laptop','电脑']].map(([key,label])=><button key={key} className={sceneFamily===key?'chosen':''} aria-pressed={sceneFamily===key} onClick={()=>setSceneFamily(key)}>{label}</button>)}</div><div className="pn-scene-grid">{scenes.filter(scene=>scene.mode===sceneFamily).map(scene=><button key={scene.id} disabled={locked} className={sceneId===scene.id&&mode===scene.mode?'chosen':''} onClick={()=>chooseScene(scene)}><img src={scene.url} alt={scene.name} loading="lazy" decoding="async"/><span>{scene.name}{sceneId===scene.id&&mode===scene.mode&&<Check size={14}/>}</span></button>)}</div></div></Modal>}
     {generationOpen&&<Modal title={p.notes.length?'重新生成笔记':'生成笔记'} close={()=>{if(!s.busy)setGenerationOpen(false);}} compact><div className="pn-generation-dialog">

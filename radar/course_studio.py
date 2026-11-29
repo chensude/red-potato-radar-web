@@ -934,7 +934,8 @@ class CourseStudio:
                 old=p['notes'][index];owned=self.note_media(p,old)
                 # Media is server-owned; never accept client-supplied asset IDs.
                 item.update(owned)
-                if not set(refs).issubset(set(owned['image_pages'])): item.update(images=[],image_pages=[])
+                if not owned.get('image_sources') and not set(refs).issubset(set(owned['image_pages'])):
+                    item.update(images=[],image_pages=[])
                 # Draft backgrounds are server-owned and independent of page selection.
                 if isinstance(old.get('background'),dict): item['background']=old['background']
         if len({n['title'] for n in result})!=len(result):
@@ -1058,10 +1059,13 @@ class CourseStudio:
             if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认并制作对应页面')
             numbers=b.get('pages')
             index=b.get('note_index')
+            modern=b.get('format')==2
             if p.get('notes'):
                 if type(index)!=int or not 0<=index<len(p['notes']): raise ValueError('请选择要调整配图的笔记')
                 if not isinstance(numbers,list) or any(type(n)!=int for n in numbers): raise ValueError('请选择实际商品页')
-                if not set(p['notes'][index]['page_refs']).issubset(set(numbers)): raise ValueError('图片需包含这篇文案引用的页面，可另加其他商品页')
+                modern=modern or bool(p['notes'][index].get('image_sources'))
+                if not modern and not set(p['notes'][index]['page_refs']).issubset(set(numbers)):
+                    raise ValueError('图片需包含这篇文案引用的页面，可另加其他商品页')
             mode=b.get('mode')
             note=p['notes'][index] if p.get('notes') else {}
             previous=self.note_media(p,note)['images']
@@ -1079,7 +1083,7 @@ class CourseStudio:
                 if not background_id or not (background_id==p.get('background_id') or (note.get('image_mode')=='custom' and background_id==note.get('image_background_id'))):
                     raise ValueError('请先上传背景')
                 if corners is None and background_id==note.get('image_background_id'): corners=note.get('image_corners')
-            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id,cover=b.get('format')==2 or bool(note.get('image_sources')))
+            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id,cover=modern)
             if p.get('notes'): p['notes'][index].update(rendered)
             else:
                 p['note_images']=rendered['images'];p['note_image_pages']=numbers;p['note_mode']=mode
@@ -1162,7 +1166,8 @@ class CourseStudio:
                     if len({n['title'] for n in p['notes']})!=len(p['notes']): issues.append('标题不能重复')
                     if issues: raise ValueError(f'第{i+1}篇笔记格式还需修改：'+ '；'.join(issues))
                     owned=self.note_media(p,note)
-                    if not owned['images'] or not set(note['page_refs']).issubset(set(owned['image_pages'])): raise ValueError(f'第{i+1}篇还没有匹配文案的图片，请先调整配图')
+                    if not owned['images'] or (not owned.get('image_sources') and not set(note['page_refs']).issubset(set(owned['image_pages']))):
+                        raise ValueError(f'第{i+1}篇还没有配图，请先调整配图')
                     z.writestr(f'{i+1:02d}/笔记.txt',note['title']+'\n\n'+note['body']+'\n\n'+' '.join('#'+tag for tag in note['tags']))
                     for n,aid in enumerate(owned['images'],1): z.writestr(f'{i+1:02d}/{n:02d}.png',self.asset(aid,p['id'])['data'])
                 z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
