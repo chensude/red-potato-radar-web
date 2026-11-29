@@ -26,7 +26,7 @@ export function resolveCourseFont(layer:{font?:CourseFont;text:string;size:numbe
   return Array.from(layer.text.trim()).length>=11 ? 'hunter' : 'hei';
 }
 
-export function courseTextBox(layer:{text:string;size:number;x:number;y:number;w:number;h:number},title:string) {
+export function courseTextBox<T extends {text:string;size:number;x:number;y:number;w:number;h:number}>(layer:T,title:string) {
   if (!isHeading(layer,title)) return {...layer,align:'left' as const};
   // OCR adds width only on the right. Center the heading within the
   // inferred original text span, rather than inside that padded hit area.
@@ -38,6 +38,7 @@ export function courseTextBox(layer:{text:string;size:number;x:number;y:number;w
 
 export const courseFontFamily = (font:CourseFont) => `"${courseFonts[font].preview}", "Microsoft YaHei", sans-serif`;
 const weight = (font:CourseFont) => courseFonts[font].bold ? 700 : 400;
+export const defaultCourseLineHeight = 1.05;
 
 export async function loadCourseFonts(fonts:Iterable<CourseFont>) {
   await Promise.all(Array.from(new Set(fonts),async font=>{
@@ -51,12 +52,24 @@ export async function loadCourseFonts(fonts:Iterable<CourseFont>) {
 }
 
 let canvas:CanvasRenderingContext2D|null|undefined;
-export function fittedCourseFontSize(layer:{text:string;size:number;w:number;h:number},font:CourseFont) {
+export function courseTextWidth(text:string,size:number,font:CourseFont,letterSpacing=0) {
   canvas ??= document.createElement('canvas').getContext('2d');
-  if (!canvas) return layer.size;
-  canvas.font = `${weight(font)} ${layer.size}px ${courseFontFamily(font)}`;
+  const chars=Array.from(text).length;
+  if (!canvas) return chars*(size+letterSpacing);
+  canvas.font = `${weight(font)} ${size}px ${courseFontFamily(font)}`;
+  return canvas.measureText(text).width+chars*letterSpacing;
+}
+
+export function canCurveText(text:string) {
+  return !/[\r\n]/.test(text)&&Array.from(text.trim()).length>1;
+}
+
+export function fittedCourseFontSize(layer:{text:string;size:number;w:number;h:number;letterSpacing?:number},font:CourseFont) {
   const lines=layer.text.split('\n');
-  const width=Math.max(...lines.map(line=>canvas!.measureText(line).width),1);
-  const fit=Math.min(1,layer.w*960/width, layer.h*540/(layer.size*lines.length*1.05));
+  const widthFit=Math.min(...lines.map(line=>{
+    const tracking=(layer.letterSpacing??0)*Array.from(line).length;
+    return (layer.w*960-tracking)/Math.max(1,courseTextWidth(line,layer.size,font));
+  }));
+  const fit=Math.min(1,widthFit,layer.h*540/(layer.size*lines.length*defaultCourseLineHeight));
   return Math.max(1, Math.floor(layer.size*fit*10)/10);
 }

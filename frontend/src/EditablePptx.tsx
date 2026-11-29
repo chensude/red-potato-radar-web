@@ -5,7 +5,7 @@ import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
-import { courseFontFamily, courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts,
+import { canCurveText, courseFontFamily, courseFonts, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFonts,
   otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
@@ -14,7 +14,7 @@ import CourseThumbnail from './CourseThumbnail';
 import './editable-pptx.css';
 
 type Point = {x:number;y:number};
-type Gesture = {start:Point;layer?:LayerId;original?:Rect;changed?:boolean;stroke?:EraserStroke};
+type Gesture = {start:Point;layer?:LayerId;original?:Rect;center?:Point;changed?:boolean;stroke?:EraserStroke};
 type PageDraft = EditablePage & {undo?:EditablePage[]};
 export type EditableDrafts = Record<number,PageDraft>;
 type Props = {project:CourseProject;disabled:boolean;index:number;onPageChange:(index:number)=>void;drafts:EditableDrafts;setDrafts:Dispatch<SetStateAction<EditableDrafts>>;onBusy:(busy:boolean)=>void};
@@ -29,24 +29,49 @@ function withUndo(current:PageDraft,next:EditablePage,record:boolean) {
   return {...next,undo:record?[...undo.slice(-19),previous]:undo};
 }
 
-function RotationInput({rotation,onChange}:{rotation:number;onChange:(angle:number)=>void}) {
+function TextNumberInput({label,value,min,max,step,unit,onChange,onDone}:{
+  label:string;value:number;min:number;max:number;step:number;unit?:string;onChange:(value:number)=>void;onDone:()=>void;
+}) {
   const [editing,setEditing]=useState<string>();
-  return <label>旋转 <input type="number" min={-180} max={180} step="any"
-    value={editing??rotation} onChange={event=>setEditing(event.target.value)}
+  return <label>{label} <input aria-label={label} type="number" min={min} max={max} step={step}
+    value={editing??value} onChange={event=>{
+      setEditing(event.currentTarget.value);
+      const number=event.currentTarget.valueAsNumber;
+      if (Number.isFinite(number)) {
+        const next=Math.max(min,Math.min(max,number));
+        if (next!==value) onChange(next);
+      }
+    }}
     onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur();}}}
-    onBlur={event=>{
-      const angle=event.currentTarget.valueAsNumber;
+    onBlur={()=>{
       setEditing(undefined);
-      if (!Number.isFinite(angle)) return;
-      const next=Math.max(-180,Math.min(180,angle));
-      if (next!==rotation) onChange(next);
-    }}/>°</label>;
+      onDone();
+    }}/>{unit}</label>;
+}
+
+function textContents(item:TextLayer,font:CourseFont,size:number) {
+  const curve=canCurveText(item.text)?item.curve??0:0;
+  const chars=Array.from(item.text);
+  if (!curve) return item.colors?.length?chars.map((char,i)=>
+    <span key={i} style={{color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>):item.text;
+  const widths=chars.map(char=>Math.max(1,courseTextWidth(char,size,font,item.letterSpacing)));
+  const total=widths.reduce((sum,width)=>sum+width,0)||1;
+  let before=0;
+  return chars.map((char,i)=>{
+    const position=(before+widths[i]/2)/total;
+    before+=widths[i];
+    const offset=curve*total/960*(.5-4*position*(1-position));
+    const angle=Math.atan(4*curve/100*(2*position-1))*180/Math.PI;
+    return <span key={i} style={{display:'inline-block',color:'#'+(item.colors?.[i]||item.color),
+      transform:`translateY(${offset}cqw) rotate(${angle}deg)`}}>{char}</span>;
+  });
 }
 
 export default function EditablePptx({project,disabled,index,onPageChange,drafts,setDrafts,onBusy}:Props) {
   const [chosenLayer,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [brush,setBrush]=useState<EraserStroke>();
+  const [guides,setGuides]=useState<{x:boolean;y:boolean}>();
   const [batching,setBatching]=useState(false),[splitting,setSplitting]=useState<number[]>([]);
   const [suggestions,setSuggestions]=useState<Selection[]>([]);
   const [showOriginal,setShowOriginal]=useState(false);
@@ -264,7 +289,20 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       setSelected(layer);
       if (!layer) return;
       event.currentTarget.focus({preventScroll:true});
-      gesture.current={start:point(event),layer,original:layer.startsWith('text-')?texts[layerIndex(layer)]:subjects[layerIndex(layer)]};
+      if (layer.startsWith('text-')) {
+        const text=texts[layerIndex(layer)];
+        const textBox=courseTextBox(text,page.title);
+        const font=fontFor(text);
+        const size=fittedCourseFontSize(textBox,font);
+        const width=Math.max(...text.text.split('\n').map(line=>courseTextWidth(line,size,font,text.letterSpacing)))/960;
+        const offset=textBox.align==='left'?(width-textBox.w)/2:0;
+        const angle=(text.rotation??0)*Math.PI/180;
+        const center={x:textBox.w/2+offset*Math.cos(angle),y:textBox.h/2+offset*960/540*Math.sin(angle)};
+        gesture.current={start:point(event),layer,original:text,center};
+      } else {
+        const subject=subjects[layerIndex(layer)];
+        gesture.current={start:point(event),layer,original:subject,center:{x:subject.w/2,y:subject.h/2}};
+      }
     }
     event.currentTarget.setPointerCapture(event.pointerId);
   }
@@ -285,9 +323,18 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       setBox(selection(drag.start,at));
       return;
     }
-    const {layer,original}=drag;
-    const x=clamp(original.x+at.x-drag.start.x,1-original.w),y=clamp(original.y+at.y-drag.start.y,1-original.h);
+    const {layer,original,center}=drag;
+    let x=clamp(original.x+at.x-drag.start.x,1-original.w),y=clamp(original.y+at.y-drag.start.y,1-original.h);
     if (!drag.changed&&x===original.x&&y===original.y) return;
+    if (center) {
+      const {width,height}=event.currentTarget.getBoundingClientRect();
+      const midX=.5-center.x,midY=.5-center.y;
+      const snapX=midX>=0&&midX<=1-original.w&&Math.abs(x-midX)*width<=6;
+      const snapY=midY>=0&&midY<=1-original.h&&Math.abs(y-midY)*height<=6;
+      if (snapX) x=midX;
+      if (snapY) y=midY;
+      setGuides(snapX||snapY?{x:snapX,y:snapY}:undefined);
+    }
     const field=layer.startsWith('text-')?'texts':'subjects';
     editGroup.current=undefined;
     update(current=>({...current,[field]:current[field].map((item,i)=>i===layerIndex(layer)?{...item,x,y}:item)}),!drag.changed);
@@ -297,6 +344,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     const drag=gesture.current;
     gesture.current=undefined;
     setBox(undefined);
+    setGuides(undefined);
     if (!drag||drag.layer||!mode||!draft) return;
     if (mode==='erase'&&drag.stroke) {
       const at=point(event);
@@ -392,7 +440,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         </div>}
         <div className="cp-editable-slide" tabIndex={-1} data-mode={mode} data-playing={play!==undefined} ref={canvas}
           onClick={play!==undefined&&play<steps.length?()=>setPlay(play+1):undefined} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
-          onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);setBrush(undefined);}}>
+          onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);setBrush(undefined);setGuides(undefined);}}>
           {page?.image_id&&<img className="cp-editable-background" alt={page.title} draggable={false} src={!showOriginal&&draft?draft.background:imageUrl(page.image_id,960)}/>}
           {subjects.map((item,i)=>{
             const id=`subject-${i}` as const;
@@ -404,11 +452,14 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             const fontKey=fontFor(item);
             const font=courseFonts[fontKey];
             const textBox=courseTextBox(item,page.title);
+            const size=fittedCourseFontSize(textBox,fontKey);
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selected===id} className="cp-editable-layer cp-editable-text"
-              data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${fittedCourseFontSize(textBox,fontKey)/9.6}cqw`,color:'#'+item.color,
+              data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${size/9.6}cqw`,color:'#'+item.color,
                 fontFamily:courseFontFamily(fontKey),fontWeight:font.bold?700:400,textAlign:textBox.align,
+                letterSpacing:item.letterSpacing?`${item.letterSpacing/9.6}cqw`:undefined,
+                lineHeight:item.lineHeight??defaultCourseLineHeight,
                 rotate:`${item.rotation??0}deg`}}>
-              <span>{item.colors?.length?Array.from(item.text,(char,key)=><span key={key} style={{color:'#'+(item.colors?.[key]||item.color)}}>{char}</span>):item.text}</span>
+              <span>{textContents(item,fontKey,size)}</span>
             </span>;
           })}
           {!showOriginal&&play===undefined&&steps.flatMap((step,i)=>step.layers.map(id=>{
@@ -416,6 +467,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             return <span key={id} className="cp-editable-animation-marker" style={{left:`${item.x*100}%`,top:`${item.y*100}%`}}>{i+1}</span>;
           }))}
           {box&&<span className="cp-editable-selection" style={geometry(box)}/>}
+          {guides?.x&&<span className="cp-editable-guide" data-axis="x" aria-hidden="true"/>}
+          {guides?.y&&<span className="cp-editable-guide" data-axis="y" aria-hidden="true"/>}
           {brush&&<svg aria-hidden="true" className="cp-editable-brush" viewBox="0 0 1600 900" preserveAspectRatio="none">
             <circle cx={brush[0][0]*1600} cy={brush[0][1]*900} r={12.8}/>
             <polyline points={brush.map(([x,y])=>`${x*1600},${y*900}`).join(' ')} fill="none" strokeWidth={25.6} strokeLinecap="round" strokeLinejoin="round"/>
@@ -452,9 +505,22 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
-            <div className="cp-editable-tools"><RotationInput key={`${index}-${selected}`}
-              rotation={currentText.rotation??0} onChange={rotation=>editText({rotation})}/></div>
-            <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>应用到本页文字</button></>:
+            <div className="cp-editable-tools" key={`${index}-${selected}`}>
+              <TextNumberInput label="旋转" unit="°" min={-180} max={180} step={0.1} value={currentText.rotation??0}
+                onChange={rotation=>editText({rotation},'rotation')} onDone={()=>{editGroup.current=undefined;}}/>
+              <TextNumberInput label="字距" min={-8} max={16} step={0.5} value={currentText.letterSpacing??0}
+                onChange={letterSpacing=>editText({letterSpacing},'letterSpacing')} onDone={()=>{editGroup.current=undefined;}}/>
+              {currentText.text.includes('\n')&&<TextNumberInput label="行距" unit="倍" min={0.8} max={2.5} step={0.05}
+                value={currentText.lineHeight??defaultCourseLineHeight} onChange={lineHeight=>editText({lineHeight},'lineHeight')}
+                onDone={()=>{editGroup.current=undefined;}}/>}
+            </div>
+            {canCurveText(currentText.text)&&<label className="cp-editable-curvature">
+              <span>弧度 <small>{currentText.curve??0}</small></span>
+              <input aria-label="弧度" type="range" min={-8} max={8} step={0.5} value={currentText.curve??0}
+                title="正值向上拱，负值向下弯" onChange={event=>editText({curve:event.currentTarget.valueAsNumber},'curve')}
+                onPointerUp={()=>{editGroup.current=undefined;}} onBlur={()=>{editGroup.current=undefined;}}/>
+            </label>}
+            <button type="button" onClick={()=>update(current=>({...current,texts:current.texts.map(item=>({...item,font:currentText.font}))}))}>字体应用到本页</button></>:
             <button type="button" disabled={batching} onClick={()=>{const i=layerIndex(selected);void prepare(draft.boxes.filter((_,key)=>i!==key),i);}}>移除主体</button>}
         </fieldset>}
         {selected&&!showOriginal&&play===undefined&&<details className="cp-editable-timeline">

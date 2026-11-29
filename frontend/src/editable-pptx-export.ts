@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { courseFonts, courseTextBox, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
+import { canCurveText, courseFonts, courseTextBox, courseTextWidth, fittedCourseFontSize, loadCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -12,7 +12,8 @@ import type { EntranceEffect } from './course-effects';
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
 export type EraserStroke = [number,number][];
-export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;rotation?:number};
+export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;
+  rotation?:number;curve?:number;letterSpacing?:number;lineHeight?:number};
 export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
 export type PreparedPage = {background:string;texts:TextLayer[];subjects:SubjectLayer[]};
@@ -24,11 +25,27 @@ export function countEditablePages(project:CourseProject,drafts:Record<number,Ed
 }
 
 const pptNS = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+const drawingNS = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const slideWidth = 40 / 3;
 const slideHeight = 7.5;
 
 function place({x,y,w,h}:Rect) {
   return {x:x*slideWidth,y:y*slideHeight,w:w*slideWidth,h:h*slideHeight};
+}
+
+function wordArtBox(box:ReturnType<typeof courseTextBox<TextLayer>>,font:CourseFont,size:number,curve:number,rotation:number):Rect {
+  const inkWidth=Math.max(1/960,Math.min(box.w,courseTextWidth(box.text,size,font,box.letterSpacing)/960));
+  const w=inkWidth*1.06;
+  const rise=Math.abs(curve)*inkWidth*960/100;
+  const h=rise*3/540;
+  const x=box.x+(box.align==='center'?(box.w-w)/2:(inkWidth-w)/2);
+  // The center of the text sits on the top of the upward path or the bottom of the downward path.
+  const y=box.y+box.h/2+(size*.26-Math.sign(curve)*rise/2)/540-(curve<0?h:0);
+  const dx=(x+w/2-box.x-box.w/2)*960;
+  const dy=(y+h/2-box.y-box.h/2)*540;
+  const angle=rotation*Math.PI/180;
+  return {w,h,x:x+(dx*(Math.cos(angle)-1)-dy*Math.sin(angle))/960,
+    y:y+(dx*Math.sin(angle)+dy*(Math.cos(angle)-1))/540};
 }
 
 function clickTiming(steps:{effect:AnimationStep['effect'];ids:string[]}[]) {
@@ -74,12 +91,13 @@ export async function exportEditablePptx(
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts.filter(text=>text.text.trim())
       .map(text=>resolveCourseFont(text,page.title,project.style)):[]));
   await loadCourseFonts(usedFonts).catch(()=>undefined);
-  const animationOrders:AnimationStep[][] = [];
+  const slideEdits:{order:AnimationStep[];curves:Map<string,number>}[] = [];
   for (const [index,page] of project.pages.entries()) {
     const draft = drafts[index]?.imageId === page.image_id ? drafts[index] : undefined;
     if (!page.image_id || (!draft && !includeAll)) continue;
     const slide = ppt.addSlide();
-    animationOrders.push(draft?.animations || []);
+    const curves=new Map<string,number>();
+    slideEdits.push({order:draft?.animations??[],curves});
     if (!draft) {
       slide.addImage({path:imageUrl(page.image_id),x:0,y:0,w:slideWidth,h:slideHeight,objectName:'原始页面'});
       continue;
@@ -94,26 +112,43 @@ export async function exportEditablePptx(
       const fontKey=resolveCourseFont(layer,page.title,project.style);
       const font=courseFonts[fontKey];
       const textBox=courseTextBox(layer,page.title);
+      const size=fittedCourseFontSize(textBox,fontKey);
+      const rotation=layer.rotation??0;
+      const curve=canCurveText(layer.text)?layer.curve??0:0;
+      if (curve) curves.set(`text-${i}`,curve);
       slide.addText(runs, {
-        ...place(textBox),margin:0,fontFace:font.family,fontSize:fittedCourseFontSize(textBox,fontKey),bold:font.bold,
-        align:textBox.align,valign:'middle',rotate:((layer.rotation??0)+360)%360,
+        ...place(curve?wordArtBox(textBox,fontKey,size,curve,rotation):textBox),margin:0,fontFace:font.family,fontSize:size,bold:font.bold,
+        align:curve?'center':textBox.align,valign:'middle',rotate:(rotation+360)%360,
+        charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')&&layer.lineHeight?size*layer.lineHeight:undefined,
         color:layer.color,lang:'zh-CN',objectName:`text-${i}`,wrap:false,
       });
     });
   }
-  if (!animationOrders.length) throw new Error('请先拆分至少一页');
+  if (!slideEdits.length) throw new Error('请先拆分至少一页');
   const bytes = await ppt.write({outputType:'arraybuffer'});
   const zip = await JSZip.loadAsync(bytes as ArrayBuffer);
-  for (const [index,order] of animationOrders.entries()) {
-    if (!order.length) continue;
+  for (const [index,{order,curves}] of slideEdits.entries()) {
+    if (!order.length&&!curves.size) continue;
     const path = `ppt/slides/slide${index+1}.xml`;
     const xml = await zip.file(path)!.async('string');
     const document = new DOMParser().parseFromString(xml,'application/xml');
-    const ids = new Map(Array.from(document.getElementsByTagNameNS(pptNS,'cNvPr'), node =>
-      [node.getAttribute('name'),node.getAttribute('id') ?? '']));
+    const shapeNames=Array.from(document.getElementsByTagNameNS(pptNS,'cNvPr'));
+    const ids = new Map(shapeNames.map(node=>[node.getAttribute('name'),node.getAttribute('id')??'']));
+    for (const node of shapeNames) {
+      const curve=curves.get(node.getAttribute('name')??'');
+      if (!curve) continue;
+      const body=node.parentElement?.parentElement?.getElementsByTagNameNS(drawingNS,'bodyPr')[0];
+      if (!body) continue;
+      body.setAttribute('fromWordArt','1');
+      const warp=document.createElementNS(drawingNS,'a:prstTxWarp');
+      warp.setAttribute('prst',curve>0?'textArchUp':'textArchDown');
+      warp.append(document.createElementNS(drawingNS,'a:avLst'));
+      body.prepend(warp);
+    }
     const targets = order.map(step=>({effect:step.effect,ids:step.layers.map(name=>ids.get(name))
       .filter((id):id is string=>!!id && /^\d+$/.test(id))})).filter(step=>step.ids.length);
-    if (targets.length) zip.file(path,xml.replace('</p:sld>',clickTiming(targets)+'</p:sld>'));
+    const slideXml=curves.size?new XMLSerializer().serializeToString(document):xml;
+    zip.file(path,targets.length?slideXml.replace('</p:sld>',clickTiming(targets)+'</p:sld>'):slideXml);
   }
   return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
 }

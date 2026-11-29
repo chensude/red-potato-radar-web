@@ -88,6 +88,8 @@
   font: inherit;
 }
 .cp-editable-workspace input[type="number"] { width: 66px; }
+.cp-editable-curvature span { display: flex; justify-content: space-between; }
+.cp-editable-curvature input { width: 100%; accent-color: #f51a45; }
 .cp-editable-workspace input[type="color"] { width: 40px; height: 32px; padding: 2px; }
 .cp-editable-slide {
   container-type: inline-size;
@@ -110,6 +112,9 @@
 .cp-editable-brush { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; opacity: .45; }
 .cp-editable-brush circle { fill: #ff2854; }
 .cp-editable-brush polyline { stroke: #ff2854; }
+.cp-editable-guide { position: absolute; z-index: 5; pointer-events: none; background: #e0004c; box-shadow: 0 0 0 1px white; }
+.cp-editable-guide[data-axis="x"] { top: 0; bottom: 0; left: 50%; width: 1px; }
+.cp-editable-guide[data-axis="y"] { left: 0; right: 0; top: 50%; height: 1px; }
 .cp-editable-slide[data-playing="true"], .cp-editable-slide[data-playing="true"] .cp-editable-layer { cursor: pointer; }
 .cp-editable-slide[data-mode] .cp-editable-layer { pointer-events: none; }
 .cp-editable-selection { pointer-events: none; position: absolute; border: 2px dashed #f62456; background: #f6245620; }
