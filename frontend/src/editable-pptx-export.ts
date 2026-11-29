@@ -9,6 +9,8 @@ import type { DownloadProgress } from './api';
 import { entranceEffects } from './course-effects';
 import type { EntranceEffect } from './course-effects';
 import { embedPptxFonts } from './pptx-embedded-fonts';
+import { deliveryNoticeText } from './delivery-notice';
+import type { DeliveryNoticeOptions } from './delivery-notice';
 
 export type Rect = {x:number;y:number;w:number;h:number};
 export type Selection = Rect & {mode:'subject'|'rectangle'};
@@ -107,15 +109,16 @@ function clickTiming(steps:{effect:AnimationStep['effect'];ids:string[]}[]) {
 
 export async function exportEditablePptx(
   project:CourseProject, drafts:Record<number,EditablePage>, includeAll:boolean,
-  renderOnly=false,
+  {renderOnly=false,delivery}: {renderOnly?:boolean;delivery?:{zip:JSZip;notice:DeliveryNoticeOptions}}={},
 ) {
   const ppt = new PptxGenJS();
   ppt.defineLayout({name:'COURSE',width:slideWidth,height:slideHeight});
   ppt.layout = 'COURSE';
   ppt.title = project.brief.title || '课件';
-  const usedFonts = courseFontSamples(project.pages.flatMap((page,i)=>
+  const fontPairs = project.pages.flatMap((page,i)=>
     page.image_id&&drafts[i]?.imageId===page.image_id?drafts[i].texts
-      .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style))):[]));
+      .flatMap(text=>courseFontPairs(text,resolveCourseFont(text,page.title,project.style))):[]);
+  const usedFonts=courseFontSamples(fontPairs);
   const bundled=usedFonts.find(([font])=>font==='sans')??usedFonts.find(([font])=>'file' in courseFonts[font]);
   if(bundled) {
     const fallback=courseFonts[bundled[0]].family;
@@ -236,12 +239,17 @@ export async function exportEditablePptx(
           .replace(/typeface="(?:Arial|Calibri|Calibri Light|)"/g,`typeface="${face}"`));
       }
     }
-    await embedPptxFonts(zip, usedFonts);
+    await embedPptxFonts(zip,usedFonts,delivery?.zip);
+    if(delivery){
+      const fonts=[...new Set(fontPairs.filter(([,sample])=>sample.trim()).map(([font])=>font))];
+      const notice=deliveryNoticeText(project.brief.title,delivery.notice,fonts);
+      delivery.zip.file('00 使用与版权说明.txt','\uFEFF'+notice.replace(/\n/g,'\r\n'));
+    }
   }
   return zip.generateAsync({type:'blob',compression:'DEFLATE',mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
 }
 
-export async function downloadCompletePack(project:CourseProject,drafts:Record<number,EditablePage>,onProgress?:(progress:DownloadProgress)=>void) {
+export async function downloadCompletePack(project:CourseProject,drafts:Record<number,EditablePage>,notice:DeliveryNoticeOptions,onProgress?:(progress:DownloadProgress)=>void) {
   if (!project.pages.length||countEditablePages(project,drafts)!==project.pages.length||
       !project.companions?.lesson_plan?.trim()||!project.companions?.script?.trim()) {
     throw new Error('请先拆分全部页面，并准备好教案和逐字稿。');
@@ -249,7 +257,7 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
   onProgress?.({phase:'packing',loaded:0});
   const zip=new JSZip();
   const [pptx,...documents]=await Promise.all([
-    exportEditablePptx(project,drafts,false),
+    exportEditablePptx(project,drafts,false,{delivery:{zip,notice}}),
     ...(['lesson_plan','script'] as const).map(async kind => {
       const document=await fetchDownload('/production/download',{id:project.id,version:project.version,kind:'companion',companion:kind});
       return {file:companionTitle(kind,project.companions?.template)+'.docx',document};

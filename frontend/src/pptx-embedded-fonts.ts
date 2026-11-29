@@ -68,7 +68,7 @@ function embeddedOpenType(buffer: ArrayBuffer) {
   return eot;
 }
 
-export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [CourseFont, string])[]) {
+export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [CourseFont, string])[], deliveryPack?:JSZip) {
   const licensed = used.map(([font]) => courseFonts[font]).filter(font => 'file' in font);
   if (!licensed.length) return;
   const fonts = await Promise.all(licensed.map(async font => {
@@ -76,10 +76,18 @@ export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [Cours
       const url = '/course-fonts/' + font.file;
       const response = await fetch(url).catch(() => fetch(url));
       if (!response.ok) throw new Error();
-      return {family: font.family, bold:font.bold, bytes: embeddedOpenType(await response.arrayBuffer())};
+      const original=await response.arrayBuffer();
+      const bytes=embeddedOpenType(original);
+      if(deliveryPack)deliveryPack.file('字体/'+font.file,original,{compression:'DEFLATE'});
+      return {family: font.family, bold:font.bold, bytes};
     } catch {
       throw new Error(`无法嵌入${font.label}，请重试。`);
     }
+  }));
+  if(deliveryPack)await Promise.all([...new Set(licensed.map(font=>font.license))].map(async filename=>{
+    const response=await fetch('/course-fonts/'+filename);
+    if(!response.ok)throw new Error('字体授权文件暂未下载，请重试。');
+    deliveryPack.file('字体/授权/'+filename,await response.arrayBuffer());
   }));
   const parse = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml');
   const [deck, rels, types] = await Promise.all([

@@ -10,10 +10,10 @@ function fixture(count=30){return {id:'fixture',brief:{title:'家长会'},style:
 function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,drafts={},phase='prepare'}={}){
   const source=readFileSync(new URL('../frontend/src/'+name+'.tsx',import.meta.url),'utf8');
   const compiled=transformSync(name+'.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
-  const states=[],refs=[],calls=[];let cursor=0,refIndex=0,reportProgress;
+  const states=[],refs=[],calls=[];let cursor=0,refIndex=0,reportProgress,noticeOptions;
   if(catalog)states[0]=catalog;
   const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useEffect:()=>{},
-    useState:initial=>{const index=cursor++;if(!(index in states))states[index]=initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial});},
+    useState:initial=>{const index=cursor++;if(!(index in states))states[index]=typeof initial==='function'?initial():initial;return[states[index],value=>states[index]=typeof value==='function'?value(states[index]):value];},useRef:initial=>{const i=refIndex++;return refs[i]??(refs[i]={current:initial});},
     Modal:'Modal',DownloadStatus:'DownloadStatus',EditablePptx:'EditablePptx',ScanLine:'icon',ArrowLeft:'icon',ArrowRight:'icon',ImagePlus:'icon',Images:'icon',ZoomIn:'icon',Sparkles:'icon',Upload:'icon',Check:'icon',Copy:'icon',Download:'icon',FileText:'icon',Layers:'icon',
     videoPrompt:readFileSync(new URL('../frontend/src/class-meeting-video-prompt.txt',import.meta.url),'utf8'),
     imageUrl:(id,width)=>'/asset/'+id+(width?'?w='+width:''),
@@ -21,10 +21,10 @@ function mount(name,{project=fixture(),disabled=false,downloadPromise,catalog,dr
   vm.runInContext(compiled,context);
   const render=()=>{cursor=0;refIndex=0;return context[name]({project,phase,disabled,drafts,
     onStyle:(value,guide)=>{calls.push(['style',value]);project.style=value;if(guide)project.visual_guide=guide;},onVisualGuide:value=>{project.visual_guide=value;calls.push(['guide',value]);},onUpload:(file,kind)=>calls.push(['upload',file,kind]),onGenerate:(kind,template)=>calls.push(template?['generate',kind,template]:['generate',kind]),onConfirm:()=>calls.push(['confirm']),
-    onDownload:report=>{reportProgress=report;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),
+    onDownload:(report,options)=>{reportProgress=report;noticeOptions=options;calls.push(['download']);return downloadPromise;},onWord:kind=>calls.push(['word',kind]),
     onCopy:(value,label)=>calls.push(['copy',value,label]),onPreview:url=>calls.push(['preview',url]),
     onPrepare:()=>calls.push(['prepare']),onExport:()=>calls.push(['export'])});};
-  return {render,calls,project,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
+  return {render,calls,project,notice:()=>noticeOptions,progress:value=>reportProgress(value),nodes:()=>walk(render()),button:label=>walk(render()).find(node=>node.type==='button'&&(node.props['aria-label']===label||text(node)===label))};
 }
 
 test('one upload entry lets you select either a style reference or a finished master',()=>{
@@ -113,6 +113,17 @@ test('video prompt is collapsed on export and copies the supplied three-step tex
   assert.match(ui.calls[0][1],/第一步：梳理主题班会情景教学视频脚本/);
   assert.match(ui.calls[0][1],/场景编号 \| 对应对话脚本/);
   assert.match(ui.calls[0][1],/第三步：罗列AI视频生成提示词/);
+});
+
+test('gift instructions are off by default and can be added to the download',async()=>{
+  const project=fixture(2),ui=mount('ProductDelivery',{project,phase:'export',drafts:editAll(project)});
+  const checkbox=()=>ui.nodes().find(node=>node.type==='input'&&node.props.type==='checkbox');
+  assert.equal(checkbox().props.checked,false);
+  await ui.button('下载商品交付包').props.onClick();
+  assert.equal(ui.notice().includeGift,false);
+  checkbox().props.onChange({currentTarget:{checked:true}});
+  await ui.button('下载商品交付包').props.onClick();
+  assert.equal(ui.notice().includeGift,true);
 });
 
 test('product documents can be reviewed without duplicate copy or download controls',()=>{

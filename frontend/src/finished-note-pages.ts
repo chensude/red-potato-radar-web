@@ -36,7 +36,7 @@ export async function finishedNotePages(project:CourseProject,scope:string,numbe
   const updates:NotePageUpdate[]=[];
   for(const {page,draft,source_id,digest} of pending) {
     const background=await compactBackground(draft.background);
-    const blob=await exportEditablePptx({...project,pages:[page]},{0:{...draft,background}},false,true);
+    const blob=await exportEditablePptx({...project,pages:[page]},{0:{...draft,background}},false,{renderOnly:true});
     updates.push({number:page.number,source_id,digest,
       deck:await fileData(new File([blob],'slide.pptx'),'课件页面'),
       text:draft.texts.map(layer=>layer.text.trim()).filter(Boolean).join('\n').slice(0,3000)});

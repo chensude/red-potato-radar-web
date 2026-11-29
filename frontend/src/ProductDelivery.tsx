@@ -7,6 +7,7 @@ import DownloadStatus from './DownloadStatus';
 import EditablePptx from './EditablePptx';
 import type { EditableDrafts } from './EditablePptx';
 import type { DraftSave } from './editable-draft-storage';
+import type { DeliveryNoticeOptions } from './delivery-notice';
 import type { Dispatch, SetStateAction } from 'react';
 import videoPrompt from './class-meeting-video-prompt.txt?raw';
 import './product-handoff.css';
@@ -18,7 +19,7 @@ type Props = {
   disabled: boolean;
   editorBusy: boolean;
   error?: string;
-  onDownload: (onProgress: (progress: DownloadProgress) => void) => void | Promise<void>;
+  onDownload: (onProgress: (progress: DownloadProgress) => void, notice:DeliveryNoticeOptions) => void | Promise<void>;
   onWord: (kind: CompanionKind, onProgress: (progress: DownloadProgress) => void) => void | Promise<void>;
   onGenerate: (kind: 'companions' | 'packaging', template?: CompanionTemplate) => void;
   onCopy: (value: string, label: string) => void;
@@ -28,6 +29,7 @@ type Props = {
   setDrafts: Dispatch<SetStateAction<EditableDrafts>>;
   onPptxBusy: (busy: boolean) => void;
   draftSave: DraftSave;
+  noticeScope?: string;
 };
 const documentPanes = ['lesson_plan', 'script'] as const;
 
@@ -41,12 +43,24 @@ function renderWordPreview(text: string) {
 }
 
 export default function ProductDelivery({project:p, phase, disabled, editorBusy, error, onDownload, onWord, onGenerate,
-  onCopy, onPrepare, onExport, drafts, setDrafts, onPptxBusy, draftSave}: Props) {
+  onCopy, onPrepare, onExport, drafts, setDrafts, onPptxBusy, draftSave, noticeScope}: Props) {
   const imported = !!p.courseware_source;
   const [pane, setPane] = useState<Pane>(imported ? 'lesson_plan' : 'pptx');
   const [selectedPage, setSelectedPage] = useState(0);
   const [download, setDownload] = useState('');
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
+  const noticeKey=noticeScope?'radar-delivery-notice:'+noticeScope:undefined;
+  const [notice,setNotice]=useState<DeliveryNoticeOptions>(()=>{
+    if(noticeKey)try{
+      const saved=JSON.parse(localStorage.getItem(noticeKey)||'{}');
+      return {includeGift:saved?.includeGift===true};
+    }catch{/* Use defaults if storage is unavailable. */}
+    return {includeGift:false};
+  });
+  function updateNotice(next:DeliveryNoticeOptions){
+    setNotice(next);
+    if(noticeKey)try{localStorage.setItem(noticeKey,JSON.stringify(next));}catch{/* Storage may be unavailable. */}
+  }
   const busy = disabled || editorBusy || !!download;
   const template: CompanionTemplate = imported || p.production_template === 'class_meeting' ? 'class_meeting' : 'general';
   const previewTemplate = p.companions ? p.companions.template ?? 'general' : template;
@@ -63,7 +77,7 @@ export default function ProductDelivery({project:p, phase, disabled, editorBusy,
     setDownload(kind);
     setProgress(null);
     try {
-      await (kind === 'complete' ? onDownload(setProgress) : onWord(kind, setProgress));
+      await (kind === 'complete' ? onDownload(setProgress,notice) : onWord(kind, setProgress));
     } catch {
       setProgress({phase:'error', loaded:0});
     } finally {
@@ -84,6 +98,12 @@ export default function ProductDelivery({project:p, phase, disabled, editorBusy,
         <ul className="cp-delivery-manifest">{files.map(({icon:Icon,title,ready}) =>
           <li key={title}><span className="cp-handoff-file-icon"><Icon size={18}/></span><strong>{title}</strong>
             <span className={ready ? 'cp-handoff-ready' : 'cp-handoff-pending'}>{ready ? '就绪' : '待准备'}</span></li>)}</ul>
+        <details className="cp-delivery-notice">
+          <summary>使用与版权说明</summary>
+          <label className="cp-checkbox"><input type="checkbox" checked={notice.includeGift} disabled={busy}
+            onChange={event=>updateNotice({includeGift:event.currentTarget.checked})}/>附上赠课领取说明</label>
+          {notice.includeGift&&<small>买家凭订单截图联系店铺客服，可另选一份课件。</small>}
+        </details>
         {packReady ? <button className="cp-primary cp-delivery-download" disabled={busy} aria-busy={download === 'complete'}
           onClick={() => void downloadFile('complete')}><Download size={16}/>{download ? '正在准备交付包…' : '下载商品交付包'}</button> :
           <button className="cp-primary cp-delivery-download" disabled={busy} onClick={onPrepare}>返回准备交付<ArrowRight size={15}/></button>}

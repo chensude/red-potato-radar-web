@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, FileText, Layers, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
 import { api, dateTime } from './api';
 import type { DownloadProgress } from './api';
+import type { DeliveryNoticeOptions } from './delivery-notice';
 import { confirmAction } from './ConfirmDialog';
 import { copyText } from './publishingHelpers';
 import { outlineTemplate, parseOutlineMarkdown } from './outlineImport';
@@ -168,7 +169,7 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   async function confirmStyle(){if(!p)return;const complete=p.pages.length>0&&p.pages.every(x=>x.scene.trim()&&x.composition.trim());if(!complete&&p.pages.some(x=>x.scene||x.image_id)&&!await confirmAction('继续会重新设计整套方案，已有样张需要重新生成。',{title:'使用新风格？',confirmLabel:'继续并重新设计',tone:'warning'}))return;const saved=await save({master_confirmed:true});if(!saved)return;setTab(2);if(!complete)await s.action('start',{id:saved.id,version:saved.version,kind:'storyboard'});}
   async function backToProjects(){if(s.dirty&&!await confirmAction('修改尚未保存，返回后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃并返回',tone:'danger'}))return;s.guard.release();props.onSelect('');}
   async function regenerateOutline(){if(!p)return;if(p.pages.length&& !await confirmAction('重新生成会替换当前页纲和后续页面。',{title:'重新生成逐页页纲？',confirmLabel:'重新生成',tone:'warning'}))return;await start('outline');}
-  async function downloadProduct(onProgress?:(progress:DownloadProgress)=>void){
+  async function downloadProduct(onProgress:(progress:DownloadProgress)=>void,notice:DeliveryNoticeOptions){
     if(!p)return;
     s.setError('');
     const current=s.dirty?await save():p;
@@ -179,7 +180,7 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
     setPptxBusy(true);
     try{
       const {downloadCompletePack}=await import('./editable-pptx-export');
-      await downloadCompletePack(current,pptxDrafts,onProgress);
+      await downloadCompletePack(current,pptxDrafts,notice,onProgress);
     }catch(e){s.setError((e as Error).message);throw e;}finally{setPptxBusy(false);}
   }
   async function downloadWord(kind:CompanionKind,onProgress?:(progress:DownloadProgress)=>void){if(!p)return;s.setError('');const current=s.dirty?await save():p;if(!current)return;if((!current.outline_confirmed&&!current.courseware_source)||!current.companions?.[kind]){s.setError('请生成配套 Word 后再下载。');return;}try{await downloadCompanion(current,kind,onProgress);}catch(e){const message=(e as Error).message;s.setError(message);throw e;}}
@@ -250,7 +251,7 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   const prepared=artStage===3&&p.pages.every((page,i)=>pptxDrafts[i]?.imageId===page.image_id)&&
     !!p.companions?.lesson_plan?.trim()&&!!p.companions?.script?.trim();
   const delivery=<ProductDelivery key={'delivery-'+p.id} project={p} phase={tab===4?'export':'prepare'} disabled={locked} editorBusy={pptxBusy}
-    error={p.courseware_source||tab===4?s.error:undefined} onDownload={downloadProduct}
+    error={p.courseware_source||tab===4?s.error:undefined} onDownload={downloadProduct} noticeScope={props.draftScope}
     onWord={downloadWord} onGenerate={(kind,template)=>void start(kind,undefined,undefined,template)} onCopy={(value,label)=>void copyContent(value,label)}
     onPrepare={()=>goToStep(3)} onExport={()=>goToStep(4)} drafts={pptxDrafts} setDrafts={setPptxDrafts} onPptxBusy={setPptxBusy}
     draftSave={{loading:draftLoading,saving:savingDraft,dirty:draftDirty,error:draftError,save:()=>void savePptx()}}/>;
