@@ -2,7 +2,7 @@ import JSZip from 'jszip';
 import PptxGenJS from 'pptxgenjs';
 import { companionTitle, imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
-import { canCurveText, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, fittedCourseFontSize, loadCourseFont, resolveCourseFont } from './courseFonts';
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, fittedCourseFontSize, loadCourseFont, localCourseFontSource, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { fetchDownload, saveDownload } from './api';
 import type { DownloadProgress } from './api';
@@ -18,7 +18,7 @@ export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
 export type PreparedPage = {background:string;texts:TextLayer[];subjects:SubjectLayer[]};
 export type AnimationStep = {effect:EntranceEffect;layers:LayerId[]};
-export type EditablePage = PreparedPage & {boxes:Selection[];animations:AnimationStep[];imageId:string;strokes?:EraserStroke[]};
+export type EditablePage = PreparedPage & {boxes:Selection[];animations:AnimationStep[];imageId:string;strokes?:EraserStroke[];textGroups?:number[][]};
 
 export function countEditablePages(project:CourseProject,drafts:Record<number,EditablePage>) {
   return project.pages.filter((page,i)=>!!page.image_id&&drafts[i]?.imageId===page.image_id).length;
@@ -112,10 +112,10 @@ export async function exportEditablePptx(
       const size=fittedCourseFontSize(textBox,fontKey);
       const date=courseDateStyle(layer);
       const chars=Array.from(layer.text);
-      const runs=date||layer.colors?.length?chars.map((char,index)=>{
+      const runs=date||layer.colors?.length||chars.some(char=>compactCourseDigit(fontKey,char))?chars.map((char,index)=>{
         const digit=!!date&&index<chars.length-1;
         return {text:char,options:{color:layer.colors?.[index]||layer.color,
-          fontFace:digit?courseFonts.fredoka.family:font.family,
+          fontFace:digit?courseFonts.fredoka.family:courseFonts[compactCourseDigit(fontKey,char)??fontKey].family,
           bold:digit||font.bold,
           fontSize:date&&!digit?size*date.unitScale:size,
         }};
@@ -193,7 +193,12 @@ export async function downloadCompletePack(project:CourseProject,drafts:Record<n
         throw new Error(`无法打包${font.label}，请重试。`);
       }
     })));
-    zip.file('字体/使用说明.txt','请安装本文件夹中的字体，再打开可编辑课件。文件夹内附有字体授权。\n');
+  }
+  const local=[...used].map(key=>courseFonts[key]).filter(font=>'local' in font);
+  if(fonts.length||local.length){
+    const bundled=fonts.length?'请安装本文件夹中的字体，再打开可编辑课件。文件夹内附有字体授权。\n':'';
+    const installed=local.length?`本课件还使用 ${local.map(font=>font.label).join('、')}，请通过乐米官方字库下载安装。\n${localCourseFontSource}\n`:'';
+    zip.file('字体/使用说明.txt',bundled+installed);
   }
   const pack=await zip.generateAsync({type:'blob',mimeType:'application/zip'});
   saveDownload(pack,`${project.brief.title||'课件'}-商品交付包.zip`);

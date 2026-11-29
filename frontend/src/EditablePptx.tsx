@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
-import { ArrowDown, ArrowUp, Eraser, Play, Save, ScanLine, Undo2 } from 'lucide-react';
+import { AlignLeft, ArrowDown, ArrowUp, Eraser, Minus, Play, Plus, Save, ScanLine, Undo2 } from 'lucide-react';
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import type { AnimationStep, EditablePage, EraserStroke, LayerId, PreparedPage, Rect, Selection, TextLayer } from './editable-pptx-export';
 import type { DraftSave } from './editable-draft-storage';
-import { canCurveText, courseDateStyle, courseFontFamily, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
-  otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
+import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, courseFontIsReady, courseFontPairs, courseFonts, courseFontSamples, courseLineWidth, courseTextBox, courseTextWidth, defaultCourseLineHeight, fittedCourseFontSize, loadCourseFont,
+  localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
-import { courseParagraphs, normalizeBodySizes } from './courseParagraphs';
+import { alignParagraph, courseParagraphs, normalizeBodySizes } from './courseParagraphs';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
 import CourseThumbnail from './CourseThumbnail';
@@ -55,10 +55,14 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
   const curve=canCurveText(item.text)?item.curve??0:0;
   const chars=Array.from(item.text);
   const date=courseDateStyle(item);
-  if (!curve&&!date) return item.colors?.length?chars.map((char,i)=>
-    <span key={i} style={{color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>):item.text;
+  if (!curve&&!date) return item.colors?.length||chars.some(char=>compactCourseDigit(font,char))?chars.map((char,i)=>{
+    const digitFont=compactCourseDigit(font,char);
+    return <span key={i} style={{fontFamily:digitFont?courseFontFamily(digitFont):undefined,
+      color:'#'+(item.colors?.[i]||item.color)}}>{char}</span>;
+  }):item.text;
   const glyphs=chars.map((char,i)=>({
-    char,font:date&&i<chars.length-1?'fredoka' as const:font,scale:date&&i===chars.length-1?date.unitScale:1,
+    char,font:date&&i<chars.length-1?'fredoka' as const:compactCourseDigit(font,char)??font,
+    scale:date&&i===chars.length-1?date.unitScale:1,
   }));
   const widths=glyphs.map(glyph=>Math.max(1,courseTextWidth(glyph.char,size*glyph.scale,glyph.font,item.letterSpacing)));
   const total=widths.reduce((sum,width)=>sum+width,0);
@@ -69,7 +73,7 @@ function textContents(item:TextLayer,font:CourseFont,size:number) {
     const offset=curve*total/960*(.5-4*position*(1-position));
     const angle=Math.atan(4*curve/100*(2*position-1))*180/Math.PI;
     return <span key={i} style={{display:curve?'inline-block':undefined,color:'#'+(item.colors?.[i]||item.color),
-      fontFamily:date?courseFontFamily(glyph.font):undefined,fontWeight:date&&courseFonts[glyph.font].bold?700:undefined,
+      fontFamily:glyph.font!==font?courseFontFamily(glyph.font):undefined,fontWeight:courseFonts[glyph.font].bold?700:undefined,
       fontSize:date?`${glyph.scale}em`:undefined,
       transform:curve?`translateY(${offset}cqw) rotate(${angle}deg)`:undefined}}>{glyph.char}</span>;
   });
@@ -79,6 +83,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const [selected,setSelected]=useState<LayerId>(),[mode,setMode]=useState<Selection['mode']|'erase'>();
   const [box,setBox]=useState<Rect>(),[busy,setStatus]=useState(''),[error,setError]=useState('');
   const [brush,setBrush]=useState<EraserStroke>();
+  const [zoom,setZoom]=useState(1);
   const [guides,setGuides]=useState<{x:boolean;y:boolean}>();
   const [batching,setBatching]=useState(false),[splitting,setSplitting]=useState<number[]>([]);
   const [suggestions,setSuggestions]=useState<Selection[]>([]);
@@ -87,6 +92,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const [loadedFonts,setLoadedFonts]=useState<Partial<Record<CourseFont,{sample:string;error?:string}>>>({});
   const [fontRetry,setFontRetry]=useState(0);
   const workspace=useRef<HTMLElement>(null),canvas=useRef<HTMLDivElement>(null),gesture=useRef<Gesture>(undefined);
+  const viewport=useRef<HTMLDivElement>(null);
+  const zoomAnchor=useRef<{point:Point;offset:Point}>(undefined);
   const editGroup=useRef<{key:string;last:number}>(undefined);
   const page=project.pages[index],draft=drafts[index]?.imageId===page?.image_id?drafts[index]:undefined;
   const texts=draft?.texts??[],subjects=draft?.subjects??[];
@@ -108,6 +115,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const fontLoading=selectedSamples.some(([font,sample])=>loadedFonts[font]?.sample!==sample);
   const fontError=selectedSamples.map(([font])=>loadedFonts[font]?.error).find(Boolean);
   const paragraph=currentText&&courseParagraphs(texts,page.title).find(group=>group.includes(selectedTextIndex));
+  const textGroups=(draft?.textGroups??courseParagraphs(texts,page.title,true))
+    .map(group=>group.filter(i=>texts[i]?.text.trim()&&!texts[i].text.includes('\n')))
+    .filter(group=>group.length>1);
+  const layoutParagraph=textGroups.find(group=>group.includes(selectedTextIndex));
   const paragraphSize=paragraph?Math.min(...paragraph.map(i=>
     fittedCourseFontSize(courseTextBox(texts[i],page.title),fontFor(texts[i])))):undefined;
   const canUnifySize=paragraphSize!==undefined&&paragraph?.some(i=>texts[i].size!==paragraphSize);
@@ -128,6 +139,47 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     const timer=window.setTimeout(()=>setPlay(play+1),1100);
     return ()=>window.clearTimeout(timer);
   },[play,steps.length]);
+
+  const zoomCanvas=useCallback((scale:number,client?:Point)=>{
+    const frame=viewport.current,slide=canvas.current;
+    const next=Math.max(1,Math.min(4,scale));
+    if (!frame||!slide||next===zoom||gesture.current) return;
+    const view=frame.getBoundingClientRect(),bounds=slide.getBoundingClientRect();
+    const x=client?.x??view.left+frame.clientWidth/2;
+    const y=client?.y??view.top+frame.clientHeight/2;
+    zoomAnchor.current={point:{x:clamp((x-bounds.left)/bounds.width),y:clamp((y-bounds.top)/bounds.height)},
+      offset:{x:x-view.left,y:y-view.top}};
+    setZoom(next);
+  },[zoom]);
+
+  useEffect(()=>{
+    const frame=viewport.current;
+    if (!frame) return;
+    const wheel=(event:WheelEvent)=>{
+      if (!(event.ctrlKey||event.metaKey)||!event.deltaY) return;
+      event.preventDefault();
+      zoomCanvas(zoom+(event.deltaY<0?.25:-.25),{x:event.clientX,y:event.clientY});
+    };
+    const keyboard=(event:KeyboardEvent)=>{
+      if (!(event.ctrlKey||event.metaKey)||event.altKey||!['+','=','-','0'].includes(event.key)) return;
+      event.preventDefault();
+      zoomCanvas(event.key==='0'?1:zoom+(event.key==='-'?-.25:.25));
+    };
+    frame.addEventListener('wheel',wheel,{passive:false});
+    frame.addEventListener('keydown',keyboard);
+    return ()=>{
+      frame.removeEventListener('wheel',wheel);
+      frame.removeEventListener('keydown',keyboard);
+    };
+  },[zoom,zoomCanvas]);
+
+  useLayoutEffect(()=>{
+    const frame=viewport.current,slide=canvas.current,anchor=zoomAnchor.current;
+    if (!frame||!slide||!anchor) return;
+    zoomAnchor.current=undefined;
+    frame.scrollLeft=slide.clientWidth*anchor.point.x-anchor.offset.x;
+    frame.scrollTop=slide.clientHeight*anchor.point.y-anchor.offset.y;
+  },[zoom]);
 
   const undo=useCallback(()=>{
     if (!canUndo||gesture.current) return;
@@ -171,6 +223,9 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
 
   function selectPage(next:number) {
     editGroup.current=undefined;
+    zoomAnchor.current=undefined;
+    setZoom(1);
+    viewport.current?.scrollTo(0,0);
     onPageChange(next);setSelected(undefined);setMode(undefined);setPlay(undefined);
     setSuggestions([]);
     setShowOriginal(false);
@@ -224,7 +279,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       const newSubject=result.subjects.length>previousSubjects.length?result.subjects.at(-1):undefined;
       if (index>0&&newSubject) animations=addSubjectAnimation(animations,draft?.texts??result.texts,newSubject,result.subjects.length-1);
       update(current=>({
-        ...result,imageId,boxes,animations,texts:draft?.texts??result.texts,strokes:current.strokes,
+        ...result,imageId,boxes,animations,texts:draft?.texts??result.texts,strokes:current.strokes,textGroups:current.textGroups,
         subjects:result.subjects.map((layer,i)=>previousSubjects[i]?{...layer,x:previousSubjects[i].x,y:previousSubjects[i].y}:layer),
       }));
       setSelected(remove!==undefined?undefined:boxes.length>(draft?.boxes.length??0)?`subject-${boxes.length-1}`:undefined);
@@ -277,7 +332,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           const title=project.pages[index].title;
           const animations=index===0?[]:classroomSteps(layers.texts,title);
           const texts=normalizeBodySizes(layers.texts,title);
-          setDrafts(items=>({...items,[index]:{...layers,texts,imageId,boxes:[],animations}}));
+          const textGroups=courseParagraphs(texts,title,true);
+          setDrafts(items=>({...items,[index]:{...layers,texts,textGroups,imageId,boxes:[],animations}}));
         } catch {
           failed.push(index+1);
         } finally {
@@ -364,7 +420,10 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     }
     const field=layer.startsWith('text-')?'texts':'subjects';
     editGroup.current=undefined;
-    update(current=>({...current,[field]:current[field].map((item,i)=>i===layerIndex(layer)?{...item,x,y}:item)}),!drag.changed);
+    update(current=>({...current,
+      textGroups:current.textGroups??(field==='texts'?courseParagraphs(current.texts,page.title,true):undefined),
+      [field]:current[field].map((item,i)=>i===layerIndex(layer)?{...item,x,y}:item),
+    }),!drag.changed);
     drag.changed=true;
   }
   function finish(event:PointerEvent<HTMLDivElement>) {
@@ -400,6 +459,28 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
         ...item,...change,colors:change.color!==undefined||change.text!==undefined?undefined:item.colors,
       }:item),
     }),record);
+  }
+  function tidyText(groups:number[][],unifyStyle:boolean) {
+    setMode(undefined);
+    setSuggestions([]);
+    editGroup.current=undefined;
+    function measure(text:TextLayer) {
+      const box=courseTextBox(text,page.title),font=fontFor(text);
+      const fontSize=fittedCourseFontSize(box,font);
+      return {fontSize,width:courseLineWidth(text,text.text,fontSize,font)/960};
+    }
+    update(current=>{
+      let arranged=current.texts;
+      for (const group of groups) {
+        if (unifyStyle) {
+          const font=group.map(i=>arranged[i].font).find(Boolean)??'sans';
+          const size=Math.min(...group.map(i=>measure({...arranged[i],font}).fontSize));
+          arranged=arranged.map((text,i)=>group.includes(i)?{...text,font,size}:text);
+        }
+        arranged=alignParagraph(arranged,group,measure);
+      }
+      return {...current,texts:arranged,textGroups:current.textGroups??textGroups};
+    });
   }
   function animate(id:LayerId,target:string) {
     update(current=>{
@@ -458,6 +539,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           {play===undefined?<div className="cp-editable-tools">
             <button type="button" aria-pressed={showOriginal} onClick={()=>{setShowOriginal(!showOriginal);setMode(undefined);setSuggestions([]);}}>对照原图</button>
             {!showOriginal&&<>
+              {!!textGroups.length&&<button type="button" disabled={processing} title="统一当前页正文的字体、字号和间隔"
+                onClick={()=>tidyText(textGroups,true)}><AlignLeft size={15}/>一键排版</button>}
               <button type="button" aria-pressed={!!suggestions.length} disabled={processing||subjects.length>=12} onClick={()=>void findSubjects()}>{suggestions.length?'取消识别标记':'识别主体'}</button>
               <button type="button" aria-pressed={mode==='subject'} disabled={processing||subjects.length>=12} onClick={()=>{setSuggestions([]);setMode(mode==='subject'?undefined:'subject');setError('');}}>手动框选</button>
               <button type="button" aria-pressed={mode==='erase'} disabled={processing||(draft.strokes?.length??0)>=64}
@@ -470,7 +553,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <button type="button" onClick={()=>setPlay(undefined)}>退出预览</button>
           </div>}
         </div>}
-        <div className="cp-editable-slide" tabIndex={-1} data-mode={mode} data-playing={play!==undefined} ref={canvas}
+        <div className="cp-editable-viewport" data-zoomed={zoom>1} ref={viewport}>
+        <div className="cp-editable-slide" style={{width:`${zoom*100}%`}} tabIndex={-1} data-mode={mode} data-playing={play!==undefined} ref={canvas}
           onClick={play!==undefined&&play<steps.length?()=>setPlay(play+1):undefined} onPointerDown={start} onPointerMove={move} onPointerUp={finish}
           onPointerCancel={()=>{gesture.current=undefined;setBox(undefined);setBrush(undefined);setGuides(undefined);}}>
           {page?.image_id&&<img className="cp-editable-background" alt={page.title} draggable={false} src={!showOriginal&&draft?draft.background:imageUrl(page.image_id,960)}/>}
@@ -481,9 +565,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
           })}
           {texts.map((item,i)=>{
             const id=`text-${i}` as const;
-            const fontKey=fontFor(item);
+            const requested=fontFor(item);
+            const ready=courseFontPairs(item,requested).every(([font,sample])=>courseFontIsReady(font,sample));
+            const fontKey=ready?requested:'default';
+            const renderedItem=ready?item:{...item,font:'default' as const};
             const font=courseFonts[fontKey];
-            const textBox=courseTextBox(item,page.title);
+            const textBox=courseTextBox(renderedItem,page.title);
             const size=fittedCourseFontSize(textBox,fontKey);
             return visible(id)&&item.text&&<span key={id} data-layer={id} data-selected={play===undefined&&selected===id} className="cp-editable-layer cp-editable-text"
               data-entrance={playingEffect(id)} style={{...geometry(textBox),fontSize:`${size/9.6}cqw`,color:'#'+item.color,
@@ -491,7 +578,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
                 letterSpacing:item.letterSpacing?`${item.letterSpacing/9.6}cqw`:undefined,
                 lineHeight:item.lineHeight??defaultCourseLineHeight,
                 rotate:`${item.rotation??0}deg`}}>
-              <span>{textContents(item,fontKey,size)}</span>
+              <span>{textContents(renderedItem,fontKey,size)}</span>
             </span>;
           })}
           {!showOriginal&&play===undefined&&steps.flatMap((step,i)=>step.layers.map(id=>{
@@ -511,7 +598,13 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <span>提取主体 {i+1}</span>
           </button>)}
         </div>
-        {mode&&<p className="cp-editable-hint">框住整个主体，四周留一点空隙。</p>}
+        </div>
+        {draft&&<div className="cp-editable-zoom" role="group" aria-label="画布缩放">
+          <button type="button" aria-label="缩小画布" disabled={zoom===1} onClick={()=>zoomCanvas(zoom-.25)}><Minus size={14}/></button>
+          <button type="button" aria-label="恢复画布原始大小" title="画布缩放 · Ctrl + 滚轮" onClick={()=>zoomCanvas(1)}>{Math.round(zoom*100)}%</button>
+          <button type="button" aria-label="放大画布" disabled={zoom===4} onClick={()=>zoomCanvas(zoom+.25)}><Plus size={14}/></button>
+        </div>}
+        {mode==='subject'&&<p className="cp-editable-hint">框住整个主体，四周留一点空隙。</p>}
       </section>
       {draft&&<aside className="cp-editable-layers">
         <h3>本页图层</h3>
@@ -530,9 +623,11 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
                 courseFonts[resolveCourseFont({...currentText,font:undefined},page.title,project.style)].label}</option>
               <optgroup label="课件推荐">{recommendedCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
               <optgroup label="其他字体">{otherCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
+              <optgroup label="本机字体">{localCourseFonts.map(key=><option key={key} value={key}>{courseFonts[key].label}</option>)}</optgroup>
           </select></label>}
           {fontLoading?<small aria-live="polite">字体加载中…</small>:fontError&&<div className="cp-editable-tools">
             <small role="alert">{fontError}</small>
+            {selectedFont&&'local' in courseFonts[selectedFont]&&<a href={localCourseFontSource} target="_blank" rel="noreferrer">下载字体</a>}
             <button type="button" onClick={()=>{
               setLoadedFonts(previous=>Object.fromEntries(Object.entries(previous).filter(([,status])=>!status.error)));
               setFontRetry(value=>value+1);
@@ -542,9 +637,12 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
             <div className="cp-editable-tools"><label>字号 <input type="number" min={6} max={120} value={currentText.size}
               onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({size:Math.max(6,clamp(Number(event.target.value),120))},'size')}/></label>
               <label>颜色 <input type="color" value={'#'+currentText.color} onBlur={()=>{editGroup.current=undefined;}} onChange={event=>editText({color:event.target.value.slice(1)},'color')}/></label></div>
-            {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
-              texts:current.texts.map((text,i)=>paragraph.includes(i)?{...text,size:paragraphSize}:text),
-            }))}>统一段落字号</button>}
+            {(layoutParagraph||canUnifySize)&&<div className="cp-editable-tools">
+              {layoutParagraph&&<button type="button" disabled={processing} onClick={()=>tidyText([layoutParagraph],false)}>对齐并均分</button>}
+              {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
+                texts:current.texts.map((text,i)=>paragraph.includes(i)?{...text,size:paragraphSize}:text),
+              }))}>统一段落字号</button>}
+            </div>}
             <div className="cp-editable-tools" key={`${index}-${selected}`}>
               <TextNumberInput label="旋转" unit="°" min={-180} max={180} step={0.1} value={currentText.rotation??0}
                 onChange={rotation=>editText({rotation},'rotation')} onDone={()=>{editGroup.current=undefined;}}/>

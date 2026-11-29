@@ -5,6 +5,28 @@
   font-weight: 700;
   font-display: swap;
 }
+@font-face {
+  font-family: "课件戏墨黑数字";
+  src: url("/course-fonts/xi-mo-hei-heavy-digits.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件戏墨宋数字";
+  src: url("/course-fonts/xi-mo-song-digits.otf") format("opentype");
+  font-display: swap;
+}
+@font-face {
+  font-family: "课件乐米泡芙体";
+  src: local("乐米泡芙体"), local("LemiPaoFuTI"), local("LemiPaoFuTI-Regular");
+}
+@font-face {
+  font-family: "课件乐米厚黑体";
+  src: local("乐米厚黑体"), local("LemiHouHeiTi"), local("LemiHouHeiTi-Regular");
+}
+@font-face {
+  font-family: "课件小红奇趣体";
+  src: local("小红奇趣体"), local("XiaoHongQiQvTi"), local("XiaoHongQiQvTi-Regular");
+}
 .cp-editable-workspace {
   container-type: inline-size;
   min-width: 0;
@@ -32,7 +54,11 @@
 .cp-editable-main { display: grid; grid-template-columns: minmax(132px, 15%) minmax(0, 1fr) minmax(200px, 19%); gap: 16px; align-items: start; padding: 16px; }
 .cp-editable-preview { min-width: 0; }
 .cp-editable-preview:last-child { grid-column: 2 / -1; }
-.cp-editable-preview:last-child .cp-editable-slide { margin-top: 0; }
+.cp-editable-preview:last-child .cp-editable-viewport { margin-top: 0; }
+.cp-editable-viewport { margin-top: 12px; overflow: auto; }
+.cp-editable-viewport[data-zoomed="true"] { max-height: min(70vh, 720px); }
+.cp-editable-zoom { display: flex; gap: 4px; margin-top: 6px; justify-content: flex-end; }
+.cp-editable-workspace .cp-editable-zoom button { padding: 4px 8px; }
 .cp-editable-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .cp-editable-workspace .cp-editable-tools label { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; }
 .cp-editable-workspace button {
@@ -68,7 +94,6 @@
   aspect-ratio: 16 / 9;
   overflow: hidden;
   position: relative;
-  margin-top: 12px;
   background: #f1f4f8;
   box-shadow: inset 0 0 0 1px #dce3ed;
   isolation: isolate;

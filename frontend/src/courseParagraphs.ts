@@ -1,7 +1,7 @@
-import { courseTextBox } from './courseFonts';
+import { courseTextBox, defaultCourseLineHeight } from './courseFonts';
 import type { TextLayer } from './editable-pptx-export';
 
-export function courseParagraphs(texts:TextLayer[],title:string) {
+export function courseParagraphs(texts:TextLayer[],title:string,forLayout=false) {
   const remaining=texts.map((text,index)=>({text,index}))
     .filter(({text})=>Array.from(text.text.trim()).length>=5&&!/[\r\n]/.test(text.text)&&
       Math.abs(text.rotation??0)<=3&&!text.curve&&courseTextBox(text,title).align==='left')
@@ -15,8 +15,13 @@ export function courseParagraphs(texts:TextLayer[],title:string) {
       const next=remaining.findIndex(({text})=>{
         const height=Math.max(previous.h,text.h);
         const gap=text.y-previous.y;
-        return gap>=height*.72&&gap<=height*2.15&&Math.min(previous.h,text.h)>=height*.8&&
-          Math.abs(text.x-first.text.x)<=Math.min(.015,first.text.h*.25);
+        const leftOffset=Math.abs(text.x-first.text.x);
+        const centerOffset=Math.abs(text.x+text.w/2-first.text.x-first.text.w/2);
+        const aligned=forLayout
+          ?leftOffset<=.045||centerOffset<=.025
+          :leftOffset<=Math.min(.015,first.text.h*.25);
+        return gap>=height*(forLayout ? .55 : .72)&&gap<=height*2.15&&
+          Math.min(previous.h,text.h)>=height*.8&&aligned;
       });
       if (next<0) break;
       const [member]=remaining.splice(next,1);
@@ -26,6 +31,40 @@ export function courseParagraphs(texts:TextLayer[],title:string) {
     if (paragraph.length>1) paragraphs.push(paragraph);
   }
   return paragraphs;
+}
+
+export function alignParagraph(
+  texts:TextLayer[],paragraph:number[],measure:(text:TextLayer)=>{width:number;fontSize:number},
+) {
+  const lines=paragraph.flatMap(index=>{
+    const text=texts[index];
+    if (!text?.text.trim()||/[\r\n]/.test(text.text)) return [];
+    const {width,fontSize}=measure(text);
+    return [{index,text,width,inkHeight:fontSize*defaultCourseLineHeight/540,center:text.x+width/2}];
+  }).sort((a,b)=>a.text.y+a.text.h/2-b.text.y-b.text.h/2);
+  if (lines.length<2) return texts;
+  const lefts=lines.map(line=>line.text.x).sort((a,b)=>a-b);
+  const centers=lines.map(line=>line.center).sort((a,b)=>a-b);
+  const spread=(values:number[])=>values[values.length-1]-values[0];
+  const median=(values:number[])=>(values[Math.floor((values.length-1)/2)]+values[Math.ceil((values.length-1)/2)])/2;
+  const centered=spread(centers)+.002<spread(lefts);
+  const widest=Math.max(...lines.map(line=>line.width));
+  const inset=centered?widest/2:0;
+  const anchor=Math.max(inset,Math.min(1-widest+inset,median(centered?centers:lefts)));
+  const first=lines[0],last=lines[lines.length-1];
+  const top=first.text.y+(first.text.h-first.inkHeight)/2;
+  const bottom=last.text.y+(last.text.h+last.inkHeight)/2;
+  const ink=lines.reduce((sum,line)=>sum+line.inkHeight,0);
+  const gap=Math.max(0,(bottom-top-ink)/(lines.length-1));
+  let nextTop=Math.max(0,Math.min(top,1-ink-gap*(lines.length-1)));
+  const aligned=[...texts];
+  for (const {index,text,width,inkHeight} of lines) {
+    const x=anchor-(centered?width/2:0);
+    const y=Math.max(0,Math.min(1-text.h,nextTop+(inkHeight-text.h)/2));
+    aligned[index]={...text,x,y};
+    nextTop+=inkHeight+gap;
+  }
+  return aligned;
 }
 
 export function normalizeBodySizes(texts:TextLayer[],title:string) {

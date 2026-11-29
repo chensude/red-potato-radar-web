@@ -8,11 +8,20 @@ export const courseFonts = {
   ukai:{label:'文鼎 PL U楷',family:'AR PL UKai CN',preview:'课件文鼎楷体',bold:false,file:'ar-pl-ukai-cn.ttf',license:'ARPHICPL.TXT'},
   round:{label:'站酷庆科黄油体',family:'ZCOOL QingKe HuangYou',preview:'课件庆科黄油体',bold:false,file:'qingke-huangyou.ttf',license:'qingke-huangyou-OFL.txt'},
   fredoka:{label:'Fredoka 圆体',family:'Fredoka',preview:'课件圆润数字',bold:true,file:'fredoka-bold.ttf',license:'fredoka-OFL.txt'},
+  heiDigits:{label:'戏墨黑紧凑数字',family:'Radar Preview Xi Mo Hei Heavy Digits',preview:'课件戏墨黑数字',bold:false,file:'xi-mo-hei-heavy-digits.otf',license:'xi-mo-hei-OFL.txt'},
+  songDigits:{label:'戏墨宋紧凑数字',family:'Radar Preview Xi Mo Song Digits',preview:'课件戏墨宋数字',bold:false,file:'xi-mo-song-digits.otf',license:'xi-mo-song-OFL.txt'},
+  puff:{label:'乐米泡芙体',family:'LemiPaoFuTI',preview:'课件乐米泡芙体',bold:false,local:true},
+  lemiBold:{label:'乐米厚黑体',family:'LemiHouHeiTi',preview:'课件乐米厚黑体',bold:false,local:true},
+  quirky:{label:'小红奇趣体',family:'XiaoHongQiQvTi',preview:'课件小红奇趣体',bold:false,local:true},
 } as const;
 
 export type CourseFont = keyof typeof courseFonts;
 export const recommendedCourseFonts = ['hei','hunter','song','ukai','sans'] as const;
 export const otherCourseFonts = ['default','kai','round'] as const;
+export const localCourseFonts = ['puff','lemiBold','quirky'] as const;
+export const localCourseFontSource = 'https://font.leminet.cn/#/';
+export const compactCourseDigit = (font:CourseFont,char:string):CourseFont|undefined =>
+  /^\d$/.test(char)?({hei:'heiDigits',song:'songDigits'} as const)[font as 'hei'|'song']:undefined;
 
 function isHeading(layer:{text:string;size:number;y:number},title:string) {
   return layer.size >= 42 && layer.y < .42 ||
@@ -50,7 +59,10 @@ const weight = (font:CourseFont) => courseFonts[font].bold ? 700 : 400;
 export const defaultCourseLineHeight = 1.05;
 
 export function courseFontPairs(layer:CourseTextStyle,font:CourseFont):[CourseFont,string][] {
-  return courseDateStyle(layer)?[['fredoka',layer.text.slice(0,-1)],[font,layer.text.slice(-1)]]:[[font,layer.text]];
+  if (courseDateStyle(layer)) return [['fredoka',layer.text.slice(0,-1)],[font,layer.text.slice(-1)]];
+  const digitFont=compactCourseDigit(font,'0');
+  return digitFont&&/\d/.test(layer.text)?
+    [[font,layer.text.replace(/\d/g,'')],[digitFont,layer.text.replace(/\D/g,'')]]:[[font,layer.text]];
 }
 
 export function courseFontSamples(layers:Iterable<readonly [CourseFont,string]>) {
@@ -65,6 +77,11 @@ export function courseFontSamples(layers:Iterable<readonly [CourseFont,string]>)
 }
 
 const fontDescriptor = (value:string) => value.toLowerCase().replace(/["'\s]/g,'');
+const cssFont = (font:CourseFont) => `${weight(font)} 20px "${courseFonts[font].preview}"`;
+
+export function courseFontIsReady(font:CourseFont,sample:string) {
+  return font==='default'||document.fonts.check(cssFont(font),sample);
+}
 
 function resetFailedFontFaces(family:string) {
   const name=fontDescriptor(family);
@@ -87,7 +104,7 @@ function resetFailedFontFaces(family:string) {
 }
 
 export async function loadCourseFont(font:CourseFont,sample:string) {
-  const face=`${weight(font)} 20px "${courseFonts[font].preview}"`;
+  const face=cssFont(font);
   try {
     await document.fonts.load(face,sample);
   } catch {
@@ -95,7 +112,8 @@ export async function loadCourseFont(font:CourseFont,sample:string) {
       resetFailedFontFaces(courseFonts[font].preview);
       await document.fonts.load(face,sample);
     } catch {
-      throw new Error(`${courseFonts[font].label}加载失败`);
+      const entry=courseFonts[font];
+      throw new Error('local' in entry?`请先安装${entry.label}`:`${entry.label}加载失败`);
     }
   }
 }
@@ -105,8 +123,12 @@ export function courseTextWidth(text:string,size:number,font:CourseFont,letterSp
   canvas ??= document.createElement('canvas').getContext('2d');
   const chars=Array.from(text).length;
   if (!canvas) return chars*(size+letterSpacing);
-  canvas.font = `${weight(font)} ${size}px ${courseFontFamily(font)}`;
-  return canvas.measureText(text).width+chars*letterSpacing;
+  const segments=compactCourseDigit(font,'0')&&/\d/.test(text)?text.match(/\d+|\D+/g)!:[text];
+  return segments.reduce((width,segment)=>{
+    const face=compactCourseDigit(font,segment[0])??font;
+    canvas!.font=`${weight(face)} ${size}px ${courseFontFamily(face)}`;
+    return width+canvas!.measureText(segment).width;
+  },chars*letterSpacing);
 }
 
 export function canCurveText(text:string) {
