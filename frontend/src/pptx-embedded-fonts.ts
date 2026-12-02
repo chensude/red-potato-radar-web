@@ -68,26 +68,42 @@ function embeddedOpenType(buffer: ArrayBuffer) {
   return eot;
 }
 
+async function downloadFontResource(filename:string,label:string) {
+  const url='/course-fonts/'+filename;
+  for (let attempt=0;attempt<3;attempt++) {
+    try {
+      const response=await fetch(url,{signal:AbortSignal.timeout(120_000)});
+      if (!response.ok) continue;
+      // The response headers can arrive before a large font transfer fails.
+      const bytes=await response.arrayBuffer();
+      if (bytes.byteLength) return bytes;
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(`${label}下载未完成，请重新下载交付包。`);
+}
+
 export async function embedPptxFonts(zip: JSZip, used: readonly (readonly [CourseFont, string])[], deliveryPack?:JSZip) {
   const licensed = used.map(([font]) => courseFonts[font]).filter(font => 'file' in font);
   if (!licensed.length) return;
-  const fonts = await Promise.all(licensed.map(async font => {
+  const fonts:{family:string;bold:boolean;bytes:Uint8Array}[]=[];
+  // Avoid opening several full-size CJK font transfers at once.
+  for (const font of licensed) {
+    const original=await downloadFontResource(font.file,font.label);
+    let bytes:Uint8Array;
     try {
-      const url = '/course-fonts/' + font.file;
-      const response = await fetch(url).catch(() => fetch(url));
-      if (!response.ok) throw new Error();
-      const original=await response.arrayBuffer();
-      const bytes=embeddedOpenType(original);
-      if(deliveryPack)deliveryPack.file('字体/'+font.file,original,{compression:'DEFLATE'});
-      return {family: font.family, bold:font.bold, bytes};
-    } catch {
-      throw new Error(`无法嵌入${font.label}，请重试。`);
+      bytes=embeddedOpenType(original);
+    } catch (error) {
+      const reason=error instanceof Error&&error.message==='该字体的授权不支持嵌入可编辑课件'?
+        error.message:'字体文件格式有误';
+      throw new Error(`无法嵌入${font.label}。${reason}。`);
     }
-  }));
+    if (deliveryPack) deliveryPack.file('字体/'+font.file,original,{compression:'DEFLATE'});
+    fonts.push({family:font.family,bold:font.bold,bytes});
+  }
   if(deliveryPack)await Promise.all([...new Set(licensed.map(font=>font.license))].map(async filename=>{
-    const response=await fetch('/course-fonts/'+filename);
-    if(!response.ok)throw new Error('字体授权文件暂未下载，请重试。');
-    deliveryPack.file('字体/授权/'+filename,await response.arrayBuffer());
+    deliveryPack.file('字体/授权/'+filename,await downloadFontResource(filename,'字体授权文件'));
   }));
   const parse = async (path: string) => new DOMParser().parseFromString(await zip.file(path)!.async('string'), 'application/xml');
   const [deck, rels, types] = await Promise.all([
