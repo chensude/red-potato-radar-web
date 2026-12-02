@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Dispatch, PointerEvent, SetStateAction } from 'react';
-import { AlignLeft, ArrowDown, ArrowUp, Bold, Eraser, Minus, Play, Plus, Save, ScanLine, Undo2 } from 'lucide-react';
+import { AlignLeft, ArrowDown, ArrowUp, Bold, Eraser, Minus, Play, Plus, Save, ScanLine, Trash2, Undo2 } from 'lucide-react';
 import { api, ApiError } from './api';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
@@ -10,7 +10,7 @@ import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, co
   localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { alignParagraph, courseParagraphs, normalizeBodySizes } from './courseParagraphs';
-import { mergeCourseText } from './merge-course-text';
+import { mergeCourseText, replaceCourseText } from './course-text-layers';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
 import CourseThumbnail from './CourseThumbnail';
@@ -603,6 +603,14 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
     setSelected(`text-${Math.min(...mergeIndices)}`);
     setMultiMode(false);
   }
+  function deleteSelectedText() {
+    if (!selectedTextIndices.length) return;
+    appliedFonts.current.clear();
+    editGroup.current=undefined;
+    update(current=>replaceCourseText(current,selectedTextIndices));
+    setSelected(undefined);
+    setMultiMode(false);
+  }
   function animate(id:LayerId,target:string) {
     update(current=>{
       const animations=current.animations.map(step=>({...step,layers:step.layers.filter(layer=>layer!==id)}));
@@ -734,14 +742,19 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       {draft&&<aside className="cp-editable-layers">
         <div className="cp-editable-layer-heading">
           <h3>本页图层 {multiText&&<small>已选 {selectedTexts.length} 项</small>}</h3>
-          {texts.length>1&&<button type="button" aria-pressed={multiMode} disabled={!!busy||showOriginal||play!==undefined}
-            title="也可按 Ctrl 或 Shift 点击文字多选" onClick={()=>{
-              if (multiMode) setSelected(selected);
-              else setMode(undefined);
-              setMultiMode(!multiMode);
-            }}>多选</button>}
+          <div className="cp-editable-tools">
+            {selectedTextIndices.length>0&&!showOriginal&&play===undefined&&
+              <button type="button" aria-label="删除所选文字图层" title="删除所选文字图层" disabled={processing}
+                onClick={deleteSelectedText}><Trash2 size={14}/>删除</button>}
+            {texts.length>1&&<button type="button" aria-pressed={multiMode} disabled={!!busy||showOriginal||play!==undefined}
+              title="也可按 Ctrl 或 Shift 点击文字多选" onClick={()=>{
+                if (multiMode) setSelected(selected);
+                else setMode(undefined);
+                setMultiMode(!multiMode);
+              }}>多选</button>}
+          </div>
         </div>
-        {!texts.length&&!subjects.length&&<p>未识别到文字</p>}
+        {!texts.length&&!subjects.length&&<p>本页暂无图层</p>}
         <div className="cp-editable-layer-list">
           {[...texts.map((_,i)=>`text-${i}` as const),...subjects.map((_,i)=>`subject-${i}` as const)].map(id=>{
             const order=stepFor(id);

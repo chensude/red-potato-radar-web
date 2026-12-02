@@ -74,23 +74,26 @@ export function mergeCourseText(page:EditablePage,indices:number[],title:string,
     merged.w=Math.min(1-merged.x,Math.max(width,...ordered.map(item=>item.x+item.w-merged.x)));
   }
 
-  const removed=new Set(members),keep=Math.min(...members),remap=new Map<number,number>();
+  const selectedIds=members.map((index):LayerId=>`text-${index}`);
+  const entrance=Math.min(...selectedIds.map(id=>page.animations.findIndex(step=>step.layers.includes(id))));
+  return replaceCourseText(page,members,{text:merged,index:Math.min(...members),entrance});
+}
+
+export function replaceCourseText(page:EditablePage,indices:number[],replacement?:{text:TextLayer;index:number;entrance:number}) {
+  const removed=new Set(indices),remap=new Map<number,number>();
   let nextIndex=0;
   const texts=page.texts.flatMap((item,index)=>{
-    if (removed.has(index)&&index!==keep) return [];
+    if (removed.has(index)&&index!==replacement?.index) return [];
     remap.set(index,nextIndex++);
-    return [index===keep?merged:item];
+    return [replacement&&index===replacement.index?replacement.text:item];
   });
-  const selectedIds=members.map((index):LayerId=>`text-${index}`);
-  const entrances=[...selectedIds].map(id=>page.animations.findIndex(step=>step.layers.includes(id)));
-  const entrance=Math.min(...entrances);
   const animations=page.animations.map((step,i)=>{
     const layers:LayerId[]=step.layers.flatMap((id):LayerId[]=>{
       if (id.startsWith('subject-')) return [id];
       const old=Number(id.slice(5)),next=remap.get(old);
       return next===undefined||removed.has(old)?[]:[`text-${next}`];
     });
-    if (i===entrance) layers.push(`text-${keep}`);
+    if (replacement&&i===replacement.entrance) layers.push(`text-${remap.get(replacement.index)!}`);
     return {...step,layers};
   }).filter(step=>step.layers.length);
   const textGroups=page.textGroups?.map(group=>group.flatMap(index=>{
