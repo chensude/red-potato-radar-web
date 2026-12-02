@@ -19,7 +19,7 @@ export type EraserSize = 'fine'|'normal'|'wide';
 export type EraserStroke = EraserPath|{points:EraserPath;size:EraserSize};
 export type TextLayer = Rect & {text:string;color:string;size:number;colors?:string[];font?:CourseFont;
   bold?:boolean;boldChars?:Array<boolean|null>;
-  rotation?:number;curve?:number;letterSpacing?:number;lineHeight?:number};
+  rotation?:number;curve?:number;letterSpacing?:number;lineHeight?:number;align?:'left'|'center'};
 export type SubjectLayer = Rect & {image:string};
 export type LayerId = `text-${number}` | `subject-${number}`;
 export type PreparedPage = {background:string;texts:TextLayer[];subjects:SubjectLayer[]};
@@ -190,14 +190,14 @@ export async function exportEditablePptx(
       const runs=date||layer.colors?.length||layer.boldChars?.length||chars.some(char=>compactCourseDigit(fontKey,char))?chars.map((char,index)=>{
         const digit=!!date&&index<chars.length-1;
         const face=digit?'fredoka':compactCourseDigit(fontKey,char)??fontKey;
-        return {text:char,options:{color:layer.colors?.[index]||layer.color,
+        return {text:char==='\n'?'':char,options:{breakLine:char==='\n',color:layer.colors?.[index]||layer.color,
           fontFace:courseFonts[face].family,
           bold:courseTextBold(layer,face,index),
           fontSize:date&&!digit?size*date.unitScale:size,
         }};
       }):layer.text;
       slide.addText(runs, {
-        ...place(textBox),margin:0,fontFace:font.family,fontSize:size,bold:courseTextBold(layer,fontKey),
+        ...place(textBox),margin:0,fontFace:font.family,fontSize:size,bold:typeof runs==='string'&&courseTextBold(layer,fontKey),
         align:textBox.align,valign:'middle',rotate:(rotation+360)%360,
         charSpacing:layer.letterSpacing,lineSpacing:layer.text.includes('\n')?size*(layer.lineHeight??defaultCourseLineHeight):undefined,
         color:layer.color,lang:'zh-CN',objectName:name,wrap:false,

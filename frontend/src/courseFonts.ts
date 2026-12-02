@@ -48,7 +48,8 @@ export function resolveCourseFont(layer:{font?:CourseFont;text:string;size:numbe
   return Array.from(layer.text.trim()).length>=11 ? 'hunter' : 'hei';
 }
 
-export function courseTextBox<T extends CourseTextStyle&{x:number;y:number;w:number;h:number}>(layer:T,title:string) {
+export function courseTextBox<T extends CourseTextStyle&{x:number;y:number;w:number;h:number;align?:'left'|'center'}>(layer:T,title:string) {
+  if (layer.align) return {...layer,align:layer.align};
   if (!isHeading(layer,title)&&!courseDateStyle({...layer,font:undefined})) return {...layer,align:'left' as const};
   // OCR adds width only on the right. Center the heading within the
   // inferred original text span, rather than inside that padded hit area.

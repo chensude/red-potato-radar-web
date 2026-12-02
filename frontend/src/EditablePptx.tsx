@@ -10,6 +10,7 @@ import { canCurveText, compactCourseDigit, courseDateStyle, courseFontFamily, co
   localCourseFontSource, localCourseFonts, otherCourseFonts, recommendedCourseFonts, resolveCourseFont } from './courseFonts';
 import type { CourseFont } from './courseFonts';
 import { alignParagraph, courseParagraphs, normalizeBodySizes } from './courseParagraphs';
+import { mergeCourseText } from './merge-course-text';
 import { addSubjectAnimation, classroomSteps } from './classroom-animation';
 import { entranceEffects } from './course-effects';
 import CourseThumbnail from './CourseThumbnail';
@@ -111,6 +112,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
   const selectedTextIndices=selectedLayers.filter(id=>id.startsWith('text-')).map(layerIndex);
   const selectedTexts=selectedTextIndices.map(i=>texts[i]).filter(Boolean);
   const multiText=selectedTexts.length>1;
+  const mergeIndices=selectedTextIndices.filter(i=>texts[i]?.text.trim());
   const setSelected=useCallback((id?:LayerId)=>{
     setSelectedLayers(id?[id]:[]);
     setSelectedCharacters(undefined);
@@ -239,12 +241,15 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       if (!history||!previous||current?.imageId!==page?.image_id) return items;
       return {...items,[index]:{...previous,undo:history.slice(0,-1)}};
     });
-    if (selected?.startsWith('subject-')) setSelected(undefined);
+    if (selected?.startsWith('subject-')||draft?.undo?.at(-1)?.texts.length!==texts.length) {
+      appliedFonts.current.clear();
+      setSelected(undefined);
+    }
     editGroup.current=undefined;
     setMode(undefined);
     setSuggestions([]);
     setError('');
-  },[canUndo,selected,index,page?.image_id,setDrafts,setSelected]);
+  },[canUndo,selected,index,page?.image_id,setDrafts,setSelected,draft?.undo,texts.length]);
 
   useEffect(()=>{
     function onKeyDown(event:KeyboardEvent) {
@@ -590,6 +595,14 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
       return {...current,texts:arranged,textGroups:current.textGroups??textGroups};
     });
   }
+  function mergeSelectedText() {
+    if (mergeIndices.length<2) return;
+    appliedFonts.current.clear();
+    editGroup.current=undefined;
+    update(current=>mergeCourseText(current,mergeIndices,page.title,project.style));
+    setSelected(`text-${Math.min(...mergeIndices)}`);
+    setMultiMode(false);
+  }
   function animate(id:LayerId,target:string) {
     update(current=>{
       const animations=current.animations.map(step=>({...step,layers:step.layers.filter(layer=>layer!==id)}));
@@ -759,7 +772,7 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               setFontRetry(value=>value+1);
             }}>重试字体</button>
           </div>}
-          {currentText?<>{!multiText&&<label>文字<textarea key={`${index}-${selected}`} aria-label="文字" value={currentText.text} maxLength={300} rows={2}
+          {currentText?<>{!multiText&&<label>文字<textarea key={`${index}-${selected}`} aria-label="文字" value={currentText.text} maxLength={currentText.align?undefined:300} rows={2}
             onSelect={event=>{
               const {value,selectionStart,selectionEnd}=event.currentTarget;
               setSelectedCharacters(selectionStart===selectionEnd?undefined:{
@@ -780,7 +793,8 @@ export default function EditablePptx({project,disabled,index,onPageChange,drafts
               <button type="button" aria-pressed={mixedBold?'mixed':allBold}
                 title={characterRange?'加粗选中的文字':'加粗文字图层'} onClick={toggleBold}><Bold size={15}/>加粗</button>
             </div>
-            {(layoutParagraph||canUnifySize)&&<div className="cp-editable-tools">
+            {(layoutParagraph||canUnifySize||mergeIndices.length>1)&&<div className="cp-editable-tools">
+              {mergeIndices.length>1&&<button type="button" disabled={processing} onClick={mergeSelectedText}>合并文字图层</button>}
               {layoutParagraph&&<button type="button" disabled={processing} onClick={()=>tidyText([layoutParagraph],false)}>对齐并均分</button>}
               {paragraph&&paragraphSize!==undefined&&canUnifySize&&<button type="button" onClick={()=>update(current=>({...current,
                 texts:current.texts.map((text,i)=>paragraph.includes(i)?{...text,size:paragraphSize}:text),
