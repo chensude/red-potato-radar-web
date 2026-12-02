@@ -157,6 +157,13 @@ def _decoded_image(image):
     return source
 
 
+def read_page_text(image):
+    """Read words from a flattened page without changing its image."""
+    with _processing_slot(False):
+        rows, _ = _recognize(_decoded_image(image))
+        return '\n'.join(row[1].strip() for row in (rows or []) if row[1].strip())
+
+
 def _coordinates(box, width, height):
     if not isinstance(box, dict):
         raise ValueError('主体选区无效')

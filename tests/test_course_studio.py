@@ -362,6 +362,44 @@ class CourseTests(unittest.TestCase):
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[0]})
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['data']))) as z:
             self.assertIn('01/01.png',z.namelist());self.assertIn('一年级',z.read('01/笔记.txt').decode())
+    def test_uploaded_note_pdf_uses_its_pages_and_can_export(self):
+        pdf=io.BytesIO()
+        Image.new('RGB',(320,180),'red').save(pdf,'PDF',save_all=True,
+                                             append_images=[Image.new('RGB',(320,180),'blue')])
+        raw=pdf.getvalue()
+        path='/api/production/import-note-pdf'
+        env={'CONTENT_TYPE':'application/pdf','CONTENT_LENGTH':str(len(raw)),'wsgi.input':io.BytesIO(raw)}
+        with self.assertRaises(PublishError):
+            route(self.s,{'role':'viewer'},'POST',path,{'name':'守株待兔.pdf'},{},env)
+        with patch('radar.course_editable.read_page_text',side_effect=['The farmer waits.','The crops die.']):
+            status,p,_=route(self.s,{'role':'admin'},'POST',path,{'name':'守株待兔.pdf'},{},env)
+        self.assertEqual(status,201)
+        self.assertEqual(p['brief']['title'],'守株待兔')
+        self.assertEqual([page['body'] for page in p['pages']],['The farmer waits.','The crops die.'])
+        for page,channel in zip(p['pages'],(0,2)):
+            image=Image.open(io.BytesIO(self.s.asset(page['image_id'],p['id'])['data']))
+            self.assertEqual(image.size,(1600,900))
+            self.assertGreater(image.getpixel((300,300))[channel],230)
+        self.assertTrue(any(item.get('note_pdf_source')=='守株待兔.pdf' for item in self.s.listing()['projects']))
+        p=self.s.save({'id':p['id'],'version':p['version'],'keywords':'守株待兔英语'})
+        with patch.object(self.s,'launch'):
+            p=self.s.start({'id':p['id'],'version':p['version'],'kind':'notes','format':2})
+        original=Client.analyze
+        def verify_model(client,system,user):
+            context=json.loads(user)
+            self.assertEqual(context['actual_deliverables'],['PDF课件（2页）'])
+            self.assertEqual(context['pages'][1]['body'],'The crops die.')
+            return original(client,system,user)
+        with patch.object(Client,'analyze',verify_model): self.s.run(p['job']['id'])
+        p=self.s.get(p['id'])
+        self.assertEqual(p['job']['status'],'done',p['job']['message'])
+        self.assertEqual(len(p['notes']),5)
+        result=self.s.export({'id':p['id'],'version':p['version'],'kind':'notes','indexes':[1]},binary=True)
+        with zipfile.ZipFile(io.BytesIO(result['data'])) as bundle:
+            self.assertIn('02/笔记.txt',bundle.namelist())
+            self.assertEqual(bundle.read('02/01.png'),self.s.asset(p['pages'][0]['image_id'],p['id'])['data'])
+            self.assertIn('02/02.png',bundle.namelist())
+
     def test_saved_note_pages_feed_five_notes_and_first_export_image(self):
         self.finished()
         def upload(number,color,digest,text):
@@ -375,7 +413,7 @@ class CourseTests(unittest.TestCase):
         original=Client.analyze
         def verify_model(client,system,user):
             context=json.loads(user)
-            self.assertIn('使用建议',system)
+            self.assertIn('只有这套课件才有的细节',system)
             self.assertEqual([page['final_text'] for page in context['pages']],['封面定稿','内页定稿'])
             return original(client,system,user)
         with patch.object(Client,'analyze',verify_model): self.s.run(started['job']['id'])

@@ -142,6 +142,9 @@ class Application:
                 expected = (env.get("wsgi.url_scheme", "http"), env.get("HTTP_HOST", ""))
                 actual = urlparse(origin)
                 if (actual.scheme, actual.netloc) != expected and origin != self.public_origin: raise HTTPError(403, "拒绝跨站请求")
+            if path == '/api/production/import-note-pdf':
+                course_studio_user, _ = self.auth(env, write=True)
+                return course_studio.route(self.production, course_studio_user, method, path, q, body, env)
             body = self.json_body(env)
         if method == "GET" and path == "/api/bootstrap":
             return 200, {"setup_required": not bool(self.db.rows("SELECT id FROM users LIMIT 1")), "name": "小红书工作台"}, []

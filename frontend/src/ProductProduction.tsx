@@ -214,7 +214,8 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   async function reference(file:File){try{const data=await fileData(file);let current=p;if(s.dirty)current=await save();if(current)await s.action('reference',{id:current.id,version:current.version,data,name:file.name});}catch(e){s.setError((e as Error).message);}}
   function editPage(index:number,key:string,value:string){if(p)s.edit(clearWrittenOutputs({...p,outline_confirmed:tab===0?false:p.outline_confirmed,pages:p.pages.map((page,i)=>i===index?{...page,[key]:value,image_id:undefined}:page)}));}
   const normalizedQuery=query.trim().toLowerCase();
-  const filteredProjects=s.projects.filter(item=>[item.brief.title,item.brief.audience,item.brief.grade,item.brief.subject,item.brief.scenario].join(' ').toLowerCase().includes(normalizedQuery));
+  const productionProjects=s.projects.filter(item=>!item.note_pdf_source);
+  const filteredProjects=productionProjects.filter(item=>[item.brief.title,item.brief.audience,item.brief.grade,item.brief.subject,item.brief.scenario].join(' ').toLowerCase().includes(normalizedQuery));
   const pageCount=Math.max(1,Math.ceil(filteredProjects.length/PAGE_SIZE)),safePage=Math.min(listPage,pageCount),visibleProjects=filteredProjects.slice((safePage-1)*PAGE_SIZE,safePage*PAGE_SIZE);
   if(s.loading)return <section className="course-studio"><p>正在打开制作工作室…</p></section>;
   if(!p)return <section className="course-studio">
@@ -231,8 +232,8 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
       </div>
     </section>}
     {s.error&&<p role="alert" className="cp-error">{s.error}</p>}
-    {!s.projects.length&&<div className="cp-welcome"><div><span>从一套真正能交付的课件开始</span><h2>把选品方向，做成你的商品。</h2><p>页纲 → 定风格 → 逐页制作 → 商品交付包</p></div><img src="/starter-covers/parent-meeting.webp" alt="家长会课件场景参考"/></div>}
-    {!!s.projects.length&&<><div className="cp-library-toolbar"><h2 className="cp-section-title">我的商品 <small>{filteredProjects.length}/{s.projects.length} 个</small></h2><label className="cp-library-search"><Search size={16}/><input aria-label="搜索商品" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索标题、年级或品类"/></label></div><div className="cp-project-grid">{visibleProjects.map((item,index)=>{
+    {!productionProjects.length&&<div className="cp-welcome"><div><span>从一套真正能交付的课件开始</span><h2>把选品方向，做成你的商品。</h2><p>页纲 → 定风格 → 逐页制作 → 商品交付包</p></div><img src="/starter-covers/parent-meeting.webp" alt="家长会课件场景参考"/></div>}
+    {!!productionProjects.length&&<><div className="cp-library-toolbar"><h2 className="cp-section-title">我的商品 <small>{filteredProjects.length}/{productionProjects.length} 个</small></h2><label className="cp-library-search"><Search size={16}/><input aria-label="搜索商品" value={query} onChange={event=>setQuery(event.target.value)} placeholder="搜索标题、年级或品类"/></label></div><div className="cp-project-grid">{visibleProjects.map((item,index)=>{
       const ready=stage(item)===3,title=item.brief.title||'未命名商品',blocked=!!item.job&&['queued','running','paused','unknown'].includes(item.job.status);
       const cover=item.pages.find(x=>x.image_id)?.image_id||item.master_id;
       return <article className="cp-project-card" key={item.id}>

@@ -65,6 +65,7 @@ export async function fetchDownload(path:string,body:object,options:TransferOpti
 function cancelledError() { const error = new Error('请求已取消'); error.name = 'AbortError'; return error; }
 
 export async function api<T>(path: string, body?: object, options: ApiOptions = {}): Promise<T> {
+  const upload = body instanceof Blob ? body : undefined;
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? (body ? 60_000 : 30_000);
   let timedOut = false;
@@ -74,8 +75,8 @@ export async function api<T>(path: string, body?: object, options: ApiOptions = 
   const timeout = timeoutMs > 0 ? window.setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs) : undefined;
   try {
     const r = await fetch('/api' + path, { method: body ? 'POST' : 'GET', credentials: 'same-origin', signal: controller.signal,
-      headers: body ? { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf } : undefined,
-      body: body ? JSON.stringify(body) : undefined });
+      headers: body ? { 'Content-Type': upload?.type || 'application/json', 'X-CSRF-Token': csrf } : undefined,
+      body: upload ?? (body ? JSON.stringify(body) : undefined) });
     let value: unknown;
     try { value = await r.json(); }
     catch (error) {

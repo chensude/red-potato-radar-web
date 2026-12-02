@@ -5,7 +5,7 @@ import CourseJobBar from './CourseJobBar';
 import { api, isAbortError } from './api';
 import { Modal } from './components';
 import { downloadPack, fileData, imageUrl, useCourse, working } from './courseStudio';
-import type { CourseProps, CourseScene } from './courseStudio';
+import type { CourseProject, CourseProps, CourseScene } from './courseStudio';
 import { confirmAction } from './ConfirmDialog';
 import { usePublishingGuard } from './usePublishingGuard';
 import { canExportNote, MAX_NOTE_PAGES, noteMedia, noteMediaNeedsRefresh, noteModes, notePageImage, notePageMatches, selectedNotePages, toggleNotePage } from './productNoteHelpers';
@@ -14,6 +14,7 @@ import './product-note-editor.css';
 
 const LIBRARY_PAGE_SIZE=9;
 const PAGE_PICKER_SIZE=9;
+const MAX_PDF_BYTES=20*1024*1024;
 
 function AssetImage({id,alt,thumbnailWidth,loading='lazy',fetchPriority='auto',imageRef,onClick,width,height}:{
   id:string;alt:string;thumbnailWidth?:320|480;loading?:ImgHTMLAttributes<HTMLImageElement>['loading'];fetchPriority?:ImgHTMLAttributes<HTMLImageElement>['fetchPriority'];imageRef?:Ref<HTMLImageElement>;onClick?:MouseEventHandler<HTMLImageElement>;width?:number;height?:number;
@@ -40,11 +41,14 @@ export default function ProductNotes(props:CourseProps){
   const [coverDraft,setCoverDraft]=useState<{reference_id:string;prompt:string}>();
   const [aiOpen,setAiOpen]=useState(false),[aiMode,setAiMode]=useState<'classroom'|'laptop'>('classroom'),[aiPrompt,setAiPrompt]=useState(''),[aiAccepted,setAiAccepted]=useState(false);
   const [libraryQuery,setLibraryQuery]=useState(''),[libraryPage,setLibraryPage]=useState(1);
+  const [importing,setImporting]=useState(false),[deletingPdf,setDeletingPdf]=useState('');
+  const pdfInput=useRef<HTMLInputElement>(null);
   const imageRef=useRef<HTMLImageElement>(null),backgroundSeen=useRef('');
   const locked=syncing||s.busy||working(p)||!!p?.job&&['paused','unknown'].includes(p.job.status)||!props.admin;
   const note=p?.notes[noteIndex],currentMedia=p&&note?noteMedia(p,note):null;
   const firstPage=p?.pages[0]?.number;
   usePublishingGuard(imageDirty,s.busy||syncing,'配图调整还未应用，确定离开？');
+  const importGuard=usePublishingGuard(false,importing,'');
 
   useEffect(()=>{setNoteIndex(0);setGenerationOpen(false);setAiOpen(false);setPickerOpen(false);setScenePicker(false);setCalibrationOpen(false);},[p?.id]);
   useEffect(()=>setLibraryPage(1),[libraryQuery,s.projects.length]);
@@ -76,12 +80,35 @@ export default function ProductNotes(props:CourseProps){
   },[note?.background?.asset_id]);
 
   async function save(keywords=p?.keywords){if(!p)return null;return s.action('save',{keywords,...(p.notes.length?{notes:p.notes}:{})});}
+  async function importPdf(file:File){
+    if(importing||!props.admin)return;
+    if(!/\.pdf$/i.test(file.name)||!file.size){s.setError('请选择有效的 PDF 文件');return;}
+    if(file.size>MAX_PDF_BYTES){s.setError('PDF 最大20MB');return;}
+    setImporting(true);s.setError('');
+    try{
+      const imported=await api<CourseProject>('/production/import-note-pdf?name='+encodeURIComponent(file.name),
+        new Blob([file],{type:'application/pdf'}),{timeoutMs:180_000});
+      importGuard.release();
+      props.onSelect(imported.id);
+    }catch(error){
+      s.setError((error as Error).message);
+    }finally{setImporting(false);}
+  }
+  async function deletePdf(item:CourseProject){
+    if(deletingPdf||!await confirmAction('这份导入课件及其笔记将一起删除。',{title:'删除导入的 PDF 项目？',confirmLabel:'删除',tone:'danger'}))return;
+    setDeletingPdf(item.id);s.setError('');
+    try{
+      await api('/production/delete-project',{id:item.id,version:item.version});
+      s.setProjects(projects=>projects.filter(project=>project.id!==item.id));
+    }catch(error){s.setError((error as Error).message);}
+    finally{setDeletingPdf('');}
+  }
   async function withFinishedPages(project:NonNullable<typeof p>,action:(project:NonNullable<typeof p>)=>Promise<void>,numbers?:number[]){
     if(syncingRef.current)return;
     syncingRef.current=true;setSyncing(true);s.setError('');
     try{
       let current=project;
-      if(props.draftScope){
+      if(props.draftScope&&!project.note_pdf_source){
         const {finishedNotePages}=await import('./finished-note-pages');
         const updates=await finishedNotePages(current,props.draftScope,numbers);
         for(const page of updates){
@@ -189,7 +216,7 @@ export default function ProductNotes(props:CourseProps){
     setCorners(previous=>Array.from({length:4},(_,i)=>[0,1].map(j=>i===index&&j===axis?normalized:previous[i]?.[j]??defaults[i][j])));setImageDirty(true);
   }
 
-  const normalizedQuery=libraryQuery.trim().toLowerCase(),noteProjects=s.projects.filter(item=>(item.note_count||0)>0);
+  const normalizedQuery=libraryQuery.trim().toLowerCase(),noteProjects=s.projects.filter(item=>item.note_pdf_source||(item.note_count||0)>0);
   const filteredProjects=noteProjects.filter(item=>[item.brief.title,item.brief.grade,item.brief.subject,...(item.note_titles||[])].join(' ').toLowerCase().includes(normalizedQuery));
   const libraryPageCount=Math.max(1,Math.ceil(filteredProjects.length/LIBRARY_PAGE_SIZE)),safeLibraryPage=Math.min(libraryPage,libraryPageCount),visibleProjects=filteredProjects.slice((safeLibraryPage-1)*LIBRARY_PAGE_SIZE,safeLibraryPage*LIBRARY_PAGE_SIZE);
   const availablePages=p?.pages.filter(page=>page.image_id)||[],filteredPages=availablePages.filter(page=>notePageMatches(page,pickerQuery));
@@ -199,7 +226,7 @@ export default function ProductNotes(props:CourseProps){
   const canCompose=selected.length>0&&selected.length<=MAX_NOTE_PAGES&&(!isBackgroundMode||!!activeBackgroundId&&corners.length===4)&&(!['classroom','laptop'].includes(mode)||selectedScene?.mode===mode);
   const generationIssues=p?[
     ...(!p.brief.title.trim()?['商品名称']:[]),
-    ...(!p.brief.audience?.trim()?['使用人群']:[]),
+    ...(!p.note_pdf_source&&!p.brief.audience?.trim()?['使用人群']:[]),
     ...(!p.outline_confirmed||!p.pages.length?['已确认的页纲']:[]),
     ...(!availablePages.length?['至少一张已制作的商品页面']:[]),
     ...(availablePages.length&&!p.pages[0]?.image_id?['已制作的课件第1页']:[]),
@@ -207,17 +234,27 @@ export default function ProductNotes(props:CourseProps){
   const generationReady=!!p&&!generationIssues.length;
   if(s.loading)return <section className="course-studio"><p>正在打开商品笔记…</p></section>;
   if(!p)return <section className="course-studio">
-    <div className="cp-page-title"><h1>商品笔记</h1></div>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}
+    <div className="cp-page-title"><h1>商品笔记</h1>
+      {props.admin&&<div className="cp-actions">
+        <input ref={pdfInput} type="file" accept="application/pdf,.pdf" hidden onChange={e=>{
+          const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPdf(file);
+        }}/>
+        <button className="cp-primary" disabled={importing||!!deletingPdf} title="最多30页、20MB"
+          onClick={()=>pdfInput.current?.click()}><Upload size={16}/>{importing?'正在读取 PDF…':'上传 PDF'}</button>
+      </div>}
+    </div>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}
     {!!noteProjects.length&&<div className="cp-library-toolbar"><h2 className="cp-section-title">笔记商品 <small>{filteredProjects.length}/{noteProjects.length} 个</small></h2><label className="cp-library-search"><Search size={16}/><input aria-label="搜索商品笔记" value={libraryQuery} onChange={event=>setLibraryQuery(event.target.value)} placeholder="搜索商品或笔记标题"/></label></div>}
     <div className="cp-project-grid">{visibleProjects.map((item,index)=>{const cover=item.pages.find(x=>x.image_id)?.image_id||item.master_id;return <article key={item.id} className="cp-project-card cp-note-library-card"><button className="cp-project-main" onClick={()=>props.onSelect(item.id)}>
-      {cover&&<AssetImage id={cover} thumbnailWidth={480} alt={item.brief.title} loading={index<3?'eager':'lazy'} fetchPriority={index===0?'high':'auto'} width={480} height={270}/>}<span className="cp-project-copy"><small>关联商品</small><strong>{item.brief.title}</strong><span>{item.note_count} 篇笔记 · 查看</span></span>
-    </button></article>;})}</div>
-    {!noteProjects.length?<div className="cp-panel cp-empty"><ImagePlus size={36}/><h3>还没有商品笔记</h3><p>请从“制作商品”的商品卡创建。</p></div>:!filteredProjects.length?<div className="cp-panel cp-empty"><Search size={34}/><h3>没有找到相关笔记</h3><p>可以搜索商品名称或具体笔记标题。</p></div>:null}
+      {cover&&<AssetImage id={cover} thumbnailWidth={480} alt={item.brief.title} loading={index<3?'eager':'lazy'} fetchPriority={index===0?'high':'auto'} width={480} height={270}/>}<span className="cp-project-copy"><small>{item.note_pdf_source?'上传的 PDF':'关联商品'}</small><strong>{item.brief.title}</strong><span>{item.note_count?`${item.note_count} 篇笔记 · 查看`:'待生成笔记'}</span></span>
+    </button>{item.note_pdf_source&&props.admin&&<div className="cp-project-actions"><button className="cp-danger-icon"
+      aria-label={`删除导入的 ${item.brief.title}`} disabled={importing||!!deletingPdf||['queued','running','paused','unknown'].includes(item.job?.status||'')}
+      onClick={()=>void deletePdf(item)}><Trash2 size={15}/></button></div>}</article>;})}</div>
+    {!noteProjects.length?<div className="cp-panel cp-empty"><ImagePlus size={36}/><h3>还没有商品笔记</h3><p>上传 PDF 或从「制作商品」的商品卡创建。</p></div>:!filteredProjects.length?<div className="cp-panel cp-empty"><Search size={34}/><h3>没有找到相关笔记</h3><p>可以搜索商品名称或具体笔记标题。</p></div>:null}
     {libraryPageCount>1&&<nav className="cp-pagination" aria-label="商品笔记列表分页"><button disabled={safeLibraryPage===1} onClick={()=>setLibraryPage(page=>Math.max(1,page-1))}>上一页</button><span>第 {safeLibraryPage} / {libraryPageCount} 页</span><button disabled={safeLibraryPage===libraryPageCount} onClick={()=>setLibraryPage(page=>Math.min(libraryPageCount,page+1))}>下一页</button></nav>}
   </section>;
   return <section className="course-studio pn-studio">
-    <div className="cp-page-title pn-heading"><div><h1>商品笔记</h1><p className="cp-linked-product">关联商品：{p.brief.title}</p></div><div className="cp-actions">
-      <button disabled={locked} onClick={openGeneration}><Sparkles size={16}/>{p.notes.length?'重新生成':'生成笔记'}</button>
+    <div className="cp-page-title pn-heading"><div><h1>商品笔记</h1><p className="cp-linked-product">{p.note_pdf_source?'PDF 课件 · ':'关联商品：'}{p.brief.title}</p></div><div className="cp-actions">
+      {p.notes.length>0&&<button disabled={locked} onClick={openGeneration}><Sparkles size={16}/>重新生成</button>}
       <button className="cp-primary" disabled={locked||imageDirty||!p.notes.length||!p.notes.every(n=>canExportNote(p,n))} title={imageDirty?'请先应用配图':undefined} onClick={()=>void exportNotes()}><Download size={16}/>全部导出</button>
     </div></div>
     <CourseJobBar project={p} disabled={s.busy} action={s.action}/>{s.error&&<p role="alert" className="cp-error">{s.error}</p>}

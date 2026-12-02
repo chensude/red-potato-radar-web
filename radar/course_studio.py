@@ -236,6 +236,7 @@ class CourseStudio:
                 'message':row['job_message'],'updated_at':row['job_updated_at']}
             summary={k:p.get(k) for k in ('id','brief','version','updated_at','master_id','master_confirmed','outline_confirmed','job')}
             if p.get('courseware_source'): summary['courseware_source']=p['courseware_source']
+            if p.get('note_pdf_source'): summary['note_pdf_source']=p['note_pdf_source']
             if p.get('style_parent_id'): summary['style_parent_id']=p['style_parent_id']
             summary['pages']=[{
                 'number':page.get('number',index+1),'title':'','body':'',
@@ -339,7 +340,7 @@ class CourseStudio:
             self.thumbnail.cache_clear()
             return self.get(pid)
 
-    def create_project(self, source=None, parts=(), template='general', brief=None):
+    def create_project(self, source=None, parts=(), template='general', brief=None, note_pdf=None):
         pid=uid()
         data={'brief':{'title':'','audience':'','grade':'','subject':'','scenario':'','page_count':20,'reference_text':''},
               'pages':[],'style':'','outline_confirmed':False,'master_id':'','master_confirmed':False,
@@ -354,12 +355,38 @@ class CourseStudio:
             data['brief'].update(audience='小学班主任', subject='主题班会', scenario='小学主题班会')
         if brief:
             data['brief'].update(brief)
-        self.db.execute('INSERT INTO course_projects VALUES(?,?,1,?)',(pid,dump(data),stamp()))
+        with self.db.connect() as conn:
+            assets=[]
+            if note_pdf:
+                filename,pages=note_pdf
+                data.update(note_pdf_source=filename, outline_confirmed=True, master_confirmed=True)
+                data['brief'].update(title=Path(filename).stem, page_count=len(pages))
+                for number,(part,raw) in enumerate(pages,1):
+                    aid=uid()
+                    title=next((line.strip() for line in part.splitlines() if line.strip()),f'第{number}页')[:75]
+                    data['pages'].append({'number':number,'title':title,'body':part,'scene':'','composition':'','image_id':aid})
+                    assets.append((aid,pid,raw,'image/png'))
+            conn.execute('INSERT INTO course_projects VALUES(?,?,1,?)',(pid,dump(data),stamp()))
+            for asset in assets:
+                conn.execute('INSERT INTO course_assets VALUES(?,?,?,?)',asset)
         return self.get(pid)
 
     def import_courseware(self,b):
         name,parts=reference_pages(b,courseware_only=True)
         return self.create_project(name,parts)
+
+    def import_note_pdf(self,filename,raw):
+        from . import course_note_pdf, course_editable
+
+        filename=field({'name':filename},'name',200)
+        if Path(filename).suffix.lower()!='.pdf' or '/' in filename or '\\' in filename or not Path(filename).stem.strip():
+            raise ValueError('请选择 PDF 文件')
+        pages=course_note_pdf.render_pages(raw)
+        # Slides exported as images have no text layer. Read those pages locally.
+        pages=[(text or course_editable.read_page_text(image)[:800],image) for text,image in pages]
+        if not any(text for text,_ in pages):
+            raise ValueError('没有识别到课件文字，请上传文字清晰的 PDF')
+        return self.create_project(note_pdf=(filename,pages))
 
     def save(self,b):
         with self.lock:
@@ -371,6 +398,8 @@ class CourseStudio:
                 return self.create_project(template=template)
             p=self.get(pid)
             if p.get('courseware_source'): raise ValueError('上传课件项目仅用于生成配套 Word')
+            if p.get('note_pdf_source') and b.keys()-{'id','version','keywords','notes'}:
+                raise ValueError('上传 PDF 的项目请在商品笔记中编辑')
             if p['job'] and p['job']['status'] in BLOCKING: raise PublishError(409,'请先处理未完成的制作任务，再编辑项目')
             if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新后重试')
             keep_original = confirmed_visuals(p)
@@ -536,7 +565,9 @@ class CourseStudio:
             if kind not in ('outline','storyboard','page_design','style_options','master','sample','pages','companions','packaging','notes','note_background','note_cover'): raise ValueError('未知制作步骤')
             if p['job'] and p['job']['status'] in ACTIVE+('paused','unknown'): raise PublishError(409,'请先处理上次任务，再开始新任务')
             if b.get('version')!=p['version']: raise PublishError(409,'项目已更新，请刷新')
-            if p.get('courseware_source'):
+            if p.get('note_pdf_source'):
+                if kind not in ('notes','note_background','note_cover'): raise ValueError('上传 PDF 的项目仅用于制作商品笔记')
+            elif p.get('courseware_source'):
                 if kind!='companions': raise ValueError('上传课件项目仅用于生成配套 Word')
             else:
                 if not p['brief']['title'] or not p['brief']['audience']: raise ValueError('请先填写主题和使用人群')
@@ -625,8 +656,15 @@ class CourseStudio:
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['keywords']=p.get('keywords') or ' '.join(filter(None,(p['brief'].get('title'),p['brief'].get('subject'))))
                     if j['data'].get('note_format')==2:
-                        context['pages']=[{**page,**({'final_text':snapshot['text']} if (snapshot:=self.note_page_snapshot(p,page)) else {})}
+                        context['pages']=[{'number':page['number'],'final_text':snapshot['text']} if (snapshot:=self.note_page_snapshot(p,page))
+                                          else {key:page.get(key,'') for key in ('number','title','body')}
                                           for page in context['pages']]
+                        context['actual_deliverables']=[f"{'PDF课件' if p.get('note_pdf_source') else '已完成课件'}（{len(context['pages'])}页）"]
+                        for key in ('lesson_plan','script'):
+                            if p.get('companions',{}).get(key):
+                                context['actual_deliverables'].append(media.companion_label(p['companions'],key)+'DOCX')
+                        if p.get('packaging',{}).get('editable_pptx') and not p.get('note_pdf_source'):
+                            context['actual_deliverables'].append('可编辑课件PPTX')
                 if kind=='packaging':
                     context['pages']=[x for x in p['pages'] if x.get('image_id')]
                     context['actual_deliverables']=['完整课件PDF（按页纲顺序合并，图片版，文字不可单独编辑）']
@@ -963,7 +1001,7 @@ class CourseStudio:
         page=p['pages'][0]
         reference=self.note_sources(p,[page['number']])[0]
         final=(self.note_page_snapshot(p,page) or {}).get('text','').splitlines()
-        brief=p['brief'];title=(final[0] if final else page.get('title') or brief['title'])[:70]
+        brief=p['brief'];title=(final[0] if final else brief['title'] if p.get('note_pdf_source') else page.get('title') or brief['title'])[:70]
         ready=sum(bool(slide.get('image_id')) for slide in p['pages'])
         details=[f'{ready}页课件'] if ready==len(p['pages']) else []
         companions=p.get('companions',{})
@@ -1219,6 +1257,20 @@ def route(store,user,method,path,q,b,env=None):
             return 200,data,[('Content-Type',mime),('X-Content-Type-Options','nosniff'),*headers]
     if method=='POST':
         if user.get('role')!='admin': raise PublishError(403,'只有管理员可以制作和修改商品')
+        if path=='/api/production/import-note-pdf':
+            from .course_note_pdf import MAX_BYTES
+
+            request=env or {}
+            try:
+                length=int(request.get('CONTENT_LENGTH') or 0)
+            except ValueError:
+                raise ValueError('无效的上传长度') from None
+            if length>MAX_BYTES: raise PublishError(413,'PDF 最大20MB')
+            if length<=0 or request.get('CONTENT_TYPE','').split(';')[0]!='application/pdf':
+                raise ValueError('请上传 PDF 文件')
+            raw=request['wsgi.input'].read(length)
+            if len(raw)!=length: raise ValueError('PDF 上传未完成，请重试')
+            return 201,store.import_note_pdf(q.get('name',''),raw),[]
         if path=='/api/production/editable-page':
             from . import course_editable
 

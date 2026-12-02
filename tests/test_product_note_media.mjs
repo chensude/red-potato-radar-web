@@ -192,7 +192,7 @@ test('first generation inherits product title when keywords are empty and cancel
   const app=mount({...p,keywords:'',notes:[],note_images:[]});app.button('生成5篇笔记').props.onClick();app.render();
   assert.equal(app.nodes().find(n=>n.type==='input'&&n.props.maxLength===2000).props.value,'家长会');
   app.button('取消').props.onClick();app.render();assert.equal(app.calls.length,0);
-  app.exactButton('生成笔记').props.onClick();app.render();const dialog=app.modal('生成笔记');walk(dialog).find(n=>n.type==='button'&&text(n)==='生成5篇笔记').props.onClick();await app.settle();
+  app.exactButton('生成5篇笔记').props.onClick();app.render();const dialog=app.modal('生成笔记');walk(dialog).find(n=>n.type==='button'&&text(n)==='生成5篇笔记').props.onClick();await app.settle();
   assert.equal(app.calls[0].path,'save');assert.equal(app.calls[0].data.keywords,'家长会');assert.equal(app.calls[1].data.kind,'notes');
 });
 
@@ -210,7 +210,7 @@ test('editing and paid actions are disabled while a project job locks the note',
 
 test('generic virtual products generate notes without grade, subject or master confirmation',async()=>{
   const app=mount({...p,brief:{...p.brief,title:'期中复盘',audience:'家长',grade:'',subject:''},master_confirmed:false,keywords:'',notes:[],note_images:[]});
-  app.exactButton('生成笔记').props.onClick();app.render();
+  app.exactButton('生成5篇笔记').props.onClick();app.render();
   app.nodes().find(node=>node.type==='input'&&node.props.maxLength===2000).props.onChange({target:{value:'期中复盘，无以规矩，不成方圆'}});app.render();
   const submit=walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成5篇笔记');
   assert.equal(submit.props.disabled,false);assert.doesNotMatch(text(app.modal('生成笔记')),/还缺少|年级|学科/);
@@ -221,7 +221,7 @@ test('generic virtual products generate notes without grade, subject or master c
 
 test('missing product prerequisites show exact reasons and link back without submitting',()=>{
   const app=mount({...p,brief:{...p.brief,title:'',audience:''},outline_confirmed:false,pages:[],notes:[],note_images:[]});
-  app.exactButton('生成笔记').props.onClick();app.render();
+  app.exactButton('生成5篇笔记').props.onClick();app.render();
   const dialog=app.modal('生成笔记'),copy=text(dialog);
   assert.match(copy,/商品名称/);assert.match(copy,/使用人群/);assert.match(copy,/已确认的页纲/);assert.match(copy,/至少一张已制作的商品页面/);
   const submit=walk(dialog).find(node=>node.type==='button'&&text(node)==='生成5篇笔记');
@@ -232,7 +232,7 @@ test('missing product prerequisites show exact reasons and link back without sub
 
 test('confirmed outline still needs an actual product image before note generation',()=>{
   const app=mount({...p,pages:p.pages.map(page=>({...page,image_id:''})),notes:[],note_images:[]});
-  app.exactButton('生成笔记').props.onClick();app.render();
+  app.exactButton('生成5篇笔记').props.onClick();app.render();
   assert.match(text(app.modal('生成笔记')),/至少一张已制作的商品页面/);
   assert.equal(walk(app.modal('生成笔记')).find(node=>node.type==='button'&&text(node)==='生成5篇笔记').props.disabled,true);
 });
