@@ -38,7 +38,7 @@ export default function ProductNotes(props:CourseProps){
   const [pickerOpen,setPickerOpen]=useState(false),[pickerPages,setPickerPages]=useState<number[]>([]),[pickerQuery,setPickerQuery]=useState(''),[pickerPage,setPickerPage]=useState(1);
   const [replacementPage,setReplacementPage]=useState<number>();
   const [generationOpen,setGenerationOpen]=useState(false),[generationKeywords,setGenerationKeywords]=useState('');
-  const [coverDraft,setCoverDraft]=useState<{reference_id:string;title:string;noteIndex:number}>();
+  const [coverDraft,setCoverDraft]=useState<{reference_id:string;title:string;subtitle:string;noteIndex:number}>();
   const [aiOpen,setAiOpen]=useState(false),[aiMode,setAiMode]=useState<'classroom'|'laptop'>('classroom'),[aiPrompt,setAiPrompt]=useState(''),[aiAccepted,setAiAccepted]=useState(false);
   const [libraryQuery,setLibraryQuery]=useState(''),[libraryPage,setLibraryPage]=useState(1);
   const [importing,setImporting]=useState(false),[deletingPdf,setDeletingPdf]=useState('');
@@ -143,14 +143,14 @@ export default function ProductNotes(props:CourseProps){
     if(!p||locked||firstPage===undefined)return;
     const next=s.dirty?await save():p;
     if(next)await withFinishedPages(next,async current=>{
-      const cover=await api<{reference_id:string;title:string}>(`/production/note-cover-prompt?id=${current.id}&note_index=${noteIndex}`);
+      const cover=await api<{reference_id:string;title:string;subtitle:string}>(`/production/note-cover-prompt?id=${current.id}&note_index=${noteIndex}`);
       setCoverDraft({...cover,noteIndex});
     },[firstPage]);
   }
   async function generateCover(){
     if(!p||locked||!coverDraft?.title.trim())return;
     const result=await s.action('start',{id:p.id,version:p.version,kind:'note_cover',note_index:coverDraft.noteIndex,cover_title:coverDraft.title.trim(),
-      confirm_cost:true});
+      cover_subtitle:coverDraft.subtitle.trim(),confirm_cost:true});
     if(result)setCoverDraft(undefined);
   }
   async function upload(file:File){
@@ -324,6 +324,8 @@ export default function ProductNotes(props:CourseProps){
       <AssetImage id={coverDraft.reference_id} thumbnailWidth={320} alt="课件第1页定稿参考图" width={320} height={180}/>
       <label>封面标题<input data-autofocus maxLength={300} value={coverDraft.title} disabled={locked}
         onChange={e=>setCoverDraft({...coverDraft,title:e.currentTarget.value})}/></label>
+      <label>副标题<input maxLength={60} value={coverDraft.subtitle} disabled={locked} placeholder="选填，例如 小学英语 · 寓言故事"
+        onChange={e=>setCoverDraft({...coverDraft,subtitle:e.currentTarget.value})}/></label>
       <div className="pn-modal-footer"><small>GPT Image 2 · 生成 1 张 · 由 APIMart 计费</small>
         <button className="cp-primary" disabled={locked||!coverDraft.title.trim()} onClick={()=>void generateCover()}><Sparkles size={15}/>生成首图</button></div>
     </div></Modal>}

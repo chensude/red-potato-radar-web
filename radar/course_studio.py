@@ -614,8 +614,9 @@ class CourseStudio:
                 else:
                     note=self.cover_note(p,note_index)
                     title=field(b,'cover_title',300) or note['title']
-                    reference,prompt=self.note_cover_prompt(p,title)
-                    data.update(note_index=note_index,cover_title=title,reference_id=reference,prompt=prompt)
+                    subtitle=field(b,'cover_subtitle',60) if 'cover_subtitle' in b else self.cover_subtitle(p,note)
+                    reference,prompt=self.note_cover_prompt(p,title,subtitle)
+                    data.update(note_index=note_index,cover_title=title,cover_subtitle=subtitle,reference_id=reference,prompt=prompt)
             self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,p['id'],kind,'queued',dump(data),'等待制作',stamp()))
             self.launch(jid)
             return self.get(p['id'])
@@ -891,6 +892,7 @@ class CourseStudio:
                         previous=note.get('cover',{}).get('asset_id')
                         notes=[note]
                         note['cover']={**cover,'title':data['cover_title']}
+                        if 'cover_subtitle' in data: note['cover']['subtitle']=data['cover_subtitle']
                     else:
                         previous=p.get('note_cover',{}).get('asset_id')
                         notes=[note for note in p['notes'] if note.get('image_sources') and not note.get('cover')]
@@ -1020,12 +1022,21 @@ class CourseStudio:
             raise ValueError('请选择要生成首图的笔记')
         return p['notes'][index]
 
-    def note_cover_prompt(self,p,title=None):
+    @staticmethod
+    def cover_subtitle(p,note):
+        cover=note.get('cover',{})
+        if 'subtitle' in cover: return cover['subtitle']
+        brief=p['brief']
+        return ' · '.join(dict.fromkeys(filter(None,(brief.get('grade'),brief.get('subject')))))[:60]
+
+    def note_cover_prompt(self,p,title=None,subtitle=''):
         if not p['pages'] or not p['pages'][0].get('image_id'): raise ValueError('请先完成课件第1页')
         page=p['pages'][0]
         reference=self.note_sources(p,[page['number']])[0]
         if title is not None:
-            return reference,prompts.NOTE_TITLE_COVER+'\n封面标题（逐字照写）：'+title
+            prompt=prompts.NOTE_TITLE_COVER+'\n封面主标题（逐字照写）：'+title
+            if subtitle: prompt+='\n封面副标题（逐字照写）：'+subtitle
+            return reference,prompt
         final=(self.note_page_snapshot(p,page) or {}).get('text','').splitlines()
         brief=p['brief'];title=(final[0] if final else brief['title'] if p.get('note_pdf_source') else page.get('title') or brief['title'])[:70]
         ready=sum(bool(slide.get('image_id')) for slide in p['pages'])
@@ -1271,7 +1282,7 @@ def route(store,user,method,path,q,b,env=None):
             note=store.cover_note(p,int(index) if re.fullmatch(r'[0-7]',index) else None)
             title=note['title']
             reference,_=store.note_cover_prompt(p,title)
-            return 200,{'reference_id':reference,'title':title},[]
+            return 200,{'reference_id':reference,'title':title,'subtitle':store.cover_subtitle(p,note)},[]
         if path=='/api/production/project': return 200,store.get(q.get('id')),[]
         if path.startswith('/api/production/assets/'):
             aid=path.rsplit('/',1)[-1];size=q.get('w')

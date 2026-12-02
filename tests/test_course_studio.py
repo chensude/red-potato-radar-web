@@ -454,15 +454,16 @@ class CourseTests(unittest.TestCase):
         self.assertEqual(self.p['notes'][1]['body'],updated['body'])
         _,preview,_=route(self.s,{'role':'admin'},'GET','/api/production/note-cover-prompt',
                           {'id':self.p['id'],'note_index':'1'},{})
-        self.assertEqual(preview,{'reference_id':replaced,'title':self.p['notes'][1]['title']})
-        def change_cover(title=None):
+        self.assertEqual(preview,{'reference_id':replaced,'title':self.p['notes'][1]['title'],'subtitle':'一年级 · 班级管理'})
+        def change_cover(title=None,subtitle=None):
             arguments={'id':self.p['id'],'version':self.p['version'],'kind':'note_cover','confirm_cost':True,'note_index':1}
             if title: arguments['cover_title']=title
+            if subtitle is not None: arguments['cover_subtitle']=subtitle
             with patch.object(self.s,'launch'): started=self.s.start(arguments)
             def generate(client,path,body=None):
                 if body:
                     self.assertEqual(body['model'],'gpt-image-2')
-                    self.assertTrue(body['prompt'].endswith(title or self.p['notes'][1]['title']))
+                    self.assertIn('封面主标题（逐字照写）：'+(title or self.p['notes'][1]['title']),body['prompt'])
                     return {'data':[{'task_id':'personalized-cover-task'}]}
                 return request(client,path)
             with patch.object(Client,'request',generate): self.s.run(started['job']['id'])
@@ -470,10 +471,12 @@ class CourseTests(unittest.TestCase):
             self.assertEqual(self.p['job']['status'],'done',self.p['job']['message'])
             return self.p['notes'][1]['cover']
         personalized=change_cover()
-        self.assertIn('封面标题（逐字照写）：'+self.p['notes'][1]['title'],personalized['prompt'])
+        self.assertIn('封面主标题（逐字照写）：'+self.p['notes'][1]['title'],personalized['prompt'])
+        self.assertIn('封面副标题（逐字照写）：一年级 · 班级管理',personalized['prompt'])
         self.assertNotIn('新的封面定稿',personalized['prompt'])
-        custom=change_cover('家长会怎么开')
+        custom=change_cover('家长会怎么开','新手班主任实用流程')
         self.assertEqual(custom['title'],'家长会怎么开')
+        self.assertEqual(custom['subtitle'],'新手班主任实用流程')
         self.assertEqual(self.p['notes'][1]['images'][0],custom['asset_id'])
         self.assertEqual(self.p['notes'][0]['images'][0],cover)
         self.assertEqual(self.p['notes'][1]['images'][1:],updated['images'][1:])
@@ -484,6 +487,10 @@ class CourseTests(unittest.TestCase):
         result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[1]},binary=True)
         with zipfile.ZipFile(io.BytesIO(result['data'])) as z:
             self.assertEqual(z.read('02/01.png'),self.s.asset(custom['asset_id'])['data'])
+        self.assertEqual(self.s.cover_subtitle(self.p,self.p['notes'][1]),custom['subtitle'])
+        cleared=change_cover(subtitle='')
+        self.assertNotIn('封面副标题（逐字照写）：',cleared['prompt'])
+        self.assertEqual(self.s.cover_subtitle(self.p,self.p['notes'][1]),'')
     def test_generic_notes_start_without_grade_subject_or_master_confirmation(self):
         self.finished()
         self.p['brief'].update(title='期中复盘',audience='家长',grade='',subject='')

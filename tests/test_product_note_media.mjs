@@ -73,15 +73,18 @@ test('only active note previews render and compose sends its scene and page IDs'
 });
 
 test('AI cover defaults to the selected note title and submits an independent title override',async()=>{
-  const app=mount(p,{cover:{reference_id:'page1',title:'笔记1'}});
+  const app=mount(p,{cover:{reference_id:'page1',title:'笔记1',subtitle:'小学 · 班会'}});
   app.button('笔记1').props.onClick();await app.settle();
   app.exactButton('AI 生成首图').props.onClick();await app.settle();
   const title=()=>walk(app.modal('AI 首图')).find(n=>n.type==='input').props;
   assert.equal(title().value,'笔记1');
   title().onChange({currentTarget:{value:'家长会怎么开'}});app.render();
+  const subtitle=walk(app.modal('AI 首图')).find(n=>n.type==='input'&&n.props.maxLength===60).props;
+  assert.equal(subtitle.value,'小学 · 班会');
+  subtitle.onChange({currentTarget:{value:'新手班主任实用流程'}});app.render();
   app.exactButton('生成首图').props.onClick();await app.settle();
   assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))),{path:'start',data:{
-    id:'p',version:3,kind:'note_cover',note_index:1,cover_title:'家长会怎么开',confirm_cost:true,
+    id:'p',version:3,kind:'note_cover',note_index:1,cover_title:'家长会怎么开',cover_subtitle:'新手班主任实用流程',confirm_cost:true,
   }});
 });
 
