@@ -18,7 +18,7 @@ function mount(project=p,extra={}){
     useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],value=>{const next=typeof value==='function'?value(slots[i]):value;if(!Object.is(next,slots[i])){slots[i]=next;pending=true;}}];},
     useRef:initial=>{const i=cursor++;return slots[i]??(slots[i]={current:initial});},
     useEffect:(run,deps)=>{const i=cursor++,old=slots[i];if(!old||deps.some((v,j)=>!Object.is(v,old[j]))){slots[i]=deps;effects.push(run);}},
-    useCourse:()=>s,usePublishingGuard:()=>({}),api:async()=>({scenes}),isAbortError:()=>false,
+    useCourse:()=>s,usePublishingGuard:()=>({}),api:async path=>path.startsWith('/production/note-cover-prompt')?extra.cover:({scenes}),isAbortError:()=>false,
     working:project=>!!project?.job&&['queued','running'].includes(project.job.status),imageUrl:(id,width)=>'/api/production/assets/'+id+(width?'?w='+width:''),MAX_NOTE_PAGES,noteMedia,noteMediaNeedsRefresh,noteModes,notePageImage,canExportNote,notePageMatches,selectedNotePages,toggleNotePage,
     CourseJobBar:'CourseJobBar',Modal:'Modal',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',Check:'Check',Download:'Download',ImagePlus:'ImagePlus',ImageOff:'ImageOff',Search:'Search',Settings2:'Settings2',Sparkles:'Sparkles',Trash2:'Trash2',Layers3:'Layers3',LockKeyhole:'LockKeyhole',Monitor:'Monitor',Upload:'Upload',
     confirmAction:async message=>{confirmations.push(message);return confirmResult;},downloadPack:async(project,kind,indexes)=>calls.push({export:indexes}),fileData:async()=> 'image-data',});
@@ -70,6 +70,19 @@ test('only active note previews render and compose sends its scene and page IDs'
   app.modal('展示图片').props.close();app.render();
   app.button('应用配图').props.onClick();await app.settle();
   assert.equal(app.calls[0].data.note_index,1);assert.equal(app.calls[0].data.mode,'laptop');assert.match(app.calls[0].data.scene_id,/^laptop-/);assert.deepEqual(Array.from(app.calls[0].data.pages),[1,2]);
+});
+
+test('AI cover defaults to the selected note title and submits an independent title override',async()=>{
+  const app=mount(p,{cover:{reference_id:'page1',title:'笔记1'}});
+  app.button('笔记1').props.onClick();await app.settle();
+  app.exactButton('AI 生成首图').props.onClick();await app.settle();
+  const title=()=>walk(app.modal('AI 首图')).find(n=>n.type==='input').props;
+  assert.equal(title().value,'笔记1');
+  title().onChange({currentTarget:{value:'家长会怎么开'}});app.render();
+  app.exactButton('生成首图').props.onClick();await app.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(app.calls.at(-1))),{path:'start',data:{
+    id:'p',version:3,kind:'note_cover',note_index:1,cover_title:'家长会怎么开',confirm_cost:true,
+  }});
 });
 
 test('30-page picker uses nine cards per page and exact page/title search, not a long editor grid',async()=>{

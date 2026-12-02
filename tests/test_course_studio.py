@@ -452,6 +452,38 @@ class CourseTests(unittest.TestCase):
         self.assertTrue(all(note['images'][0]==cover for note in self.p['notes']))
         self.assertEqual(self.p['notes'][1]['images'][1:],updated['images'][1:])
         self.assertEqual(self.p['notes'][1]['body'],updated['body'])
+        _,preview,_=route(self.s,{'role':'admin'},'GET','/api/production/note-cover-prompt',
+                          {'id':self.p['id'],'note_index':'1'},{})
+        self.assertEqual(preview,{'reference_id':replaced,'title':self.p['notes'][1]['title']})
+        def change_cover(title=None):
+            arguments={'id':self.p['id'],'version':self.p['version'],'kind':'note_cover','confirm_cost':True,'note_index':1}
+            if title: arguments['cover_title']=title
+            with patch.object(self.s,'launch'): started=self.s.start(arguments)
+            def generate(client,path,body=None):
+                if body:
+                    self.assertEqual(body['model'],'gpt-image-2')
+                    self.assertTrue(body['prompt'].endswith(title or self.p['notes'][1]['title']))
+                    return {'data':[{'task_id':'personalized-cover-task'}]}
+                return request(client,path)
+            with patch.object(Client,'request',generate): self.s.run(started['job']['id'])
+            self.p=self.s.get(self.p['id'])
+            self.assertEqual(self.p['job']['status'],'done',self.p['job']['message'])
+            return self.p['notes'][1]['cover']
+        personalized=change_cover()
+        self.assertIn('封面标题（逐字照写）：'+self.p['notes'][1]['title'],personalized['prompt'])
+        self.assertNotIn('新的封面定稿',personalized['prompt'])
+        custom=change_cover('家长会怎么开')
+        self.assertEqual(custom['title'],'家长会怎么开')
+        self.assertEqual(self.p['notes'][1]['images'][0],custom['asset_id'])
+        self.assertEqual(self.p['notes'][0]['images'][0],cover)
+        self.assertEqual(self.p['notes'][1]['images'][1:],updated['images'][1:])
+        self.p=self.s.save({'id':self.p['id'],'version':self.p['version'],'notes':self.p['notes']})
+        self.p=self.s.compose({'id':self.p['id'],'version':self.p['version'],'format':2,
+                               'note_index':1,'pages':[1,2],'mode':'direct'})
+        self.assertEqual(self.p['notes'][1]['images'][0],custom['asset_id'])
+        result=self.s.export({'id':self.p['id'],'version':self.p['version'],'kind':'notes','indexes':[1]},binary=True)
+        with zipfile.ZipFile(io.BytesIO(result['data'])) as z:
+            self.assertEqual(z.read('02/01.png'),self.s.asset(custom['asset_id'])['data'])
     def test_generic_notes_start_without_grade_subject_or_master_confirmation(self):
         self.finished()
         self.p['brief'].update(title='期中复盘',audience='家长',grade='',subject='')

@@ -38,7 +38,7 @@ export default function ProductNotes(props:CourseProps){
   const [pickerOpen,setPickerOpen]=useState(false),[pickerPages,setPickerPages]=useState<number[]>([]),[pickerQuery,setPickerQuery]=useState(''),[pickerPage,setPickerPage]=useState(1);
   const [replacementPage,setReplacementPage]=useState<number>();
   const [generationOpen,setGenerationOpen]=useState(false),[generationKeywords,setGenerationKeywords]=useState('');
-  const [coverDraft,setCoverDraft]=useState<{reference_id:string;prompt:string}>();
+  const [coverDraft,setCoverDraft]=useState<{reference_id:string;title:string;noteIndex:number}>();
   const [aiOpen,setAiOpen]=useState(false),[aiMode,setAiMode]=useState<'classroom'|'laptop'>('classroom'),[aiPrompt,setAiPrompt]=useState(''),[aiAccepted,setAiAccepted]=useState(false);
   const [libraryQuery,setLibraryQuery]=useState(''),[libraryPage,setLibraryPage]=useState(1);
   const [importing,setImporting]=useState(false),[deletingPdf,setDeletingPdf]=useState('');
@@ -143,12 +143,13 @@ export default function ProductNotes(props:CourseProps){
     if(!p||locked||firstPage===undefined)return;
     const next=s.dirty?await save():p;
     if(next)await withFinishedPages(next,async current=>{
-      setCoverDraft(await api<{reference_id:string;prompt:string}>('/production/note-cover-prompt?id='+current.id));
+      const cover=await api<{reference_id:string;title:string}>(`/production/note-cover-prompt?id=${current.id}&note_index=${noteIndex}`);
+      setCoverDraft({...cover,noteIndex});
     },[firstPage]);
   }
   async function generateCover(){
-    if(!p||locked||!coverDraft?.prompt.trim())return;
-    const result=await s.action('start',{id:p.id,version:p.version,kind:'note_cover',prompt:coverDraft.prompt,
+    if(!p||locked||!coverDraft?.title.trim())return;
+    const result=await s.action('start',{id:p.id,version:p.version,kind:'note_cover',note_index:coverDraft.noteIndex,cover_title:coverDraft.title.trim(),
       confirm_cost:true});
     if(result)setCoverDraft(undefined);
   }
@@ -286,7 +287,7 @@ export default function ProductNotes(props:CourseProps){
         <div className="pn-content-panel">
           <div className="cp-panel pn-preview-panel"><div className="cp-panel-title"><h2>展示图片</h2>
             <div className="cp-actions"><small>{currentMedia.images.length&&noteMediaNeedsRefresh(p,note)?'配图待更新':currentMedia.images.length+' 张'}</small>
-              <button type="button" disabled={locked||!p.pages[0]?.image_id} onClick={()=>void openCover()}><Sparkles size={14}/>{p.note_cover?'重做首图':'AI 生成首图'}</button></div>
+              <button type="button" disabled={locked||!p.pages[0]?.image_id} onClick={()=>void openCover()}><Sparkles size={14}/>{note.cover||p.note_cover?'重做首图':'AI 生成首图'}</button></div>
           </div>
             {currentMedia.images.length?<div className="cp-note-previews pn-previews">{currentMedia.images.map((id,i)=><button key={id+':'+i} className="pn-preview-image" aria-label={'查看第'+(i+1)+'张展示图片'} onClick={()=>setPreview(imageUrl(id))}><AssetImage id={id} thumbnailWidth={480} alt={'第'+(noteIndex+1)+'篇展示图'+(i+1)} loading={i===0?'eager':'lazy'} fetchPriority={i===0?'high':'auto'}/><small>{i===0&&note.image_sources?'首图':'图'+(i+1)}</small></button>)}</div>:<div className="cp-empty pn-preview-empty"><ImagePlus size={30}/><p>选择页面和背景后应用配图</p></div>}
           </div>
@@ -321,10 +322,10 @@ export default function ProductNotes(props:CourseProps){
     </div></Modal>}
     {coverDraft&&<Modal title="AI 首图" close={()=>{if(!s.busy)setCoverDraft(undefined);}}><div className="pn-generation-dialog">
       <AssetImage id={coverDraft.reference_id} thumbnailWidth={320} alt="课件第1页定稿参考图" width={320} height={180}/>
-      <label>首图提示词<textarea rows={8} maxLength={4500} value={coverDraft.prompt} disabled={locked}
-        onChange={e=>setCoverDraft({...coverDraft,prompt:e.currentTarget.value})}/></label>
+      <label>封面标题<input data-autofocus maxLength={300} value={coverDraft.title} disabled={locked}
+        onChange={e=>setCoverDraft({...coverDraft,title:e.currentTarget.value})}/></label>
       <div className="pn-modal-footer"><small>GPT Image 2 · 生成 1 张 · 由 APIMart 计费</small>
-        <button className="cp-primary" disabled={locked||!coverDraft.prompt.trim()} onClick={()=>void generateCover()}><Sparkles size={15}/>生成首图</button></div>
+        <button className="cp-primary" disabled={locked||!coverDraft.title.trim()} onClick={()=>void generateCover()}><Sparkles size={15}/>生成首图</button></div>
     </div></Modal>}
     {aiOpen&&<Modal title="AI 新背景" close={()=>{if(!s.busy)setAiOpen(false);}} compact><div className="pn-generation-dialog"><div className="pn-modal-tabs"><button className={aiMode==='classroom'?'chosen':''} aria-pressed={aiMode==='classroom'} disabled={locked} onClick={()=>setAiMode('classroom')}>教室场景</button><button className={aiMode==='laptop'?'chosen':''} aria-pressed={aiMode==='laptop'} disabled={locked} onClick={()=>setAiMode('laptop')}>电脑场景</button></div>
       <label>背景描述（选填）<textarea data-autofocus rows={3} maxLength={500} value={aiPrompt} disabled={locked} onChange={e=>setAiPrompt(e.target.value)} placeholder="例如：明亮的木色书桌，窗边绿植，自然光"/></label>

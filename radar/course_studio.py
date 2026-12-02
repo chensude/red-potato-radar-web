@@ -296,7 +296,7 @@ class CourseStudio:
             if not isinstance(note,dict): continue
             for value in note.get('images',[]):
                 if isinstance(value,str) and value: result.add(value)
-            for value in (note.get('image_background_id'),note.get('background',{}).get('asset_id')):
+            for value in (note.get('image_background_id'),note.get('background',{}).get('asset_id'),note.get('cover',{}).get('asset_id')):
                 if isinstance(value,str) and value: result.add(value)
         return result
 
@@ -321,7 +321,7 @@ class CourseStudio:
                 owned=self.note_media(p,removed) if isinstance(removed,dict) else {'images':[]}
                 candidates={value for value in owned.get('images',[]) if isinstance(value,str) and value}
                 if isinstance(removed,dict):
-                    candidates.update(value for value in (removed.get('image_background_id'),removed.get('background',{}).get('asset_id')) if isinstance(value,str) and value)
+                    candidates.update(value for value in (removed.get('image_background_id'),removed.get('background',{}).get('asset_id'),removed.get('cover',{}).get('asset_id')) if isinstance(value,str) and value)
                 p['notes']=notes
                 if not notes:
                     # Legacy drafts store shared note media at project level. Once the
@@ -607,9 +607,15 @@ class CourseStudio:
                             variation=note_scenes.variation(scene_mode,previous))
             if kind=='note_cover':
                 if b.get('confirm_cost') is not True: raise ValueError('请确认生成1张AI首图')
-                reference,prompt=self.note_cover_prompt(p)
-                request=field(b,'prompt',4500)
-                data.update(reference_id=reference,prompt=request or prompt)
+                note_index=b.get('note_index')
+                if note_index is None:
+                    reference,prompt=self.note_cover_prompt(p)
+                    data.update(reference_id=reference,prompt=field(b,'prompt',4500) or prompt)
+                else:
+                    note=self.cover_note(p,note_index)
+                    title=field(b,'cover_title',300) or note['title']
+                    reference,prompt=self.note_cover_prompt(p,title)
+                    data.update(note_index=note_index,cover_title=title,reference_id=reference,prompt=prompt)
             self.db.execute('INSERT INTO course_jobs VALUES(?,?,?,?,?,?,?)',(jid,p['id'],kind,'queued',dump(data),'等待制作',stamp()))
             self.launch(jid)
             return self.get(p['id'])
@@ -782,8 +788,10 @@ class CourseStudio:
         for index in indexes:
             j=self.job(j['id']);data=j['data'];key=str(index)
             if key in data['done']: continue
-            if kind=='note_cover' and p.get('note_cover',{}).get('job_id')==j['id']:
-                data['done'].append(key);self.update_job(j['id'],data=data);continue
+            if kind=='note_cover':
+                saved=p.get('note_cover',{}) if 'note_index' not in data else self.cover_note(p,data['note_index']).get('cover',{})
+                if saved.get('job_id')==j['id']:
+                    data['done'].append(key);self.update_job(j['id'],data=data);continue
             if kind=='note_background':
                 saved=p['notes'][data['note_index']].get('background',{})
                 if saved.get('job_id')==j['id']:
@@ -877,13 +885,22 @@ class CourseStudio:
                 aid=self.add_asset(p['id'],raw)
                 replaced=set()
                 if index==-3:
-                    previous=p.get('note_cover',{}).get('asset_id')
+                    cover={'asset_id':aid,'reference_id':data['reference_id'],'job_id':j['id'],'prompt':data['prompt']}
+                    if 'note_index' in data:
+                        note=self.cover_note(p,data['note_index'])
+                        previous=note.get('cover',{}).get('asset_id')
+                        notes=[note]
+                        note['cover']={**cover,'title':data['cover_title']}
+                    else:
+                        previous=p.get('note_cover',{}).get('asset_id')
+                        notes=[note for note in p['notes'] if note.get('image_sources') and not note.get('cover')]
+                        p['note_cover']=cover
                     if previous: replaced.add(previous)
-                    p['note_cover']={'asset_id':aid,'reference_id':data['reference_id'],'job_id':j['id'],'prompt':data['prompt']}
-                    for note in p['notes']:
-                        if note.get('image_sources') and note.get('images'):
+                    for note in notes:
+                        if note.get('images'):
                             replaced.add(note['images'][0])
-                            note['images'][0]=aid;note['image_sources'][0]=aid
+                            note['images'][0]=aid
+                        if note.get('image_sources'): note['image_sources'][0]=aid
                 elif index==-2:
                     p['notes'][data['note_index']]['background']={'asset_id':aid,'mode':data['scene_mode'],'corners':detected,
                         'prompt':data['prompt'],'variation':data.get('variation',''),'job_id':j['id']}
@@ -976,6 +993,7 @@ class CourseStudio:
                     item.update(images=[],image_pages=[])
                 # Draft backgrounds are server-owned and independent of page selection.
                 if isinstance(old.get('background'),dict): item['background']=old['background']
+                if isinstance(old.get('cover'),dict): item['cover']=old['cover']
         if len({n['title'] for n in result})!=len(result):
             for n in result: n['issues'].append('标题不能重复')
         return result
@@ -996,10 +1014,18 @@ class CourseStudio:
         pages={page['number']:page for page in p['pages']}
         return [snapshot['asset_id'] if (snapshot:=self.note_page_snapshot(p,pages[n])) else pages[n]['image_id'] for n in numbers]
 
-    def note_cover_prompt(self,p):
+    @staticmethod
+    def cover_note(p,index):
+        if type(index)!=int or not 0<=index<len(p['notes']):
+            raise ValueError('请选择要生成首图的笔记')
+        return p['notes'][index]
+
+    def note_cover_prompt(self,p,title=None):
         if not p['pages'] or not p['pages'][0].get('image_id'): raise ValueError('请先完成课件第1页')
         page=p['pages'][0]
         reference=self.note_sources(p,[page['number']])[0]
+        if title is not None:
+            return reference,prompts.NOTE_TITLE_COVER+'\n封面标题（逐字照写）：'+title
         final=(self.note_page_snapshot(p,page) or {}).get('text','').splitlines()
         brief=p['brief'];title=(final[0] if final else brief['title'] if p.get('note_pdf_source') else page.get('title') or brief['title'])[:70]
         ready=sum(bool(slide.get('image_id')) for slide in p['pages'])
@@ -1015,10 +1041,11 @@ class CourseStudio:
         if p.get('visual_guide'): lines.append('角色与场景（仅用于绘图）：'+p['visual_guide'][:700])
         return reference,'\n'.join(lines)
 
-    def note_image_sources(self,p,numbers):
+    def note_image_sources(self,p,numbers,note=None):
         first=p['pages'][0]['number']
         sources=self.note_sources(p,[first]+[n for n in numbers if n!=first])
-        if p.get('note_cover',{}).get('asset_id'): sources[0]=p['note_cover']['asset_id']
+        cover=(note or {}).get('cover') or p.get('note_cover',{})
+        if cover.get('asset_id'): sources[0]=cover['asset_id']
         return sources
 
     def save_note_pages(self,b):
@@ -1060,13 +1087,13 @@ class CourseStudio:
                     c.execute('DELETE FROM course_assets WHERE id=? AND project_id=?',(aid,p['id']))
             return self.get(p['id'])
 
-    def render_note_media(self,p,numbers,mode,corners=None,scene_id=None,background_id=None,*,cover=False):
+    def render_note_media(self,p,numbers,mode,corners=None,scene_id=None,background_id=None,*,cover=False,note=None):
         available={x['number']:x for x in p['pages'] if x.get('image_id')}
         if not isinstance(numbers,list) or not 1<=len(numbers)<=6 or any(type(n)!=int or n not in available for n in numbers) or len(set(numbers))!=len(numbers):
             raise ValueError('请选择1—6个不重复的实际商品页')
         first=p['pages'][0]['number']
         if cover and first not in available: raise ValueError('请先完成课件第1页')
-        source_ids=self.note_image_sources(p,numbers) if cover else self.note_sources(p,numbers)
+        source_ids=self.note_image_sources(p,numbers,note) if cover else self.note_sources(p,numbers)
         images=[self.asset(aid,p['id'])['data'] for aid in (source_ids[1:] if cover else source_ids)]
         output=[]
         metadata={'image_scene_id':'','image_background_id':'','image_corners':[]}
@@ -1121,7 +1148,7 @@ class CourseStudio:
                 if not background_id or not (background_id==p.get('background_id') or (note.get('image_mode')=='custom' and background_id==note.get('image_background_id'))):
                     raise ValueError('请先上传背景')
                 if corners is None and background_id==note.get('image_background_id'): corners=note.get('image_corners')
-            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id,cover=modern)
+            rendered=self.render_note_media(p,numbers,mode,corners,scene_id,background_id,cover=modern,note=note)
             if p.get('notes'): p['notes'][index].update(rendered)
             else:
                 p['note_images']=rendered['images'];p['note_image_pages']=numbers;p['note_mode']=mode
@@ -1144,10 +1171,10 @@ class CourseStudio:
             for index in dict.fromkeys(indexes):
                 note=notes[index];owned=self.note_media(p,note)
                 numbers=owned['image_pages'] or note['page_refs']
-                sources=self.note_image_sources(p,numbers)
+                sources=self.note_image_sources(p,numbers,note)
                 if sources==owned.get('image_sources') and owned['images']: continue
                 note.update(self.render_note_media(p,numbers,owned['image_mode'],owned.get('image_corners'),
-                                                  owned.get('image_scene_id'),owned.get('image_background_id'),cover=True))
+                                                  owned.get('image_scene_id'),owned.get('image_background_id'),cover=True,note=note))
                 replaced.update(owned['images'])
                 changed=True
             if not changed:return p
@@ -1236,8 +1263,15 @@ def route(store,user,method,path,q,b,env=None):
         if path=='/api/production/class-styles': return 200,{'styles':style_catalog()},[]
         if path=='/api/production/projects': return 200,store.listing(),[]
         if path=='/api/production/note-cover-prompt':
-            reference,prompt=store.note_cover_prompt(store.get(q.get('id')))
-            return 200,{'reference_id':reference,'prompt':prompt},[]
+            p=store.get(q.get('id'))
+            if 'note_index' not in q:
+                reference,prompt=store.note_cover_prompt(p)
+                return 200,{'reference_id':reference,'prompt':prompt},[]
+            index=q['note_index']
+            note=store.cover_note(p,int(index) if re.fullmatch(r'[0-7]',index) else None)
+            title=note['title']
+            reference,_=store.note_cover_prompt(p,title)
+            return 200,{'reference_id':reference,'title':title},[]
         if path=='/api/production/project': return 200,store.get(q.get('id')),[]
         if path.startswith('/api/production/assets/'):
             aid=path.rsplit('/',1)[-1];size=q.get('w')
