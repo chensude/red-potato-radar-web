@@ -99,6 +99,29 @@ class CourseTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(word['data']))) as doc:
             self.assertIn('word/document.xml',doc.namelist());self.assertIn('教案',doc.read('word/document.xml').decode())
         self.assertEqual(Client.submits,3)
+    def test_finished_page_images_download_directly_as_an_ordered_pdf(self):
+        from radar.course_note_pdf import render_pages
+
+        self.finished()
+        for page,color in zip(self.p['pages'],('red','blue')):
+            page['image_id']=self.s.add_asset(self.p['id'],png(color))
+        self.p=self.s.write(self.p)
+        body={'id':self.p['id'],'version':self.p['version'],'kind':'pdf'}
+        status,data,headers=route(self.s,{'role':'admin'},'POST','/api/production/download',{},body)
+        self.assertEqual(status,200)
+        self.assertEqual(dict(headers)['Content-Type'],'application/pdf')
+        self.assertTrue(dict(headers)['Content-Disposition'].endswith('.pdf'))
+        rendered=render_pages(data)
+        self.assertEqual(len(rendered),2)
+        for (_,image),channel in zip(rendered,(0,2)):
+            with Image.open(io.BytesIO(image)) as page:
+                self.assertEqual(page.size,(1600,900))
+                self.assertGreater(page.getpixel((800,450))[channel],230)
+        self.p['pages'][1].pop('image_id')
+        self.p=self.s.write(self.p)
+        with self.assertRaisesRegex(ValueError,'完成全部商品页面'):
+            self.s.export({**body,'version':self.p['version']},binary=True)
+
     def test_style_catalog_references_are_local_images_with_smaller_thumbnails(self):
         catalog=style_catalog()
         self.assertEqual(len(catalog),15)

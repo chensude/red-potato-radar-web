@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, FileText, Layers, NotebookPen, Plus, Search, Trash2 } from 'lucide-react';
-import { api, dateTime } from './api';
+import { api, dateTime, downloadFile } from './api';
 import type { DownloadProgress } from './api';
 import type { DeliveryNoticeOptions } from './delivery-notice';
 import { confirmAction } from './ConfirmDialog';
@@ -28,6 +28,7 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   const [draftError,setDraftError]=useState<string>();
   const [savingDraft,setSavingDraft]=useState(false);
   const [pptxBusy,setPptxBusy]=useState(false);
+  const [pdfBusy,setPdfBusy]=useState(false);
   const draftWrite=useRef(false);
   const draftKey=p&&!p.courseware_source&&props.admin&&props.draftScope?props.draftScope+'/'+p.id:undefined;
   const draftLoading=!!draftKey&&loadedDraftKey!==draftKey;
@@ -169,6 +170,17 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
   async function confirmStyle(){if(!p)return;const complete=p.pages.length>0&&p.pages.every(x=>x.scene.trim()&&x.composition.trim());if(!complete&&p.pages.some(x=>x.scene||x.image_id)&&!await confirmAction('继续会重新设计整套方案，已有样张需要重新生成。',{title:'使用新风格？',confirmLabel:'继续并重新设计',tone:'warning'}))return;const saved=await save({master_confirmed:true});if(!saved)return;setTab(2);if(!complete)await s.action('start',{id:saved.id,version:saved.version,kind:'storyboard'});}
   async function backToProjects(){if(s.dirty&&!await confirmAction('修改尚未保存，返回后这些修改会丢失。',{title:'放弃未保存的修改？',confirmLabel:'放弃并返回',tone:'danger'}))return;s.guard.release();props.onSelect('');}
   async function regenerateOutline(){if(!p)return;if(p.pages.length&& !await confirmAction('重新生成会替换当前页纲和后续页面。',{title:'重新生成逐页页纲？',confirmLabel:'重新生成',tone:'warning'}))return;await start('outline');}
+  async function downloadPdf(){
+    if(!p||pdfBusy)return;
+    setPdfBusy(true);s.setError('');
+    try{
+      const current=s.dirty?await save():p;
+      if(!current)return;
+      const title=current.brief.title.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim().replace(/^\.+|\.+$/g,'').slice(0,80)||'商品课件';
+      await downloadFile('/production/download',{id:current.id,version:current.version,kind:'pdf'},{filename:title+'.pdf'});
+    }catch(error){s.setError((error as Error).message);}
+    finally{setPdfBusy(false);}
+  }
   async function downloadProduct(onProgress:(progress:DownloadProgress)=>void,notice:DeliveryNoticeOptions){
     if(!p)return;
     s.setError('');
@@ -265,7 +277,7 @@ export default function ProductProduction(props:CourseProps&{initialEditable?:bo
     {p.courseware_source?delivery:<>
     {tab===0&&<OutlineWorkspace key={p.id} project={p} disabled={locked} importText={outlineText} onImportText={setOutlineText} onBrief={brief=>s.edit({...p,brief})} onEdit={editPage} onReference={file=>void reference(file)} onImportFile={file=>void importOutlineFile(file)} onImport={()=>void applyOutline(outlineText)} onTemplate={downloadOutlineTemplate} onGenerate={()=>void regenerateOutline()} onConfirm={async()=>{if(await save({outline_confirmed:true}))setTab(1);}}/>}
     {tab===1&&<ProductStyle key={p.id} project={styleDraft?{...p,...styleDraft}:p} disabled={locked} draft={!!styleDraft} preserveStyle={preserveStyle} onRevert={()=>setStyleDraft(undefined)} onStyle={editStyle} onVisualGuide={value=>editStyle(styleDraft?.style??p.style,value)} onUpload={(file,kind)=>void upload(file,kind)} onGenerate={()=>void generateMaster()} onSuggest={()=>void start('style_options')} onConfirm={()=>void confirmStyle()} onPreview={setPreview}/>}
-    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())goToStep(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview}/>}
+    {tab===2&&<PageProduction key={'pages-'+p.id} project={p} disabled={locked} pdfBusy={pdfBusy} onDownloadPdf={()=>void downloadPdf()} onPrerequisite={setTab} onGenerate={()=>void start('storyboard')} onSample={index=>void start('sample',index)} onBatch={()=>void start('pages')} onContinue={async()=>{if(!s.dirty||await save())goToStep(3);}} onEdit={editPage} onAdjust={(index,value)=>start('page_design',index,value)} onPreview={setPreview}/>}
     {tab>=3&&delivery}
     {preview&&<div className="cp-lightbox" role="dialog" aria-label="页面大图" aria-modal="true" onClick={()=>setPreview('')}><button autoFocus onClick={()=>setPreview('')} onKeyDown={e=>{if(e.key==='Escape')setPreview('');}}>关闭</button><img src={preview} alt="页面完整预览"/></div>}
     </>}

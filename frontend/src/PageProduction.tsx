@@ -1,13 +1,13 @@
 import { useState } from 'react';
-import { ArrowRight, ChevronDown, Layers, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronDown, Download, Layers, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { imageUrl } from './courseStudio';
 import type { CourseProject } from './courseStudio';
 import CourseThumbnail from './CourseThumbnail';
 import './page-production.css';
 
-type Props={project:CourseProject;disabled:boolean;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void};
+type Props={project:CourseProject;disabled:boolean;pdfBusy:boolean;onDownloadPdf:()=>void;onPrerequisite:(step:number)=>void;onGenerate:()=>void;onSample:(index:number)=>void;onBatch:()=>void;onContinue:()=>void;onEdit:(index:number,key:string,value:string)=>void;onAdjust:(index:number,value:string)=>Promise<boolean>;onPreview:(url:string)=>void};
 const GROUP_SIZE=10;
-export default function PageProduction({project:p,disabled,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview}:Props){
+export default function PageProduction({project:p,disabled,pdfBusy,onDownloadPdf,onPrerequisite,onGenerate,onSample,onBatch,onContinue,onEdit,onAdjust,onPreview}:Props){
   const [selected,setSelected]=useState(0),[requests,setRequests]=useState<Record<number,string>>({});
   const index=Math.min(selected,Math.max(0,p.pages.length-1)),page=p.pages[index];
   const start=Math.floor(index/GROUP_SIZE)*GROUP_SIZE;
@@ -48,7 +48,10 @@ export default function PageProduction({project:p,disabled,onPrerequisite,onGene
           <div className="cp-page-adjust-actions"><button disabled={disabled||!designed||!requests[index]?.trim()} onClick={async()=>{if(await onAdjust(index,requests[index].trim()))setRequests(values=>({...values,[index]:''}));}}><Sparkles size={14}/>调整设计</button>{page.image_id&&<small>调整后需重新生成本页图片。</small>}</div>
         </section><section><label>画面内容<textarea rows={3} maxLength={3000} disabled={disabled} value={page.scene} onChange={event=>onEdit(index,'scene',event.target.value)}/></label><label>排版与文字位置<textarea rows={3} maxLength={2000} disabled={disabled} value={page.composition} onChange={event=>onEdit(index,'composition',event.target.value)}/></label><button disabled={disabled} onClick={onGenerate}>重新设计整套</button></section></div>
       </details>
-      <footer className="cp-production-footer"><small>{finished} / {p.pages.length} 页完成</small>{complete?<button className="cp-primary" disabled={disabled} onClick={onContinue}>准备交付<ArrowRight size={15}/></button>:<button className="cp-primary" disabled={disabled||!finished||!allDesigned} onClick={onBatch}><Layers size={15}/>样张满意，制作剩余 {p.pages.length-finished} 页</button>}</footer>
+      <footer className="cp-production-footer"><small>{finished} / {p.pages.length} 页完成</small>{complete?<div className="cp-actions">
+        <button type="button" disabled={disabled||pdfBusy} onClick={onDownloadPdf}><Download size={15}/>{pdfBusy?'正在导出 PDF…':'导出 PDF'}</button>
+        <button className="cp-primary" disabled={disabled} onClick={onContinue}>准备交付<ArrowRight size={15}/></button>
+      </div>:<button className="cp-primary" disabled={disabled||!finished||!allDesigned} onClick={onBatch}><Layers size={15}/>样张满意，制作剩余 {p.pages.length-finished} 页</button>}</footer>
     </section>
   </div>;
 }

@@ -7,12 +7,14 @@ const source=readFileSync(new URL('../frontend/src/PageProduction.tsx',import.me
 const code=transformSync('PageProduction.tsx',source.replace(/^import .*;\r?\n/gm,'').replace('export default ',''),{jsx:{runtime:'classic'}}).code;
 const walk=n=>Array.isArray(n)?n.flatMap(walk):n&&typeof n==='object'?[n,...walk(n.props?.children)]:[];
 const text=n=>Array.isArray(n)?n.map(text).join(''):n&&typeof n==='object'?text(n.props.children):String(n??'');
-function mount({images=true,disabled=false,designed=true,confirmed=true,count=30}={}){
+function mount({images=true,disabled=false,designed=true,confirmed=true,count=30,pdfBusy=false}={}){
   const slots=[],calls=[];let cursor=0;
   const p={outline_confirmed:confirmed,master_confirmed:true,pages:Array.from({length:count},(_,i)=>({number:i+1,title:'页面'+(i+1),body:'完整文字',scene:designed?'课堂':'',composition:designed?'左文右图':'',image_id:images?'page'+(i+1):undefined}))};
-  const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'fragment'},useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
+  const context=vm.createContext({React:{createElement:(type,props,...children)=>type==='CourseThumbnail'?
+    {type:'img',props:{src:'/asset/'+props.id+'?w=320',alt:props.alt}}:({type,props:{...props,children}}),Fragment:'fragment'},
+    CourseThumbnail:'CourseThumbnail',useState:initial=>{const i=cursor++;if(!(i in slots))slots[i]=initial;return[slots[i],v=>slots[i]=typeof v==='function'?v(slots[i]):v];},ArrowRight:'icon',Download:'icon',ChevronDown:'icon',SlidersHorizontal:'icon',Layers:'icon',Sparkles:'icon',imageUrl:(id,w)=>'/asset/'+id+(w?'?w='+w:'')});
   vm.runInContext(code,context);
-  const nodes=()=>{cursor=0;return walk(context.PageProduction({project:p,disabled,onSample:i=>calls.push(['sample',i]),onBatch:()=>calls.push(['batch']),onContinue:()=>calls.push(['continue']),onPreview:url=>calls.push(['preview',url]),onGenerate:()=>calls.push(['design']),onPrerequisite:i=>calls.push(['step',i]),onEdit:(...args)=>calls.push(['edit',...args]),onAdjust:async(...args)=>{calls.push(['adjust',...args]);return true;}}));};
+  const nodes=()=>{cursor=0;return walk(context.PageProduction({project:p,disabled,pdfBusy,onDownloadPdf:()=>calls.push(['pdf']),onSample:i=>calls.push(['sample',i]),onBatch:()=>calls.push(['batch']),onContinue:()=>calls.push(['continue']),onPreview:url=>calls.push(['preview',url]),onGenerate:()=>calls.push(['design']),onPrerequisite:i=>calls.push(['step',i]),onEdit:(...args)=>calls.push(['edit',...args]),onAdjust:async(...args)=>{calls.push(['adjust',...args]);return true;}}));};
   return{p,calls,nodes,button:label=>nodes().find(n=>n.type==='button'&&(n.props['aria-label']===label||text(n)===label))};
 }
 test('thirty pages render ten thumbnails and one 960px preview, original only on zoom',()=>{
@@ -26,6 +28,14 @@ test('thirty pages render ten thumbnails and one 960px preview, original only on
   ui.button('下一组页面').props.onClick();
   assert.equal(ui.button('下一组页面').props.disabled,true);
   assert.equal(ui.nodes().filter(n=>n.type==='img').length,11);
+});
+test('the finished artwork footer offers direct PDF and the separate delivery step',()=>{
+  const ui=mount();
+  ui.button('导出 PDF').props.onClick();
+  assert.deepEqual(ui.calls,[['pdf']]);
+  assert.ok(ui.button('准备交付'));
+  assert.equal(mount({images:false}).button('导出 PDF'),undefined);
+  assert.equal(mount({pdfBusy:true}).button('正在导出 PDF…').props.disabled,true);
 });
 test('all page controls live in one advanced disclosure with no nested folds',async()=>{
   const ui=mount(),folds=ui.nodes().filter(n=>n.type==='details');

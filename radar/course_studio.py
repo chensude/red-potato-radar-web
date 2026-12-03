@@ -1230,9 +1230,18 @@ class CourseStudio:
             label,data=media.companion_docx(p['companions'],key,p['brief']['title'])
             return {'filename':label+'.docx','mime':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','data':data if binary else base64.b64encode(data).decode()}
         if not p['outline_confirmed'] or not p['master_confirmed']: raise ValueError('页纲或画风有改动，请先重新确认')
+        kind=b.get('kind')
+        if kind!='notes':
+            if not p['pages'] or any(not page.get('image_id') for page in p['pages']):
+                raise ValueError('请先完成全部商品页面再导出')
+            if kind!='pdf' and b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')
+            pdf=media.pdf([self.asset(page['image_id'],p['id'])['data'] for page in p['pages']])
+            if kind=='pdf':
+                title=re.sub(r'[<>:"/\\|?*\x00-\x1f]', '_', p['brief']['title']).strip(' .')[:80] or '商品课件'
+                return {'filename':title+'.pdf','mime':'application/pdf','data':pdf if binary else base64.b64encode(pdf).decode()}
         out=io.BytesIO()
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
-            if b.get('kind')=='notes':
+            if kind=='notes':
                 if not p.get('notes'): raise ValueError('请先生成笔记和展示图片')
                 indexes=b.get('indexes',list(range(len(p['notes']))))
                 if not isinstance(indexes,list) or not indexes or any(type(i)!=int or not 0<=i<len(p['notes']) for i in indexes) or len(set(indexes))!=len(indexes): raise ValueError('请选择不重复的有效笔记')
@@ -1248,12 +1257,9 @@ class CourseStudio:
                     for n,aid in enumerate(owned['images'],1): z.writestr(f'{i+1:02d}/{n:02d}.png',self.asset(aid,p['id'])['data'])
                 z.writestr('制作记录.json',dump({'title':p['brief']['title'],'prompt_version':prompts.VERSION,'image_model':MODEL,'pages':p['pages']}))
             else:
-                if not p['pages'] or any(not x.get('image_id') for x in p['pages']): raise ValueError('请先完成全部商品页面再导出')
-                if b.get('reviewed') is not True: raise ValueError('请确认已检查生成文字和页面')
-                images=[self.asset(x['image_id'],p['id'])['data'] for x in p['pages']]
                 # Deliver one ordered PDF plus optional Word documents, without
                 # duplicate image folders, collages, or a PPTX copy.
-                z.writestr('商品课件.pdf',media.pdf(images),compress_type=zipfile.ZIP_STORED)
+                z.writestr('商品课件.pdf',pdf,compress_type=zipfile.ZIP_STORED)
                 for key in ('lesson_plan','script'):
                     if p.get('companions',{}).get(key):
                         label,data=media.companion_docx(p['companions'],key,p['brief']['title'])
